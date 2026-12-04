@@ -7,6 +7,8 @@ import java.io.File
 /** What the agent changed and checked during one run; drives the auto-verification loop. */
 class RunState {
     @Volatile var modified = false
+    /** the user message that started this run */
+    @Volatile var turnId = ""
     @Volatile var verified = false
     @Volatile var verifyFailures = 0
     @Volatile var nudges = 0

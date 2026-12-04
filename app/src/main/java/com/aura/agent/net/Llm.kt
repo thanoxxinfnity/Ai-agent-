@@ -48,10 +48,15 @@ class ModelList(
     val contexts: Map<String, Int> = emptyMap(),
     /** the list was cut to the free models because no key is set (paid ones cannot be used without a key) */
     val limitedToFree: Boolean = false,
+    /** price per million tokens as [input, output] in US dollars, where the provider lists prices */
+    val prices: Map<String, List<Double>> = emptyMap(),
 )
 
 /** One /models answer, read. */
-class Fetched(val names: List<String>, val free: Set<String>, val priced: Boolean, val contexts: Map<String, Int>, val nonText: Map<String, String>)
+class Fetched(val names: List<String>, val free: Set<String>, val priced: Boolean, val contexts: Map<String, Int>, val nonText: Map<String, String>, val prices: Map<String, List<Double>> = emptyMap())
+
+/** What one answer cost in tokens: the provider's own counts when it gives them, otherwise an estimate from the text. */
+class Tokens(val prompt: Int, val completion: Int, val estimated: Boolean)
 
 /** Reads "is this model free?" out of a /models entry. true = free, false = costs money, null = the entry says nothing about price. */
 object Pricing {
@@ -67,6 +72,13 @@ object Pricing {
     fun nonTextReason(o: JsonObject): String? {
         val out = ((o["architecture"] as? JsonObject)?.get("output_modalities") as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull } ?: return null
         return if (out.isNotEmpty() && "text" !in out) "Makes ${out.joinToString(" and ")}, not text" else null
+    }
+
+    /** [input, output] dollars per million tokens from a /models entry (OpenRouter and Kilo give them per token), or null */
+    fun pricesOf(o: JsonObject): List<Double>? {
+        val pr = o["pricing"] as? JsonObject ?: return null
+        val p = num(pr["prompt"]); val c = num(pr["completion"])
+        return if (p != null && c != null && (p > 0 || c > 0)) listOf(p * 1_000_000, c * 1_000_000) else null
     }
 
     fun isFree(o: JsonObject, id: String): Boolean? {
@@ -207,7 +219,7 @@ object Llm {
                 }
             }
         }
-        return ModelList(names, blocked.filterKeys { it in names }, free.filter { it in names }.toSet(), priced, contexts.filterKeys { it in names }, limited)
+        return ModelList(names, blocked.filterKeys { it in names }, free.filter { it in names }.toSet(), priced, contexts.filterKeys { it in names }, limited, f.prices.filterKeys { it in names })
     }
 
     suspend fun listModels(p: Provider): List<String> = fetchModels(p).names
@@ -234,7 +246,7 @@ object Llm {
                 else -> JsonArray(emptyList())
             }
             val free = LinkedHashSet<String>(); var priced = false
-            val contexts = LinkedHashMap<String, Int>(); val nonText = LinkedHashMap<String, String>()
+            val contexts = LinkedHashMap<String, Int>(); val nonText = LinkedHashMap<String, String>(); val prices = LinkedHashMap<String, List<Double>>()
             val names = arr.mapNotNull { e ->
                 val id = when (e) {
                     is JsonPrimitive -> e.contentOrNull
@@ -244,11 +256,12 @@ object Llm {
                 if (id != null && e is JsonObject) {
                     Pricing.isFree(e, id)?.let { priced = true; if (it) free += id }
                     Pricing.contextOf(e)?.let { contexts[id] = it }
+                    Pricing.pricesOf(e)?.let { prices[id] = it }
                     Pricing.nonTextReason(e)?.let { nonText[id] = it }
                 }
                 id
             }.filter { it.isNotBlank() }.distinct().sorted()
-            Fetched(names, free.filter { it in names }.toSet(), priced, contexts.filterKeys { it in names }, nonText.filterKeys { it in names })
+            Fetched(names, free.filter { it in names }.toSet(), priced, contexts.filterKeys { it in names }, nonText.filterKeys { it in names }, prices.filterKeys { it in names })
         }
     }
 
@@ -264,6 +277,7 @@ object Llm {
         onWait: suspend (Int) -> Unit = {},
         effort: String? = null,
         onUsage: (Int) -> Unit = {},
+        onTokens: (Tokens) -> Unit = {},
     ): List<ToolCall> = withContext(Dispatchers.IO) {
         ModelGuard.reason(p, model)?.let { throw LlmError(ModelGuard.warning(p, model, it), 400) }
         var fmt = learnedWire[wireKey(p)]?.takeIf { it == WireBodies.CHAT || it == WireBodies.RESPONSES } ?: WireBodies.detect(p)
@@ -312,7 +326,7 @@ object Llm {
                             attempt++
                             null
                         } else throw LlmError(friendly(code, errBody), code, hinted)
-                    } else readResponse(resp, fmt, guarded, onUsage).also {
+                    } else readResponse(resp, fmt, guarded, onUsage, onTokens).also {
                         if (flipped) { val w = if (responses) "responses" else "chat"; learnedWire[wireKey(p)] = w; onWireLearned(p.id, w) }
                     }
                 }
@@ -382,7 +396,7 @@ object Llm {
     }
 
     /** Reads any answer: a stream of events or one JSON body, in OpenAI chat, OpenAI responses, Anthropic or Gemini shape. The shape is recognised from the data itself, the format only breaks ties. */
-    private fun readResponse(resp: okhttp3.Response, fmt: String, onText: (String) -> Unit, onUsage: (Int) -> Unit = {}): List<ToolCall> {
+    private fun readResponse(resp: okhttp3.Response, fmt: String, onText: (String) -> Unit, onUsage: (Int) -> Unit = {}, onTokens: (Tokens) -> Unit = {}): List<ToolCall> {
         val ct = resp.headers["Content-Type"].orEmpty()
         val acc = Acc(onText, onUsage)
         if (ct.contains("event-stream")) {
@@ -413,6 +427,7 @@ object Llm {
                 acc.full(obj, fmt)
             }
         }
+        onTokens(acc.tokens())
         return acc.result()
     }
 
@@ -498,13 +513,18 @@ object Llm {
 
     private class Slot(var id: String = "", var name: String = "", val args: StringBuilder = StringBuilder())
 
-    private class Acc(val onText: (String) -> Unit, val onUsage: (Int) -> Unit = {}) {
+    private class Acc(val onTextRaw: (String) -> Unit, val onUsageRaw: (Int) -> Unit = {}) {
+        var promptT = 0; var completionT = 0; var chars = 0
+        val onText: (String) -> Unit = { t -> chars += t.length; onTextRaw(t) }
+        val onUsage: (Int) -> Unit = { n -> promptT = n; onUsageRaw(n) }
+        private fun out(e: JsonElement?) { ((e as? JsonPrimitive)?.intOrNull)?.takeIf { it > 0 }?.let { completionT = it } }
+        fun tokens(): Tokens = if (completionT > 0) Tokens(promptT, completionT, promptT == 0) else Tokens(promptT, Math.ceil(chars / 3.5).toInt(), true)
         val slots = LinkedHashMap<Int, Slot>()
         val done = ArrayList<ToolCall>()
 
         fun chatChunk(obj: JsonObject) {
             (obj["error"] as? JsonObject)?.let { throw LlmError(it["message"].str() ?: it.toString()) }
-            (obj["usage"] as? JsonObject)?.let { u -> ((u["prompt_tokens"] ?: u["input_tokens"]) as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }?.let(onUsage) }   // the provider's own count of the prompt
+            (obj["usage"] as? JsonObject)?.let { u -> ((u["prompt_tokens"] ?: u["input_tokens"]) as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }?.let(onUsage); out(u["completion_tokens"] ?: u["output_tokens"]) }   // the provider's own count of the prompt
             val choice = (obj["choices"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return
             val delta = (choice["delta"] as? JsonObject) ?: (choice["message"] as? JsonObject) ?: return
             delta["content"].str()?.takeIf { it.isNotEmpty() }?.let(onText)
@@ -549,6 +569,7 @@ object Llm {
         fun anthropicEvent(obj: JsonObject) {
             when (obj["type"].str()) {
                 "message_start" -> (((obj["message"] as? JsonObject)?.get("usage") as? JsonObject)?.get("input_tokens") as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }?.let(onUsage)
+                "message_delta" -> out((obj["usage"] as? JsonObject)?.get("output_tokens"))
                 "content_block_start" -> {
                     val b = obj["content_block"] as? JsonObject ?: return
                     val idx = (obj["index"] as? JsonPrimitive)?.intOrNull ?: slots.size
@@ -571,6 +592,7 @@ object Llm {
 
         fun anthropicFull(obj: JsonObject) {
             (((obj["usage"] as? JsonObject)?.get("input_tokens")) as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }?.let(onUsage)
+            out((obj["usage"] as? JsonObject)?.get("output_tokens"))
             (obj["content"] as? JsonArray)?.forEach { e ->
                 val b = e as? JsonObject ?: return@forEach
                 when (b["type"].str()) {
@@ -583,6 +605,7 @@ object Llm {
         fun geminiChunk(obj: JsonObject) {
             (obj["error"] as? JsonObject)?.let { throw LlmError(it["message"].str() ?: it.toString().take(300)) }
             (((obj["usageMetadata"] as? JsonObject)?.get("promptTokenCount")) as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }?.let(onUsage)
+            out((obj["usageMetadata"] as? JsonObject)?.get("candidatesTokenCount"))
             (obj["promptFeedback"] as? JsonObject)?.get("blockReason").str()?.let { throw LlmError("Gemini blocked this request ($it).") }
             val cand = (obj["candidates"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return
             ((cand["content"] as? JsonObject)?.get("parts") as? JsonArray)?.forEach { e ->
@@ -605,7 +628,7 @@ object Llm {
                         )
                     }
                 }
-                "response.completed" -> (((obj["response"] as? JsonObject)?.get("usage") as? JsonObject)?.get("input_tokens") as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }?.let(onUsage)
+                "response.completed" -> { val u = (obj["response"] as? JsonObject)?.get("usage") as? JsonObject; (u?.get("input_tokens") as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }?.let(onUsage); out(u?.get("output_tokens")) }
                 "response.failed", "error" -> {
                     val e = (obj["response"] as? JsonObject)?.get("error") ?: obj["error"] ?: obj
                     throw LlmError((e as? JsonObject)?.get("message").str() ?: e.toString().take(300))

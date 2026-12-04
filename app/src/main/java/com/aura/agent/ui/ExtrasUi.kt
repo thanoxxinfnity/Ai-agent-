@@ -26,6 +26,7 @@ import com.aura.agent.Route
 import com.aura.agent.agent.McpStatus
 import com.aura.agent.data.Ids
 import com.aura.agent.data.LocalFolder
+import com.aura.agent.data.UsageStat
 import com.aura.agent.net.FreeCatalog
 import com.aura.agent.net.McpException
 import com.aura.agent.net.McpFeatured
@@ -800,5 +801,85 @@ fun ChatVoiceDialog(vm: MainVM, onDismiss: () -> Unit) {
             }
         },
         confirmButton = { TextButton(onDismiss, Modifier.testTag("chatvoice-done")) { Text("Done", color = A.accent) } },
+    )
+}
+
+// ------------------------------------------------------------------ handoff and decisions
+
+/** What Aura wrote down about this project: the note from the last session, the decisions to keep and the approaches not to retry. */
+@Composable
+fun NotesDialog(vm: MainVM, onDismiss: () -> Unit) {
+    val chatId = vm.currentId.collectAsState().value
+    val repo by vm.pendingRepo.collectAsState()
+    val handoffs by vm.extras.handoffs.collectAsState()
+    val decisions by vm.extras.decisions.collectAsState()
+    val key = chatId?.let { com.aura.agent.agent.Handoff.keyOf(repo, it) }
+    val handoff = key?.let { k -> handoffs.firstOrNull { it.key == k } }
+    val mine = key?.let { k -> decisions.filter { it.key == k } }.orEmpty()
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = A.surface,
+        title = { Text("Handoff and decisions", fontFamily = FontFamily.Serif) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text("When a session stops, Aura writes a short note about it, and the AI keeps a list of decisions and of approaches that failed. The next session of this project starts from them. They stay on this phone.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+                if (key == null) Text("Send a message first: notes belong to a chat or its repository.", color = A.dim, fontSize = 13.sp)
+                else {
+                    Text("Last session", color = A.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    Text(handoff?.text ?: "Nothing yet. It is written when the AI finishes a task.", color = if (handoff == null) A.dim else A.text, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("handoff-text"))
+                    Text("Decisions and rejected approaches", color = A.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+                    if (mine.isEmpty()) Text("None yet.", color = A.dim, fontSize = 13.sp, modifier = Modifier.testTag("decisions-empty"))
+                    mine.forEach { d ->
+                        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("decision-row")) {
+                            Column(Modifier.weight(1f)) {
+                                Text((if (d.rejected) "Rejected: " else "Decided: ") + d.text, color = A.text, fontSize = 13.sp, lineHeight = 18.sp)
+                                if (d.why.isNotBlank()) Text("Why: " + d.why, color = A.dim, fontSize = 12.sp, lineHeight = 16.sp)
+                            }
+                            IconButton({ vm.extras.removeDecision(d.id) }, Modifier.testTag("decision-delete")) { AIcon(R.drawable.ic_trash, tint = A.dim, size = 18.dp) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onDismiss, Modifier.testTag("notes-done")) { Text("Done", color = A.accent) } },
+        dismissButton = { if (key != null && (handoff != null || mine.isNotEmpty())) TextButton({ vm.extras.clearNotes(key) }, Modifier.testTag("notes-clear")) { Text("Clear all", color = A.danger) } },
+    )
+}
+
+// ------------------------------------------------------------------ token and cost ledger
+
+internal fun tokensText(n: Long): String = when { n >= 1_000_000 -> "%.2fM".format(n / 1_000_000.0); n >= 10_000 -> "${n / 1000}k"; n >= 1000 -> "%.1fk".format(n / 1000.0); else -> n.toString() }
+internal fun usdText(c: Double): String = when { c <= 0.0 -> "$0"; c < 0.01 -> "<$0.01"; else -> "$" + "%.2f".format(c) }
+
+/** What this chat and the whole app have used so far. Tokens come from the provider's own counts where it gives them. */
+@Composable
+fun UsageDialog(vm: MainVM, onDismiss: () -> Unit) {
+    val chatId = vm.currentId.collectAsState().value
+    val all by vm.extras.usage.collectAsState()
+    val mine = chatId?.let { all[it] } ?: UsageStat()
+    val total = all.values.fold(UsageStat()) { a, b -> UsageStat(a.requests + b.requests, a.tokensIn + b.tokensIn, a.tokensOut + b.tokensOut, a.costUsd + b.costUsd, a.estimated || b.estimated, a.unpriced + b.unpriced) }
+    @Composable fun block(title: String, u: UsageStat, tag: String) {
+        Column(Modifier.testTag(tag), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(title, color = A.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
+            Text("${u.requests} requests  -  ${if (u.estimated) "about " else ""}${tokensText(u.tokensIn)} tokens in, ${tokensText(u.tokensOut)} out", color = A.text, fontSize = 13.sp)
+            Text(
+                if (u.requests == 0) "Nothing yet."
+                else if (u.unpriced == u.requests) "Cost unknown: this provider does not list prices (free models cost nothing)."
+                else (if (u.unpriced > 0) "At least " else "About ") + usdText(u.costUsd) + if (u.unpriced > 0) " (${u.unpriced} request(s) had no price)" else "",
+                color = A.dim, fontSize = 13.sp, lineHeight = 18.sp,
+            )
+        }
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = A.surface,
+        title = { Text("Usage and cost", fontFamily = FontFamily.Serif) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+                block("This chat", mine, "usage-chat")
+                block("All chats", total, "usage-all")
+                Text("Counted on this phone from what each provider reports. Prices come from the provider's model list when it has one, so treat the cost as an estimate and check the provider's own page for the real bill.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+            }
+        },
+        confirmButton = { TextButton(onDismiss, Modifier.testTag("usage-done")) { Text("Done", color = A.accent) } },
+        dismissButton = { TextButton({ vm.extras.resetUsage(null) }, Modifier.testTag("usage-reset")) { Text("Reset all", color = A.danger) } },
     )
 }

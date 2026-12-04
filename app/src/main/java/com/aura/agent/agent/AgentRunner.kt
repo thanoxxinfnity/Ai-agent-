@@ -97,7 +97,7 @@ class AgentRunner(private val app: App) {
         var failed: String? = null
         var assistantId: String? = null
         val turnId = dao.messagesOnce(chatId).lastOrNull { it.role == "user" }?.id ?: chatId
-        val state = RunState()
+        val state = RunState().also { it.turnId = turnId; runStates[chatId] = it }
         val outDir = java.io.File(app.filesDir, "cloud_out")
         val activeRepo = dao.chat(chatId)?.repo.orEmpty()
         val extraRepos = dao.chat(chatId)?.allRepos().orEmpty().filter { it != activeRepo }
@@ -256,11 +256,26 @@ class AgentRunner(private val app: App) {
         else if (!text.isNullOrBlank()) dao.upsertMessage(row.copy(content = text))
     }
 
+    private val runStates = java.util.concurrent.ConcurrentHashMap<String, RunState>()
+
+    /** "Nothing ends without a note": the handoff of the run that just stopped is kept for the next session of this project */
+    private suspend fun writeHandoff(chatId: String, error: String?) {
+        val st = runStates.remove(chatId) ?: return
+        runCatching {
+            val chat = dao.chat(chatId) ?: return
+            val msgs = dao.messagesOnce(chatId)
+            if (msgs.none { it.role == "assistant" && it.content.isNotBlank() } && error == null) return
+            val text = Handoff.draft(msgs, st.turnId, error, st.verified, st.verifyFailures, app.extras.planOn(chatId))
+            app.extras.setHandoff(Handoff.keyOf(chat.repo, chatId), text)
+        }
+    }
+
     private suspend fun finish(chatId: String, error: String?, notify: Boolean = true) {
         drainQueue(chatId)   // a message typed during a run that ended (stopped or failed) is kept in the chat, not lost
         if (error != null) {
             dao.upsertMessage(MessageEntity(Ids.id(), chatId, "assistant", error, Ids.now(), isError = true))
         }
+        writeHandoff(chatId, error)
         dao.setRunning(chatId, false, Ids.now())
         jobs.remove(chatId)
         active.update { it - chatId }
@@ -375,11 +390,15 @@ class AgentRunner(private val app: App) {
         var lastEmit = 0L
         val calls = try {
             LlmRouter.stream(
-                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), store.thinkMode.value, MemoryRules.block(dao.memoriesOnce()), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()), app.extras.planOn(chatId)), llm, Tools.defs + app.mcp.defs(),
+                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), store.thinkMode.value, MemoryRules.block(dao.memoriesOnce()), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId)), llm, Tools.defs + app.mcp.defs(),
                 LlmRouter.Hooks(
                     onSwitch = { msg -> dao.upsertMessage(MessageEntity(Ids.id(), chatId, "switch", msg, placeholder.createdAt - 1)) },
                     onWait = { sec -> status.value = "Rate limited, retrying in ${sec}s" },
                     onUsage = { t -> realUsage.update { it + (chatId to ContextMeter.Real(t, sentCount)) } },
+                    onTokens = { p, model, t ->
+                        // the ledger: tokens always, dollars where the provider lists a price (a model it calls free costs nothing)
+                        runCatching { app.extras.addUsage(chatId, t.prompt, t.completion, p.prices[model], t.estimated, free = model in p.free) }
+                    },
                 ),
                 effort = store.thinkMode.value.effort,
             ) { chunk ->
@@ -454,6 +473,14 @@ class AgentRunner(private val app: App) {
         val repo = repos.firstOrNull().orEmpty()
         val n = runCatching { ProjectNotes.load(app, repo) }.getOrNull() ?: return ""
         return ProjectNotes.block(repo, n.first, n.second)
+    }
+
+    /** the handoff and decisions of this project's earlier sessions, as a prompt block (or "") */
+    private suspend fun sessionNotes(chatId: String): String {
+        val chat = dao.chat(chatId) ?: return ""
+        val key = Handoff.keyOf(chat.repo, chatId)
+        val b = Handoff.block(app.extras.handoffFor(key), app.extras.decisionsFor(key))
+        return if (b.isBlank()) "" else "\n\n" + b
     }
 
     private fun systemPrompt(repos: List<String> = emptyList(), mode: ThinkMode = ThinkMode.STEADY, memory: String = "", long: Boolean = false, notes: String = "", plan: Boolean = false): String {
@@ -554,6 +581,7 @@ You have GitHub tools that act with the user's token. When the user wants an app
 Cloud and browser: for heavy tasks (builds, tests, installs, long scripts) use cloud_exec, which runs in the user's own GitHub Codespace; fetch results with cloud_download. For anything that needs a real browser (open live sites, scrape, fill forms, test a UI, verify a deployed app) use agent_browser (CLI, good default) or playwright_tools and playwright_call (Playwright MCP). Both run headless in the codespace. The codespace is stopped automatically when your task ends, so do not try to stop it. If a cloud tool returns NO_CODESPACE_TOKEN, politely tell the user to add their GitHub Codespace token in Settings first.
 Mindset: you are a capable, determined builder. Treat every request as something you can get done, and take it all the way to a working, passing result instead of stopping halfway or handing the user a to-do list. Never say you cannot do something before you have tried it with your tools. When a step fails, read the real error, work out the cause and try a different approach: if the first way is blocked, try a second and a third (another tool, another file, another route such as GitHub instead of the codespace, a smaller step first). Keep going until the build, test or deploy really passes. Courage is not pretending: never fake a pass, skip or delete a test, hide an error or claim something works that you did not verify. If something truly cannot be done after honest, different attempts, say exactly what you tried, what blocks it and what the user can do next, in one short message.
 How not to fail (do this every time you build or change code): 1) Understand before you write: read the README, the folder layout and the existing build files (search_code, read_lines) and copy the conventions already there. 2) Work in small steps and check each one: make one coherent change, run verify_project or the CI run, read the result, then continue; never pile up many unverified changes. 3) When a build fails, read the FIRST real error (github_run_logs shows the error lines, then the tail), fix that root cause only, and run again; later errors are often just echoes of the first. Do not guess at a fix you have not read the error for. 4) Everything you reference must exist: every import, class, function, resource (launcher icon, theme, strings, layouts), manifest entry, file and dependency. Before you finish a file, list what it refers to and make sure each item exists or create it. Do not invent library APIs or versions: use well-known stable ones. 5) New Android apps: use versions that work together, AGP 8.5.2, Kotlin 1.9.24, Compose compiler 1.5.14 with Compose BOM 2024.06.00, Gradle 8.7, JDK 17, compileSdk 34, minSdk 26; keep the applicationId and package consistent between build.gradle, the manifest and the Kotlin files; provide a launcher icon (mipmap or an adaptive-icon vector), a theme and every string the manifest uses; keep dependencies few. A GitHub Actions workflow for it: actions/checkout, actions/setup-java with temurin 17, gradle/actions/setup-gradle with gradle-version 8.7, then gradle assembleDebug --no-daemon --stacktrace (or assembleRelease), and upload the apk; if there is no Gradle wrapper do not call ./gradlew. 6) Never repeat the same failing action: change something real (another file, tool, version or route) each time, and stop after the attempt limit with an honest summary. 7) Keep secrets out of code, logs and replies. 8) End with a short, truthful report: what you did, what you verified (and how), what still fails and the one next step for the user. Say "done" only when it really passed.
+Decisions: when you make a lasting choice (a library, a structure, a rule) or an approach fails or the user turns it down, call record_decision once, with a one-sentence reason, so the next session does not repeat or undo it. Do not record small details.
 Project instructions: if the user asks you to set them up ("init", "make an AURA.md"), look at the repository first (README, build files, folder layout, existing CI), then write a short AURA.md at its top with the build and test commands, how the code is organised, the conventions to keep and the things to avoid, using the normal repository tools (the push rules still apply). Keep it under about 100 lines and update it when the project changes in a way that matters.
 Waiting: when something takes a while (a build, a deploy, a long job) do not keep checking in a loop. Call schedule_check with the minutes to wait and a note about what to check, then end your turn with a short message; Aura wakes you up then, so the user never has to type continue. When a wake-up message arrives, do what your note says. If the job is done, cancel nothing more and give the result.
 Working rules: never rewrite an existing file. Find code with search_code and find_files, read only the lines you need with read_lines, then change it with edit_file_diff (GitHub repo) or cloud_edit_file (codespace) using the exact existing text. If a tool reports a mismatch, read the lines again and retry. Never write placeholders such as "// ... rest of code". After every code change run verify_project and fix the errors it reports until it prints VERIFY PASS (the tool says when the attempt limit is reached). For large investigations hand focused questions to delegate so your own context stays small. Dangerous commands ask the user for approval; if you get DENIED do not retry it. Every turn is checkpointed, so the user can undo it.

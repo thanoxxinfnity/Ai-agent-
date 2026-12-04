@@ -634,6 +634,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
     var freeList by remember(route) { mutableStateOf(existing?.free ?: emptyList()) }
     var priced by remember(route) { mutableStateOf(existing?.priced ?: false) }
     var contextMap by remember(route) { mutableStateOf(existing?.contexts ?: emptyMap()) }
+    var priceMap by remember(route) { mutableStateOf(existing?.prices ?: emptyMap()) }
     var limitedNote by remember(route) { mutableStateOf(false) }
     val priceFilter by vm.extras.priceFilter.collectAsState()
 
@@ -642,7 +643,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
         modelsUrl = modelsUrl.trim(),
         headers = com.aura.agent.net.Llm.parseHeaders(headers),
         models = models, defaultModel = defaultModel.ifBlank { models.firstOrNull().orEmpty() },
-        rpm = rpm.toIntOrNull()?.coerceIn(0, 100000) ?: 0, reasoning = reasoning, blocked = blockedMap, free = freeList.filter { it in models }, priced = priced, contexts = contextMap.filterKeys { it in models },
+        rpm = rpm.toIntOrNull()?.coerceIn(0, 100000) ?: 0, reasoning = reasoning, blocked = blockedMap, free = freeList.filter { it in models }, priced = priced, contexts = contextMap.filterKeys { it in models }, prices = priceMap.filterKeys { it in models },
     )
     val built = remember { mutableStateOf<Provider?>(null) }
     val badHeader = remember(headers) { com.aura.agent.net.Llm.headerProblem(headers) }
@@ -698,7 +699,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                         scope.launch {
                             vm.fetchModels(build()).onSuccess { full ->
                                 val list = full.models
-                                models = list; blockedMap = full.blocked; freeList = full.free.toList(); priced = full.priced; contextMap = full.contexts; limitedNote = full.limitedToFree
+                                models = list; blockedMap = full.blocked; freeList = full.free.toList(); priced = full.priced; contextMap = full.contexts; priceMap = full.prices; limitedNote = full.limitedToFree
                                 if (defaultModel.isBlank() || defaultModel !in list || defaultModel in full.blocked) defaultModel = list.firstOrNull { it !in full.blocked }.orEmpty()
                                 if (list.isEmpty()) error = "The endpoint returned no models. Add one manually below."
                                 else if (full.blocked.isNotEmpty()) error = "${full.blocked.size} models are greyed out: they cannot do normal chat (live, speech, embedding or image models)."

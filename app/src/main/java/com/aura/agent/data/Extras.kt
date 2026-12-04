@@ -30,6 +30,18 @@ data class ImageEndpoint(val id: String, val name: String, val baseUrl: String, 
 @Serializable
 data class ScheduledCheck(val id: String, val chatId: String, val atMillis: Long, val note: String)
 
+/** The note drafted when a session stopped: what was asked, what came of it, what changed and what is next. Kept per repository (or per chat without one). */
+@Serializable
+data class HandoffNote(val key: String, val text: String, val atMillis: Long)
+
+/** A lasting choice, or an approach that was tried and rejected, so nobody repeats it. */
+@Serializable
+data class DecisionNote(val id: String, val key: String, val text: String, val why: String = "", val rejected: Boolean = false, val atMillis: Long = 0)
+
+/** What a chat has used: requests, tokens and the cost where the provider lists prices. */
+@Serializable
+data class UsageStat(val requests: Int = 0, val tokensIn: Long = 0, val tokensOut: Long = 0, val costUsd: Double = 0.0, val estimated: Boolean = false, val unpriced: Int = 0)
+
 /** One API key in the hidden key box. The model only ever sees [name] and [baseUrl]; [key] is used by the app alone. */
 @Serializable
 data class VaultKey(
@@ -104,6 +116,43 @@ class Extras(ctx: Context) {
     fun chainOf(chatId: String) = chains()[chatId] ?: 0
     @Synchronized fun bumpChain(chatId: String) { val m = chains(); m[chatId] = (m[chatId] ?: 0) + 1; prefs.edit().putString("scheduleChain", AppJson.encodeToString(m.toMap())).apply() }
     @Synchronized fun resetChain(chatId: String) { val m = chains(); if (m.remove(chatId) != null) prefs.edit().putString("scheduleChain", AppJson.encodeToString(m.toMap())).apply() }
+
+    // ---- token and cost ledger per chat ----
+    private val _usage = MutableStateFlow(runCatching { AppJson.decodeFromString<Map<String, UsageStat>>(prefs.getString("usage", "{}") ?: "{}") }.getOrDefault(emptyMap()))
+    val usage: StateFlow<Map<String, UsageStat>> = _usage.asStateFlow()
+    /** adds one answer to the chat's ledger; [price] is [input, output] dollars per million tokens or null when the provider lists none */
+    @Synchronized fun addUsage(chatId: String, tokensIn: Int, tokensOut: Int, price: List<Double>?, estimated: Boolean, free: Boolean = false) {
+        val cur = _usage.value[chatId] ?: UsageStat()
+        val cost = if (free) 0.0 else price?.let { tokensIn * it[0] / 1_000_000.0 + tokensOut * it[1] / 1_000_000.0 }
+        val next = cur.copy(requests = cur.requests + 1, tokensIn = cur.tokensIn + tokensIn, tokensOut = cur.tokensOut + tokensOut,
+            costUsd = cur.costUsd + (cost ?: 0.0), estimated = cur.estimated || estimated, unpriced = cur.unpriced + if (cost == null) 1 else 0)
+        val m = _usage.value + (chatId to next)
+        _usage.value = if (m.size > 400) m.entries.toList().takeLast(400).associate { it.key to it.value } else m
+        prefs.edit().putString("usage", AppJson.encodeToString(_usage.value)).apply()
+    }
+    fun usageFor(chatId: String): UsageStat = _usage.value[chatId] ?: UsageStat()
+    fun usageTotal(): UsageStat = _usage.value.values.fold(UsageStat()) { a, b -> UsageStat(a.requests + b.requests, a.tokensIn + b.tokensIn, a.tokensOut + b.tokensOut, a.costUsd + b.costUsd, a.estimated || b.estimated, a.unpriced + b.unpriced) }
+    @Synchronized fun resetUsage(chatId: String?) { _usage.value = if (chatId == null) emptyMap() else _usage.value - chatId; prefs.edit().putString("usage", AppJson.encodeToString(_usage.value)).apply() }
+
+    // ---- handoff and decision notes (per repository, or per chat when there is no repository) ----
+    private val _handoffs = MutableStateFlow(runCatching { AppJson.decodeFromString<List<HandoffNote>>(prefs.getString("handoffs", "[]") ?: "[]") }.getOrDefault(emptyList()))
+    val handoffs: StateFlow<List<HandoffNote>> = _handoffs.asStateFlow()
+    private val _decisions = MutableStateFlow(runCatching { AppJson.decodeFromString<List<DecisionNote>>(prefs.getString("decisions", "[]") ?: "[]") }.getOrDefault(emptyList()))
+    val decisions: StateFlow<List<DecisionNote>> = _decisions.asStateFlow()
+    fun handoffFor(key: String): HandoffNote? = _handoffs.value.firstOrNull { it.key == key }
+    fun decisionsFor(key: String): List<DecisionNote> = _decisions.value.filter { it.key == key }
+    @Synchronized fun setHandoff(key: String, text: String) {
+        val l = (_handoffs.value.filterNot { it.key == key } + if (text.isBlank()) emptyList() else listOf(HandoffNote(key, text.take(2000), System.currentTimeMillis()))).takeLast(40)
+        _handoffs.value = l; prefs.edit().putString("handoffs", AppJson.encodeToString(l)).apply()
+    }
+    @Synchronized fun addDecision(d: DecisionNote): Boolean {
+        val mine = _decisions.value.filter { it.key == d.key }
+        if (mine.any { it.text.equals(d.text, true) && it.rejected == d.rejected }) return false   // already written down
+        val keep = _decisions.value.filter { it.key != d.key } + (mine + d).takeLast(30)
+        _decisions.value = keep.takeLast(300); prefs.edit().putString("decisions", AppJson.encodeToString(_decisions.value)).apply(); return true
+    }
+    @Synchronized fun removeDecision(id: String) { _decisions.value = _decisions.value.filterNot { it.id == id }; prefs.edit().putString("decisions", AppJson.encodeToString(_decisions.value)).apply() }
+    @Synchronized fun clearNotes(key: String) { setHandoff(key, ""); _decisions.value = _decisions.value.filterNot { it.key == key }; prefs.edit().putString("decisions", AppJson.encodeToString(_decisions.value)).apply() }
 
     // ---- plan mode: chats where the agent may only read and plan until the user approves ----
     private val _planChats = MutableStateFlow(runCatching { AppJson.decodeFromString<List<String>>(prefs.getString("planChats", "[]") ?: "[]") }.getOrDefault(emptyList()).toSet())

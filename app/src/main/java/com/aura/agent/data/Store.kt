@@ -29,6 +29,8 @@ data class Provider(
     val priced: Boolean = false,
     /** each model's own context window in tokens, where the provider lists it */
     val contexts: Map<String, Int> = emptyMap(),
+    /** price per million tokens as [input, output] in US dollars, for the models whose provider lists prices */
+    val prices: Map<String, List<Double>> = emptyMap(),
     /** requests per minute this provider allows; 0 = Aura's built-in default for known hosts */
     val rpm: Int = 0,
     /** "auto" sends the reasoning level only to hosts known to accept it; "on" always; "off" never */

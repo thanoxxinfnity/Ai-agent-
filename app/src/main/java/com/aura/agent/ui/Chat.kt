@@ -149,6 +149,8 @@ fun ChatHost(vm: MainVM) {
     var foldersSheet by remember { mutableStateOf(false) }
     var chatMenu by remember { mutableStateOf(false) }
     var voiceDialog by remember { mutableStateOf(false) }
+    var notesDialog by remember { mutableStateOf(false) }
+    var usageDialog by remember { mutableStateOf(false) }
     val pending by vm.pending.collectAsState()
     val attachMsg by vm.attachMsg.collectAsState()
     val previewing by vm.previewFile.collectAsState()
@@ -210,6 +212,10 @@ fun ChatHost(vm: MainVM) {
                             onClick = { chatMenu = false; addRepoMode = true; newRepoFirst = false; repoPicker = true })
                         DropdownMenuItem(text = { Text(stringResource(R.string.new_repository)) }, leadingIcon = { AIcon(R.drawable.ic_plus, size = 18.dp) }, modifier = Modifier.testTag("menu-new-repo"),
                             onClick = { chatMenu = false; addRepoMode = true; newRepoFirst = true; repoPicker = true })
+                        DropdownMenuItem(text = { Text("Usage and cost") }, leadingIcon = { AIcon(R.drawable.ic_chip, size = 18.dp) }, modifier = Modifier.testTag("menu-usage"),
+                            onClick = { chatMenu = false; usageDialog = true })
+                        DropdownMenuItem(text = { Text("Handoff and decisions") }, leadingIcon = { AIcon(R.drawable.ic_file, size = 18.dp) }, modifier = Modifier.testTag("menu-notes"),
+                            onClick = { chatMenu = false; notesDialog = true })
                         DropdownMenuItem(text = { Text("Voice for this chat") }, leadingIcon = { AIcon(R.drawable.ic_speaker, size = 18.dp) }, modifier = Modifier.testTag("menu-voice"),
                             onClick = { chatMenu = false; voiceDialog = true })
                         DropdownMenuItem(text = { Text(stringResource(R.string.phone_folders)) }, leadingIcon = { AIcon(R.drawable.ic_file, size = 18.dp) }, modifier = Modifier.testTag("menu-folders"),
@@ -281,6 +287,8 @@ fun ChatHost(vm: MainVM) {
     if (repoPicker) RepoPicker(vm, attach = addRepoMode, createFirst = newRepoFirst, attached = vm.repoList(chat)) { repoPicker = false; addRepoMode = false; newRepoFirst = false }
     if (foldersSheet) FoldersSheet(vm) { foldersSheet = false }
     if (voiceDialog) ChatVoiceDialog(vm) { voiceDialog = false }
+    if (notesDialog) NotesDialog(vm) { notesDialog = false }
+    if (usageDialog) UsageDialog(vm) { usageDialog = false }
     val priceFilter by vm.extras.priceFilter.collectAsState()
     if (picker) ModelPicker(
         providers = providers, activeProvider = activeProvider, activeModel = activeModel, auto = auto,
