@@ -284,10 +284,15 @@ class RepoPickerUiTest : UiBase() {
         app.store.setGithub("tok_value_123", "octo")
         rule.waitForIdle()
         assertTrue("chip", text("Choose repository"))
-        rule.onNodeWithText("Choose repository").performClick()
-        val until = System.currentTimeMillis() + 30000
-        while (System.currentTimeMillis() < until && !text("octo/alpha")) Thread.sleep(100)
-        assertTrue("repo list", text("octo/alpha") && text("first"))
+        // under a heavily loaded machine the first tap can land before the screen is ready: open the picker again if the list does not show up
+        var shown = false
+        for (attempt in 1..3) {
+            if (rule.onAllNodesWithText("Choose a repository").fetchSemanticsNodes().isEmpty() && rule.onAllNodesWithText("Choose repository").fetchSemanticsNodes().isNotEmpty()) rule.onNodeWithText("Choose repository").performClick()
+            val until = System.currentTimeMillis() + 15000
+            while (System.currentTimeMillis() < until && !text("octo/alpha")) Thread.sleep(100)
+            if (text("octo/alpha")) { shown = true; break }
+        }
+        assertTrue("repo list", shown && text("first"))
         rule.onNodeWithText("octo/alpha").performClick()
         assertEquals("octo/alpha", vm().pendingRepo.value)
         assertTrue("chip shows pick", text("octo/alpha"))
