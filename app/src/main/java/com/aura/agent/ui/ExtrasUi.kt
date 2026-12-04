@@ -36,7 +36,7 @@ import com.aura.agent.net.RegistryEntry
 import kotlinx.coroutines.launch
 
 @Composable
-private fun CardRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
+internal fun CardRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
     Row(
         modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(16.dp)).background(A.surface).border(1.dp, A.border, RoundedCornerShape(16.dp)).padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 10.dp),
         verticalAlignment = Alignment.CenterVertically, content = content,
@@ -882,4 +882,41 @@ fun UsageDialog(vm: MainVM, onDismiss: () -> Unit) {
         confirmButton = { TextButton(onDismiss, Modifier.testTag("usage-done")) { Text("Done", color = A.accent) } },
         dismissButton = { TextButton({ vm.extras.resetUsage(null) }, Modifier.testTag("usage-reset")) { Text("Reset all", color = A.danger) } },
     )
+}
+
+// ------------------------------------------------------------------ approval rules
+
+/** Standing answers to the AI's "may I do this?" questions. Deny always wins; no rule means Aura asks you as usual. */
+@Composable
+fun ApprovalRulesSection(vm: MainVM) {
+    val rules by vm.extras.approvalRules.collectAsState()
+    var adding by remember { mutableStateOf(false) }
+    Text("Write a pattern for what the AI asks to do (for example  API request: GET api.vercel.com*  or  Use Linear (MCP)*) and choose to always allow or always deny it. * matches anything. A deny rule beats an allow rule. Dangerous commands, production deploys and deletes can only be allowed by a rule you write yourself.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    if (rules.isEmpty()) Text("No rules yet. Tap \"Approve and always allow this exact action\" in an approval box, or add one here.", color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 2.dp, bottom = 8.dp).testTag("rules-empty"))
+    rules.forEach { r ->
+        CardRow(Modifier.testTag("rule-row")) {
+            Column(Modifier.weight(1f)) {
+                Text(r.pattern, color = A.text, fontSize = 14.sp, fontFamily = FontFamily.Monospace, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                Text(if (r.allow) "Always allow" else "Always deny", color = if (r.allow) A.ok else A.danger, fontSize = 12.sp, modifier = Modifier.clickable { vm.extras.flipRule(r.id) }.padding(vertical = 4.dp).testTag("rule-flip"))
+            }
+            IconButton({ vm.extras.removeRule(r.id) }, Modifier.testTag("rule-delete")) { AIcon(R.drawable.ic_trash, tint = A.dim, size = 20.dp) }
+        }
+    }
+    PillButton("Add a rule", { adding = true }, primary = false, modifier = Modifier.testTag("rule-add"))
+    if (adding) {
+        var pattern by remember { mutableStateOf("") }
+        var allow by remember { mutableStateOf(false) }
+        AlertDialog(
+            onDismissRequest = { adding = false }, containerColor = A.surface,
+            title = { Text("Add a rule", fontFamily = FontFamily.Serif) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Field("Pattern (* = anything)", pattern, { pattern = it }, placeholder = "Open a link on your phone", mono = true, tag = "rule-pattern")
+                    Segmented(listOf("deny" to "Always deny", "allow" to "Always allow"), if (allow) "allow" else "deny") { allow = it == "allow" }
+                }
+            },
+            confirmButton = { TextButton({ if (vm.extras.addRule(pattern, allow) != null) adding = false }, Modifier.testTag("rule-save")) { Text("Save", color = A.accent) } },
+            dismissButton = { TextButton({ adding = false }) { Text("Cancel", color = A.dim) } },
+        )
+    }
 }

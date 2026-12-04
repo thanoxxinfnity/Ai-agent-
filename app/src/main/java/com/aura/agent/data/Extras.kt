@@ -38,6 +38,14 @@ data class HandoffNote(val key: String, val text: String, val atMillis: Long)
 @Serializable
 data class DecisionNote(val id: String, val key: String, val text: String, val why: String = "", val rejected: Boolean = false, val atMillis: Long = 0)
 
+/** A small app the AI built for the user (a tracker, a calculator ...), kept as one HTML file on the phone. */
+@Serializable
+data class PanelMeta(val id: String, val title: String, val createdAt: Long, val updatedAt: Long)
+
+/** Your own standing answer to an approval question: a pattern (with * as a wildcard) matched against what the AI asks to do, and what to answer. */
+@Serializable
+data class ApprovalRule(val id: String, val pattern: String, val allow: Boolean)
+
 /** What a chat has used: requests, tokens and the cost where the provider lists prices. */
 @Serializable
 data class UsageStat(val requests: Int = 0, val tokensIn: Long = 0, val tokensOut: Long = 0, val costUsd: Double = 0.0, val estimated: Boolean = false, val unpriced: Int = 0)
@@ -116,6 +124,36 @@ class Extras(ctx: Context) {
     fun chainOf(chatId: String) = chains()[chatId] ?: 0
     @Synchronized fun bumpChain(chatId: String) { val m = chains(); m[chatId] = (m[chatId] ?: 0) + 1; prefs.edit().putString("scheduleChain", AppJson.encodeToString(m.toMap())).apply() }
     @Synchronized fun resetChain(chatId: String) { val m = chains(); if (m.remove(chatId) != null) prefs.edit().putString("scheduleChain", AppJson.encodeToString(m.toMap())).apply() }
+
+    // ---- panels: small apps built by the AI ----
+    private val _panels = MutableStateFlow(runCatching { AppJson.decodeFromString<List<PanelMeta>>(prefs.getString("panels", "[]") ?: "[]") }.getOrDefault(emptyList()))
+    val panels: StateFlow<List<PanelMeta>> = _panels.asStateFlow()
+    @Synchronized fun savePanelMeta(p: PanelMeta) {
+        val l = if (_panels.value.any { it.id == p.id }) _panels.value.map { if (it.id == p.id) p else it } else _panels.value + p
+        _panels.value = l; prefs.edit().putString("panels", AppJson.encodeToString(l)).apply()
+    }
+    @Synchronized fun removePanelMeta(id: String) { _panels.value = _panels.value.filterNot { it.id == id }; prefs.edit().putString("panels", AppJson.encodeToString(_panels.value)).apply() }
+
+    // ---- approval rules: standing answers to "may I do this?" ----
+    private val _rules = MutableStateFlow(runCatching { AppJson.decodeFromString<List<ApprovalRule>>(prefs.getString("approvalRules", "[]") ?: "[]") }.getOrDefault(emptyList()))
+    val approvalRules: StateFlow<List<ApprovalRule>> = _rules.asStateFlow()
+    private fun saveRules(l: List<ApprovalRule>) { _rules.value = l; prefs.edit().putString("approvalRules", AppJson.encodeToString(l)).apply() }
+    @Synchronized fun addRule(pattern: String, allow: Boolean): ApprovalRule? {
+        val p = pattern.trim().take(200); if (p.length < 3) return null
+        _rules.value.firstOrNull { it.pattern.equals(p, true) && it.allow == allow }?.let { return it }
+        val r = ApprovalRule(Ids.id(), p, allow); saveRules((_rules.value + r).takeLast(60)); return r
+    }
+    @Synchronized fun removeRule(id: String) = saveRules(_rules.value.filterNot { it.id == id })
+    @Synchronized fun flipRule(id: String) = saveRules(_rules.value.map { if (it.id == id) it.copy(allow = !it.allow) else it })
+    /** What the rules say about this request: false = deny, true = allow, null = ask the user. A deny rule always beats an allow rule. */
+    fun ruleFor(title: String, detail: String): Boolean? {
+        val rules = _rules.value
+        fun hit(r: ApprovalRule) = wildcard(r.pattern).containsMatchIn(title) || wildcard(r.pattern).containsMatchIn(title + "\n" + detail.take(300))
+        if (rules.any { !it.allow && hit(it) }) return false
+        if (rules.any { it.allow && hit(it) }) return true
+        return null
+    }
+    private fun wildcard(p: String): Regex = Regex("^" + p.trim().split("*").joinToString(".*") { Regex.escape(it) }, setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL))
 
     // ---- token and cost ledger per chat ----
     private val _usage = MutableStateFlow(runCatching { AppJson.decodeFromString<Map<String, UsageStat>>(prefs.getString("usage", "{}") ?: "{}") }.getOrDefault(emptyMap()))

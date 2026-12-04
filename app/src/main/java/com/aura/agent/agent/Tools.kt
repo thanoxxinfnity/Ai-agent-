@@ -26,7 +26,7 @@ object Tools {
         putJsonArray("required") { add("path"); add("content") }
     }
 
-    val defs: List<ToolDef> by lazy { (baseDefs + ToolsPro.defs + ToolsVercel.defs + ToolsMemory.defs + ToolsLive.defs + ToolsMcp.defs + ToolsFolders.defs + ToolsVault.defs + ToolsFiles.defs + ToolsSchedule.defs + ToolsNotes.defs).map(::relaxRepo) }
+    val defs: List<ToolDef> by lazy { (baseDefs + ToolsPro.defs + ToolsVercel.defs + ToolsMemory.defs + ToolsLive.defs + ToolsMcp.defs + ToolsFolders.defs + ToolsVault.defs + ToolsFiles.defs + ToolsSchedule.defs + ToolsNotes.defs + ToolsPanels.defs).map(::relaxRepo) }
 
     /** `repo` stops being required: it defaults to the repository chosen when the chat started. */
     private fun relaxRepo(t: ToolDef): ToolDef {
@@ -145,7 +145,7 @@ object Tools {
 
     /** the tools that only look: they still work while the user has not approved a plan */
     val PLAN_ALLOWED: Set<String> by lazy {
-        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "search_memory", "delegate", "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list")
+        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "search_memory", "delegate", "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list", "list_panels", "read_panel")
     }
 
     suspend fun execute(ctx: ToolCtx, name: String, argsJson: String): String {
@@ -177,6 +177,7 @@ object Tools {
         if (name in ToolsLive.NAMES) return ToolsLive.run(ctx, name, a)
         if (name in ToolsMcp.NAMES) return ToolsMcp.run(ctx, name, a)
         if (name in ToolsFolders.NAMES) return ToolsFolders.run(ctx, name, a)
+        if (name in ToolsPanels.NAMES) return if (ctx.readOnly) "ERROR: workers cannot change panels." else ToolsPanels.run(ctx, name, a)
         if (name in ToolsNotes.NAMES) return if (ctx.readOnly) "ERROR: workers cannot write notes." else ToolsNotes.run(ctx, name, a)
         if (name in ToolsSchedule.NAMES) return if (ctx.readOnly) "ERROR: workers cannot schedule wake-ups." else ToolsSchedule.run(ctx, name, a)
         if (name in ToolsVault.NAMES) return ToolsVault.run(ctx, name, a)
@@ -504,6 +505,11 @@ object Tools {
         "github_run_logs" -> "Reading build logs"
         "schedule_check" -> "Scheduling a check"
         "record_decision" -> "Noting a decision"
+        "create_panel" -> "Building a panel"
+        "update_panel" -> "Updating a panel"
+        "read_panel" -> "Reading a panel"
+        "list_panels" -> "Listing panels"
+        "delete_panel" -> "Deleting a panel"
         "schedule_cancel" -> "Cancelling scheduled checks"
         "github_latest_release" -> "Looking up release"
         else -> name

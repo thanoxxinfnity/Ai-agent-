@@ -82,6 +82,8 @@ fun MainScreen(vm: MainVM) {
                     }
                     Spacer(Modifier.height(10.dp))
                     Text("Aura will wait for your answer. No answer in 10 minutes counts as Deny.", color = A.dim, fontSize = 12.sp)
+                    if (vm.runner.ruleSafe(ap.title)) Text("Approve and always allow this exact action", color = A.accent, fontSize = 13.sp,
+                        modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable { vm.runner.resolveApproval(ap.id, true, rule = true) }.padding(vertical = 6.dp).testTag("approve-rule"))
                 }
             },
             confirmButton = {
@@ -109,13 +111,15 @@ fun MainScreen(vm: MainVM) {
                     Route.Mcp -> McpScreen(vm)
                     Route.McpBrowse -> McpBrowseScreen(vm)
                     Route.Browse -> FolderBrowserScreen(vm)
+                    Route.Panels -> PanelsScreen(vm)
+                    is Route.PanelView -> PanelViewScreen(vm, r.id)
                     else -> SettingsScreen(vm)
                 }
             }
         }
         if (ghToken.isBlank() && !skipped) LoginGate(vm) { skipped = true }
     }
-    BackHandler0(route != Route.Chat) { vm.go(when { route == Route.McpBrowse -> Route.Mcp; route == Route.Browse -> if (vm.browseUp()) Route.Browse else Route.Settings; route is Route.Provider || route == Route.Memory || route == Route.Mcp -> Route.Settings; else -> Route.Chat }) }
+    BackHandler0(route != Route.Chat) { vm.go(when { route == Route.McpBrowse -> Route.Mcp; route == Route.Browse -> if (vm.browseUp()) Route.Browse else Route.Settings; route is Route.PanelView -> Route.Panels; route == Route.Panels -> Route.Chat; route is Route.Provider || route == Route.Memory || route == Route.Mcp -> Route.Settings; else -> Route.Chat }) }
 }
 
 @Composable
@@ -181,6 +185,7 @@ fun ChatHost(vm: MainVM) {
                 onOpen = { vm.openChat(it); scope.launch { drawer.close() } },
                 onRename = vm::rename, onDelete = vm::delete,
                 onSettings = { scope.launch { drawer.close() }; vm.go(Route.Settings) },
+                onPanels = { scope.launch { drawer.close() }; vm.go(Route.Panels) },
             )
         },
     ) {
@@ -904,7 +909,7 @@ private fun RepoRow(title: String, sub: String, selected: Boolean, lock: Boolean
 @Composable
 private fun DrawerContent(
     chats: List<ChatEntity>, selected: String?, onNew: () -> Unit, onOpen: (String) -> Unit,
-    onRename: (String, String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit,
+    onRename: (String, String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onPanels: () -> Unit = {},
 ) {
     var query by remember { mutableStateOf("") }
     var renaming by remember { mutableStateOf<ChatEntity?>(null) }
@@ -958,6 +963,14 @@ private fun DrawerContent(
                         }
                     }
                 }
+            }
+            Row(
+                Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onPanels).padding(horizontal = 12.dp, vertical = 13.dp).testTag("drawer-panels"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AIcon(R.drawable.ic_sparkle, size = 22.dp)
+                Spacer(Modifier.width(12.dp))
+                Text("Panels", color = A.text, fontSize = 15.sp)
             }
             Row(
                 Modifier.fillMaxWidth().padding(vertical = 10.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onSettings).padding(horizontal = 12.dp, vertical = 13.dp),

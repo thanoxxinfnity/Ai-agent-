@@ -22,6 +22,8 @@ sealed interface Route {
     data object Mcp : Route
     data object McpBrowse : Route
     data object Browse : Route
+    data object Panels : Route
+    data class PanelView(val id: String) : Route
     data class Provider(val id: String?, val preset: String? = null) : Route
 }
 

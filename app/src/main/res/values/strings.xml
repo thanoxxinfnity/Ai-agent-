@@ -81,4 +81,5 @@
     <string name="sec_dictation">Voice typing (microphone)</string>
     <string name="sec_images">Image generators</string>
     <string name="sec_scheduled">Scheduled checks</string>
+    <string name="sec_rules">Approval rules</string>
 </resources>
