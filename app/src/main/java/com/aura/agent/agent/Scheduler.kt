@@ -39,10 +39,14 @@ object Scheduler {
         for (c in due) {
             val chat = app.db.dao().chat(c.chatId) ?: continue
             if (app.runner.isActive(c.chatId)) { app.extras.addScheduled(c.copy(atMillis = now + fireDelayMs)); continue }   // still working: look again shortly
-            app.extras.bumpChain(c.chatId)
+            val recurring = c.repeatMin > 0
+            if (!recurring) app.extras.bumpChain(c.chatId)
             val n = app.extras.chainOf(c.chatId)
+            // a routine comes back by itself until its repeats run out
+            if (recurring && c.repeatsLeft > 0) app.extras.addScheduled(c.copy(id = Ids.id(), atMillis = now + c.repeatMin * 60_000L, repeatsLeft = c.repeatsLeft - 1))
             app.db.dao().upsertMessage(MessageEntity(Ids.id(), c.chatId, "user",
-                "[Scheduled check $n of ${ToolsSchedule.MAX_CHAIN}] You asked to be woken up. Your note: ${c.note}\nDo it now. If the job is still running and needs more time, schedule another check; if it is done, give the user the result.", Ids.now()))
+                (if (recurring) "[Recurring check, ${c.repeatsLeft} more after this one] You set up this routine. Your note: ${c.note}\nDo it now and give the user the result."
+                 else "[Scheduled check $n of ${ToolsSchedule.MAX_CHAIN}] You asked to be woken up. Your note: ${c.note}\nDo it now. If the job is still running and needs more time, schedule another check; if it is done, give the user the result."), Ids.now()))
             app.db.dao().touch(c.chatId, Ids.now())
             app.runner.start(c.chatId)
             woken++

@@ -14,6 +14,10 @@ object Handoff {
     /** notes belong to the repository when the chat has one, otherwise to the chat */
     fun keyOf(repo: String, chatId: String) = repo.ifBlank { chatId }
 
+    /** the key of this chat's notes: its repository, else its project (so all chats of a project share them), else the chat itself */
+    fun keyFor(app: com.aura.agent.App, repo: String, chatId: String): String =
+        repo.ifBlank { app.extras.projectOf(chatId)?.let { "project:" + it.id } ?: chatId }
+
     private val CHANGERS = setOf(
         "edit_file_diff", "cloud_edit_file", "write_file", "github_write_file", "github_create_file", "folder_write", "folder_edit", "folder_delete", "folder_copy",
         "attachment_to_repo", "github_delete_file", "github_commit_files", "generate_image", "push_folder_to_repo", "cloud_upload", "vercel_deploy",

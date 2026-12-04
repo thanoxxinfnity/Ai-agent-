@@ -756,6 +756,7 @@ fun ScheduledChecksSection(vm: MainVM) {
             Column(Modifier.weight(1f)) {
                 Text("At " + fmt.format(java.util.Date(c.atMillis)), color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text(c.note, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                if (c.repeatMin > 0) Text("Repeats every ${if (c.repeatMin % 60 == 0) "${c.repeatMin / 60} h" else "${c.repeatMin} min"}, ${c.repeatsLeft} more time(s)", color = A.accent, fontSize = 12.sp)
             }
             IconButton({ vm.extras.removeScheduled(c.id); com.aura.agent.agent.Scheduler.arm(app) }, Modifier.testTag("sched-cancel")) { AIcon(R.drawable.ic_trash, tint = A.dim, size = 20.dp) }
         }
@@ -813,7 +814,9 @@ fun NotesDialog(vm: MainVM, onDismiss: () -> Unit) {
     val repo by vm.pendingRepo.collectAsState()
     val handoffs by vm.extras.handoffs.collectAsState()
     val decisions by vm.extras.decisions.collectAsState()
-    val key = chatId?.let { com.aura.agent.agent.Handoff.keyOf(repo, it) }
+    val projects by vm.extras.projects.collectAsState()   // the notes of a project follow its chats
+    val inProject by vm.extras.chatProject.collectAsState()
+    val key = chatId?.let { id -> com.aura.agent.agent.Handoff.keyFor(vm.appRef, repo, id) }
     val handoff = key?.let { k -> handoffs.firstOrNull { it.key == k } }
     val mine = key?.let { k -> decisions.filter { it.key == k } }.orEmpty()
     AlertDialog(
@@ -919,4 +922,108 @@ fun ApprovalRulesSection(vm: MainVM) {
             dismissButton = { TextButton({ adding = false }) { Text("Cancel", color = A.dim) } },
         )
     }
+}
+
+// ------------------------------------------------------------------ projects
+
+/** Create or edit a project: a name and the instructions the AI follows in every chat of it. */
+@Composable
+fun ProjectDialog(vm: MainVM, project: com.aura.agent.data.ProjectInfo, onDismiss: () -> Unit) {
+    val isNew = project.id.isBlank()
+    var name by remember(project.id) { mutableStateOf(project.name) }
+    var brief by remember(project.id) { mutableStateOf(project.instructions) }
+    var err by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = A.surface,
+        title = { Text(if (isNew) "New project" else "Edit project", fontFamily = FontFamily.Serif) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field("Name", name, { name = it.take(40); err = "" }, placeholder = "Job search, Trip planning, App launch", tag = "project-name")
+                Field("Instructions for the AI (optional)", brief, { brief = it.take(4000) }, singleLine = false, minLines = 3, placeholder = "What this project is about and how the AI should work in it", tag = "project-brief")
+                Text("Chats in a project share these instructions and the notes the AI keeps (last session, decisions). Press and hold a project in the menu to edit it.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+                if (err.isNotBlank()) Text(err, color = A.danger, fontSize = 13.sp)
+            }
+        },
+        confirmButton = {
+            TextButton({
+                if (isNew) { val p = vm.extras.addProject(name, brief); if (p == null) err = "Give it a name (2 letters or more)." else { vm.currentId.value?.let { vm.extras.setChatProject(it, p.id) } ?: run { vm.pendingProject.value = p.id }; onDismiss() } }
+                else { vm.extras.updateProject(project.id, name, brief); onDismiss() }
+            }, Modifier.testTag("project-save")) { Text("Save", color = A.accent) }
+        },
+        dismissButton = {
+            Row {
+                if (!isNew) TextButton({ vm.extras.removeProject(project.id); if (vm.pendingProject.value == project.id) vm.pendingProject.value = null; onDismiss() }, Modifier.testTag("project-delete")) { Text("Delete", color = A.danger) }
+                TextButton(onDismiss) { Text("Cancel", color = A.dim) }
+            }
+        },
+    )
+}
+
+/** Puts the chat on screen into a project, or takes it out. */
+@Composable
+fun MoveToProjectDialog(vm: MainVM, onNew: () -> Unit, onDismiss: () -> Unit) {
+    val chatId = vm.currentId.collectAsState().value
+    val projects by vm.extras.projects.collectAsState()
+    val map by vm.extras.chatProject.collectAsState()
+    val current = chatId?.let { map[it] }
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = A.surface,
+        title = { Text("Move to a project", fontFamily = FontFamily.Serif) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                if (chatId == null) Text("Send a message first, then move the chat.", color = A.dim, fontSize = 13.sp)
+                else {
+                    @Composable fun row(id: String?, title: String) {
+                        val sel = current == id
+                        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (sel) A.bubble else Color.Transparent)
+                            .clickable { vm.extras.setChatProject(chatId, id); onDismiss() }.padding(horizontal = 12.dp, vertical = 12.dp).testTag("move-${id ?: "none"}"), verticalAlignment = Alignment.CenterVertically) {
+                            Text(title, color = A.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                            if (sel) AIcon(R.drawable.ic_check, tint = A.accent, size = 18.dp)
+                        }
+                    }
+                    row(null, "No project")
+                    projects.forEach { row(it.id, it.name) }
+                    Text("+ New project", color = A.accent, fontSize = 15.sp, modifier = Modifier.clip(RoundedCornerShape(12.dp)).clickable { onDismiss(); onNew() }.padding(12.dp).testTag("move-new"))
+                }
+            }
+        },
+        confirmButton = { TextButton(onDismiss) { Text("Done", color = A.accent) } },
+    )
+}
+
+// ------------------------------------------------------------------ context inspector
+
+/** Where this chat's context window goes, as an estimate, with a button to shrink it. */
+@Composable
+fun ContextDialog(vm: MainVM, onDismiss: () -> Unit) {
+    val chatId = vm.currentId.collectAsState().value
+    var parts by remember { mutableStateOf<List<Pair<String, Int>>?>(null) }
+    LaunchedEffect(chatId) { parts = chatId?.let { vm.runner.inspectContext(it) } ?: emptyList() }
+    val limit = vm.store.contextLimit()
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = A.surface,
+        title = { Text("What fills the context", fontFamily = FontFamily.Serif) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                val p = parts
+                if (p == null) Text("Counting...", color = A.dim, fontSize = 13.sp)
+                else if (p.isEmpty()) Text("Nothing yet: send a message first.", color = A.dim, fontSize = 13.sp, modifier = Modifier.testTag("context-empty"))
+                else {
+                    val total = p.sumOf { it.second }
+                    Text("About ${com.aura.agent.agent.ContextMeter.format(total)} of ${com.aura.agent.agent.ContextMeter.format(limit)} tokens used by the next request.", color = A.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("context-total"))
+                    p.forEach { (label, n) ->
+                        Column(Modifier.testTag("context-part")) {
+                            Row { Text(label, color = A.text, fontSize = 13.sp, modifier = Modifier.weight(1f)); Text(com.aura.agent.agent.ContextMeter.format(n), color = A.dim, fontSize = 13.sp) }
+                            Box(Modifier.fillMaxWidth().padding(top = 3.dp).height(5.dp).clip(RoundedCornerShape(3.dp)).background(A.border)) {
+                                Box(Modifier.fillMaxWidth((n.toFloat() / total.coerceAtLeast(1)).coerceIn(0.02f, 1f)).fillMaxHeight().background(A.accent))
+                            }
+                        }
+                    }
+                    Text("These are estimates (about 3.5 characters per token). The provider's own count, when it gives one, is what the header meter shows. Compacting folds older steps into a short summary.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+                }
+            }
+        },
+        confirmButton = { TextButton(onDismiss, Modifier.testTag("context-done")) { Text("Done", color = A.accent) } },
+        dismissButton = { TextButton({ vm.compactNow(); onDismiss() }, Modifier.testTag("context-compact")) { Text("Compact now", color = A.dim) } },
+    )
 }

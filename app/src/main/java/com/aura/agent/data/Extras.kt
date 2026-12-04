@@ -28,7 +28,7 @@ data class ImageEndpoint(val id: String, val name: String, val baseUrl: String, 
 
 /** A moment the agent asked to be woken up at, to look at a chat again without the user typing "continue". */
 @Serializable
-data class ScheduledCheck(val id: String, val chatId: String, val atMillis: Long, val note: String)
+data class ScheduledCheck(val id: String, val chatId: String, val atMillis: Long, val note: String, val repeatMin: Int = 0, val repeatsLeft: Int = 0)
 
 /** The note drafted when a session stopped: what was asked, what came of it, what changed and what is next. Kept per repository (or per chat without one). */
 @Serializable
@@ -45,6 +45,10 @@ data class PanelMeta(val id: String, val title: String, val createdAt: Long, val
 /** Your own standing answer to an approval question: a pattern (with * as a wildcard) matched against what the AI asks to do, and what to answer. */
 @Serializable
 data class ApprovalRule(val id: String, val pattern: String, val allow: Boolean)
+
+/** A topic workspace: chats grouped under a name, with instructions the AI follows in all of them and notes shared between them. */
+@Serializable
+data class ProjectInfo(val id: String, val name: String, val instructions: String = "", val createdAt: Long = 0)
 
 /** What a chat has used: requests, tokens and the cost where the provider lists prices. */
 @Serializable
@@ -124,6 +128,27 @@ class Extras(ctx: Context) {
     fun chainOf(chatId: String) = chains()[chatId] ?: 0
     @Synchronized fun bumpChain(chatId: String) { val m = chains(); m[chatId] = (m[chatId] ?: 0) + 1; prefs.edit().putString("scheduleChain", AppJson.encodeToString(m.toMap())).apply() }
     @Synchronized fun resetChain(chatId: String) { val m = chains(); if (m.remove(chatId) != null) prefs.edit().putString("scheduleChain", AppJson.encodeToString(m.toMap())).apply() }
+
+    // ---- projects: chats grouped by topic ----
+    private val _projects = MutableStateFlow(runCatching { AppJson.decodeFromString<List<ProjectInfo>>(prefs.getString("projects", "[]") ?: "[]") }.getOrDefault(emptyList()))
+    val projects: StateFlow<List<ProjectInfo>> = _projects.asStateFlow()
+    private val _chatProject = MutableStateFlow(runCatching { AppJson.decodeFromString<Map<String, String>>(prefs.getString("chatProject", "{}") ?: "{}") }.getOrDefault(emptyMap()))
+    val chatProject: StateFlow<Map<String, String>> = _chatProject.asStateFlow()
+    private fun saveProjects() { prefs.edit().putString("projects", AppJson.encodeToString(_projects.value)).putString("chatProject", AppJson.encodeToString(_chatProject.value)).apply() }
+    @Synchronized fun addProject(name: String, instructions: String): ProjectInfo? {
+        val n = name.trim().take(40); if (n.length < 2) return null
+        _projects.value.firstOrNull { it.name.equals(n, true) }?.let { return it }
+        val p = ProjectInfo(Ids.id(), n, instructions.trim().take(4000), System.currentTimeMillis())
+        _projects.value = (_projects.value + p).takeLast(40); saveProjects(); return p
+    }
+    @Synchronized fun updateProject(id: String, name: String, instructions: String) {
+        _projects.value = _projects.value.map { if (it.id == id) it.copy(name = name.trim().take(40).ifBlank { it.name }, instructions = instructions.trim().take(4000)) else it }; saveProjects()
+    }
+    @Synchronized fun removeProject(id: String) { _projects.value = _projects.value.filterNot { it.id == id }; _chatProject.value = _chatProject.value.filterValues { it != id }; saveProjects() }
+    fun projectOf(chatId: String): ProjectInfo? = _chatProject.value[chatId]?.let { id -> _projects.value.firstOrNull { it.id == id } }
+    @Synchronized fun setChatProject(chatId: String, projectId: String?) {
+        _chatProject.value = if (projectId == null) _chatProject.value - chatId else _chatProject.value + (chatId to projectId); saveProjects()
+    }
 
     // ---- panels: small apps built by the AI ----
     private val _panels = MutableStateFlow(runCatching { AppJson.decodeFromString<List<PanelMeta>>(prefs.getString("panels", "[]") ?: "[]") }.getOrDefault(emptyList()))

@@ -32,6 +32,28 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     private val a = app as App
     val store = a.store
     val runner = a.runner
+    /** the application, for helpers that need it */
+    val appRef: App get() = a
+    /** the project a new chat will join (picked in the menu before the first message) */
+    val pendingProject = MutableStateFlow<String?>(null)
+
+    /** copies the chat on screen into a new chat (same messages, repository and project) and opens it, so a different direction can be tried without touching the original */
+    fun branchChat() {
+        val id = currentId.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val src = dao.chat(id) ?: return@launch
+            val copy = Ids.id()
+            dao.upsertChat(ChatEntity(copy, ("Branch of " + src.title).take(50), Ids.now(), Ids.now(), repo = src.repo, extraRepos = src.extraRepos, titled = true))
+            var t = Ids.now()
+            for (m in dao.messagesOnce(id).filter { it.role != "switch" }) dao.upsertMessage(m.copy(id = Ids.id(), chatId = copy, createdAt = t++, toolCallId = m.toolCallId))
+            a.extras.projectOf(id)?.let { a.extras.setChatProject(copy, it.id) }
+            kotlinx.coroutines.withContext(Dispatchers.Main) { openChat(copy) }
+        }
+    }
+
+    /** shrinks the chat now: older steps are folded into a summary (the same as the automatic one) */
+    fun compactNow() { val id = currentId.value ?: return; viewModelScope.launch(Dispatchers.IO) { runCatching { runner.maybeCompact(id, force = true) } } }
+
     val voice get() = a.voice
     /** reads an answer aloud with the voice this chat has chosen (or the app voice) */
     fun speak(id: String, text: String) {
@@ -220,6 +242,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 if (pendingRepo.value.isNotBlank()) store.lastRepo = pendingRepo.value
                 currentId.value = id
                 if (pendingPlan.value) { a.extras.setPlan(id, true); pendingPlan.value = false }
+                pendingProject.value?.let { a.extras.setChatProject(id, it) }
             }
             if (runner.isActive(id)) {
                 // the agent is working: the message waits and is read at the next safe point of the same run

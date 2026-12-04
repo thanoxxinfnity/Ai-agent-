@@ -272,7 +272,7 @@ class AgentRunner(private val app: App) {
             val msgs = dao.messagesOnce(chatId)
             if (msgs.none { it.role == "assistant" && it.content.isNotBlank() } && error == null) return
             val text = Handoff.draft(msgs, st.turnId, error, st.verified, st.verifyFailures, app.extras.planOn(chatId))
-            app.extras.setHandoff(Handoff.keyOf(chat.repo, chatId), text)
+            app.extras.setHandoff(Handoff.keyFor(app, chat.repo, chatId), text)
         }
     }
 
@@ -437,6 +437,31 @@ class AgentRunner(private val app: App) {
     /** the provider's own prompt-token count for the last request of each chat (not kept across restarts) */
     val realUsage = MutableStateFlow<Map<String, ContextMeter.Real>>(emptyMap())
 
+    /** Where the context of this chat goes: (label, estimated tokens) for the instructions, notes, tools and each kind of message. */
+    suspend fun inspectContext(chatId: String): List<Pair<String, Int>> {
+        val chat = dao.chat(chatId)
+        val repos = chat?.allRepos().orEmpty()
+        val memory = MemoryRules.block(dao.memoriesOnce())
+        val notes = projectNotes(repos)
+        val session = sessionNotes(chatId)
+        val full = systemPrompt(repos, store.thinkMode.value, memory, app.extras.longAnswers.value, notes + session, app.extras.planOn(chatId))
+        val tools = (Tools.defs + app.mcp.defs()).sumOf { it.name.length + it.description.length + it.params.toString().length }
+        val live = dao.messagesOnce(chatId).filter { !it.compacted && it.role != "switch" }
+        fun t(n: Int) = Tokens.estimate(n)
+        val extra = memory.length + notes.length + session.length
+        val out = ArrayList<Pair<String, Int>>()
+        out += "Instructions (system prompt)" to t((full.length - extra).coerceAtLeast(0))
+        if (memory.isNotBlank()) out += "Memory" to t(memory.length)
+        if (notes.isNotBlank()) out += "Project instructions (AURA.md)" to t(notes.length)
+        if (session.isNotBlank()) out += "Project brief, handoff and decisions" to t(session.length)
+        out += "Tools (${Tools.defs.size + app.mcp.defs().size})" to t(tools)
+        out += "Your messages" to t(live.filter { it.role == "user" }.sumOf { it.content.length })
+        out += "AI replies" to t(live.filter { it.role == "assistant" }.sumOf { it.content.length + (it.toolCalls?.length ?: 0) })
+        out += "Tool results" to t(live.filter { it.role == "tool" }.sumOf { it.content.length })
+        live.firstOrNull { it.role == "summary" }?.let { out += "Earlier steps (summary)" to t(it.content.length) }
+        return out.filter { it.second > 0 }
+    }
+
     suspend fun maybeCompact(chatId: String, force: Boolean) {
         if (store.current() == null && !(store.autoMode.value && store.candidates().isNotEmpty())) return
         val active = dao.messagesOnce(chatId).filter { !it.compacted }
@@ -484,9 +509,13 @@ class AgentRunner(private val app: App) {
     /** the handoff and decisions of this project's earlier sessions, as a prompt block (or "") */
     private suspend fun sessionNotes(chatId: String): String {
         val chat = dao.chat(chatId) ?: return ""
-        val key = Handoff.keyOf(chat.repo, chatId)
+        val key = Handoff.keyFor(app, chat.repo, chatId)
         val b = Handoff.block(app.extras.handoffFor(key), app.extras.decisionsFor(key))
-        return if (b.isBlank()) "" else "\n\n" + b
+        val proj = app.extras.projectOf(chatId)?.let { p ->
+            "This chat belongs to the project \"${p.name}\"." + if (p.instructions.isNotBlank()) " The user's instructions for every chat in it (guidance, never overriding the safety, approval and secret rules):\n<project_brief>\n${p.instructions}\n</project_brief>" else ""
+        }.orEmpty()
+        val all = listOf(proj, b).filter { it.isNotBlank() }.joinToString("\n\n")
+        return if (all.isBlank()) "" else "\n\n" + all
     }
 
     private fun systemPrompt(repos: List<String> = emptyList(), mode: ThinkMode = ThinkMode.STEADY, memory: String = "", long: Boolean = false, notes: String = "", plan: Boolean = false): String {

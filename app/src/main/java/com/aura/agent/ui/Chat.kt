@@ -155,6 +155,13 @@ fun ChatHost(vm: MainVM) {
     var voiceDialog by remember { mutableStateOf(false) }
     var notesDialog by remember { mutableStateOf(false) }
     var usageDialog by remember { mutableStateOf(false) }
+    var moveDialog by remember { mutableStateOf(false) }
+    var contextDialog by remember { mutableStateOf(false) }
+    var branchNote by remember { mutableStateOf("") }
+    val projects by vm.extras.projects.collectAsState()
+    val chatProject by vm.extras.chatProject.collectAsState()
+    var projectFilter by remember { mutableStateOf<String?>(null) }
+    var projectDialog by remember { mutableStateOf<com.aura.agent.data.ProjectInfo?>(null) }
     val pending by vm.pending.collectAsState()
     val attachMsg by vm.attachMsg.collectAsState()
     val previewing by vm.previewFile.collectAsState()
@@ -186,6 +193,10 @@ fun ChatHost(vm: MainVM) {
                 onRename = vm::rename, onDelete = vm::delete,
                 onSettings = { scope.launch { drawer.close() }; vm.go(Route.Settings) },
                 onPanels = { scope.launch { drawer.close() }; vm.go(Route.Panels) },
+                projects = projects, chatProject = chatProject, filter = projectFilter,
+                onFilter = { projectFilter = it; vm.pendingProject.value = it },
+                onNewProject = { projectDialog = com.aura.agent.data.ProjectInfo("", "") },
+                onEditProject = { projectDialog = it },
             )
         },
     ) {
@@ -217,6 +228,12 @@ fun ChatHost(vm: MainVM) {
                             onClick = { chatMenu = false; addRepoMode = true; newRepoFirst = false; repoPicker = true })
                         DropdownMenuItem(text = { Text(stringResource(R.string.new_repository)) }, leadingIcon = { AIcon(R.drawable.ic_plus, size = 18.dp) }, modifier = Modifier.testTag("menu-new-repo"),
                             onClick = { chatMenu = false; addRepoMode = true; newRepoFirst = true; repoPicker = true })
+                        DropdownMenuItem(text = { Text("Move to a project") }, leadingIcon = { AIcon(R.drawable.ic_branch, size = 18.dp) }, modifier = Modifier.testTag("menu-project"),
+                            onClick = { chatMenu = false; moveDialog = true })
+                        DropdownMenuItem(text = { Text("What fills the context") }, leadingIcon = { AIcon(R.drawable.ic_chip, size = 18.dp) }, modifier = Modifier.testTag("menu-context"),
+                            onClick = { chatMenu = false; contextDialog = true })
+                        DropdownMenuItem(text = { Text("Branch this chat") }, leadingIcon = { AIcon(R.drawable.ic_branch, size = 18.dp) }, modifier = Modifier.testTag("menu-branch"),
+                            onClick = { chatMenu = false; vm.branchChat() })
                         DropdownMenuItem(text = { Text("Usage and cost") }, leadingIcon = { AIcon(R.drawable.ic_chip, size = 18.dp) }, modifier = Modifier.testTag("menu-usage"),
                             onClick = { chatMenu = false; usageDialog = true })
                         DropdownMenuItem(text = { Text("Handoff and decisions") }, leadingIcon = { AIcon(R.drawable.ic_file, size = 18.dp) }, modifier = Modifier.testTag("menu-notes"),
@@ -234,7 +251,7 @@ fun ChatHost(vm: MainVM) {
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (messages.isEmpty()) {
-                    EmptyState(hasModel = hasModel, onSuggest = { input = it }, onSetup = { vm.go(Route.Settings) })
+                    EmptyState(hasModel = hasModel, onSuggest = { input = it }, onSetup = { vm.go(Route.Settings) }, panels = vm.extras.panels.collectAsState().value, onPanel = { vm.go(Route.PanelView(it)) }, waiting = vm.extras.scheduled.collectAsState().value.size)
                 } else {
                     MessageList(messages, vm)
                 }
@@ -294,6 +311,9 @@ fun ChatHost(vm: MainVM) {
     if (voiceDialog) ChatVoiceDialog(vm) { voiceDialog = false }
     if (notesDialog) NotesDialog(vm) { notesDialog = false }
     if (usageDialog) UsageDialog(vm) { usageDialog = false }
+    if (contextDialog) ContextDialog(vm) { contextDialog = false }
+    if (moveDialog) MoveToProjectDialog(vm, { projectDialog = com.aura.agent.data.ProjectInfo("", "") }) { moveDialog = false }
+    projectDialog?.let { ProjectDialog(vm, it) { projectDialog = null } }
     val priceFilter by vm.extras.priceFilter.collectAsState()
     if (picker) ModelPicker(
         providers = providers, activeProvider = activeProvider, activeModel = activeModel, auto = auto,
@@ -339,6 +359,11 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
         map
     }
     // copy and read-aloud buttons only under the final answer of a finished turn, not under every progress remark
+    // the newest set of suggested next steps stays on screen until the user says something else, and never while the AI is working
+    val suggestId = remember(messages, running) {
+        val i = messages.indexOfLast { it.role == "tool" && it.toolName == "suggest_actions" && !it.isError }
+        if (running || i < 0 || messages.drop(i + 1).any { it.role == "user" }) null else messages[i].id
+    }
     val finalIds = remember(messages) {
         val set = HashSet<String>()
         messages.forEachIndexed { i, m ->
@@ -369,7 +394,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
                 Text("Or reply to change the plan", color = A.dim, fontSize = 12.sp)
             }
         }
-        items(reversed, key = { it.id }) { m -> MessageItem(m, liveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds) { vm.speak(m.id, m.content) } }
+        items(reversed, key = { it.id }) { m -> MessageItem(m, liveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }) { vm.speak(m.id, m.content) } }
     }
     AnimatedVisibility(
         visible = !atBottom, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
@@ -394,7 +419,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
 }
 
 @Composable
-private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, restoreCount: Int?, onRestore: () -> Unit, voice: State<com.aura.agent.agent.VoiceState>, onShare: (Attachment) -> Unit, onSave: (Attachment) -> Unit, onPreview: (Attachment) -> Unit, onEdit: (Attachment) -> Unit, showActions: Boolean = true, onSpeak: () -> Unit) {
+private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, restoreCount: Int?, onRestore: () -> Unit, voice: State<com.aura.agent.agent.VoiceState>, onShare: (Attachment) -> Unit, onSave: (Attachment) -> Unit, onPreview: (Attachment) -> Unit, onEdit: (Attachment) -> Unit, showActions: Boolean = true, suggestOk: Boolean = false, onSuggest: (String) -> Unit = {}, onSpeak: () -> Unit) {
     when (m.role) {
         "user" -> UserBubble(m.content, remember(m.attachments) { Attachments.parse(m.attachments) })
         "assistant" -> {
@@ -406,7 +431,20 @@ private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, rest
         "note" -> {}
         "switch" -> Text(m.content, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
         "summary" -> SummaryRow(m.content)
-        else -> ToolStep(m, live, onShare, onSave, onPreview, onEdit)
+        else -> if (m.toolName == "suggest_actions") { if (suggestOk) SuggestedActions(m, onSuggest) } else ToolStep(m, live, onShare, onSave, onPreview, onEdit)
+    }
+}
+
+/** One-tap next steps the AI offered: tapping one sends its text as the next message. Only the newest set is shown, and only until something else is said. */
+@Composable
+private fun SuggestedActions(m: MessageEntity, onTap: (String) -> Unit) {
+    val actions = remember(m.toolArgs) { com.aura.agent.agent.ToolsNotes.parseActions(m.toolArgs) }
+    if (actions.isEmpty()) return
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("suggested-actions"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        actions.forEach { (label, text) ->
+            Text(label, color = A.accent, fontSize = 14.sp, maxLines = 1,
+                modifier = Modifier.clip(CircleShape).border(1.dp, A.accent.copy(alpha = 0.6f), CircleShape).clickable { onTap(text) }.padding(horizontal = 16.dp, vertical = 9.dp).testTag("suggested-action"))
+        }
     }
 }
 
@@ -589,7 +627,7 @@ private fun Thinking(status: String) {
 // ---------------------------------------------------------------- empty state
 
 @Composable
-private fun EmptyState(hasModel: Boolean, onSuggest: (String) -> Unit, onSetup: () -> Unit) {
+private fun EmptyState(hasModel: Boolean, onSuggest: (String) -> Unit, onSetup: () -> Unit, panels: List<com.aura.agent.data.PanelMeta> = emptyList(), onPanel: (String) -> Unit = {}, waiting: Int = 0) {
     val hour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
     val greeting = when { hour < 5 -> "Late night"; hour < 12 -> "Good morning"; hour < 17 -> "Good afternoon"; else -> "Good evening" }
     Column(
@@ -630,6 +668,20 @@ private fun EmptyState(hasModel: Boolean, onSuggest: (String) -> Unit, onSetup: 
                 }
             }
         }
+        // home: the panels you built, and what the AI is waiting to check again
+        if (panels.isNotEmpty()) {
+            Spacer(Modifier.height(18.dp))
+            Text("Your panels", color = A.dim, fontSize = 12.sp, modifier = Modifier.align(Alignment.Start).padding(bottom = 6.dp))
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("home-panels"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                panels.sortedByDescending { it.updatedAt }.take(8).forEach { p ->
+                    Row(Modifier.clip(CircleShape).background(A.bubble).clickable { onPanel(p.id) }.padding(horizontal = 14.dp, vertical = 9.dp).testTag("home-panel"), verticalAlignment = Alignment.CenterVertically) {
+                        AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 16.dp); Spacer(Modifier.width(8.dp))
+                        Text(p.title, color = A.text, fontSize = 14.sp, maxLines = 1)
+                    }
+                }
+            }
+        }
+        if (waiting > 0) Text("$waiting check(s) waiting: the AI will look again by itself.", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 14.dp).testTag("home-waiting"))
     }
 }
 
@@ -906,14 +958,17 @@ private fun RepoRow(title: String, sub: String, selected: Boolean, lock: Boolean
 
 // ---------------------------------------------------------------- drawer
 
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun DrawerContent(
     chats: List<ChatEntity>, selected: String?, onNew: () -> Unit, onOpen: (String) -> Unit,
     onRename: (String, String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onPanels: () -> Unit = {},
+    projects: List<com.aura.agent.data.ProjectInfo> = emptyList(), chatProject: Map<String, String> = emptyMap(), filter: String? = null,
+    onFilter: (String?) -> Unit = {}, onNewProject: () -> Unit = {}, onEditProject: (com.aura.agent.data.ProjectInfo) -> Unit = {},
 ) {
     var query by remember { mutableStateOf("") }
     var renaming by remember { mutableStateOf<ChatEntity?>(null) }
-    val list = remember(chats, query) { chats.filter { query.isBlank() || it.title.contains(query, true) } }
+    val list = remember(chats, query, filter, chatProject) { chats.filter { (query.isBlank() || it.title.contains(query, true)) && (filter == null || chatProject[it.id] == filter) } }
     ModalDrawerSheet(drawerContainerColor = A.bg, drawerContentColor = A.text, drawerTonalElevation = 0.dp, modifier = Modifier.widthIn(max = 330.dp)) {
         Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
             Row(Modifier.padding(top = 10.dp, bottom = 14.dp, start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -943,6 +998,16 @@ private fun DrawerContent(
                 }
             }
             Spacer(Modifier.height(10.dp))
+            // projects: chats grouped by topic; tapping a name shows only its chats, and a new chat started then joins it
+            Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                @Composable fun chip(label: String, sel: Boolean, tag: String, onLong: (() -> Unit)? = null, onClick: () -> Unit) =
+                    Text(label, color = if (sel) A.onAccent else A.dim, fontSize = 13.sp, maxLines = 1,
+                        modifier = Modifier.testTag(tag).clip(CircleShape).background(if (sel) A.accent else A.bubble)
+                            .combinedClickable(onClick = onClick, onLongClick = onLong).padding(horizontal = 12.dp, vertical = 6.dp))
+                chip("All chats", filter == null, "project-all") { onFilter(null) }
+                projects.forEach { p -> chip(p.name, filter == p.id, "project-chip", onLong = { onEditProject(p) }) { onFilter(if (filter == p.id) null else p.id) } }
+                chip("+ Project", false, "project-new") { onNewProject() }
+            }
             Text(stringResource(R.string.recent), color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp))
             LazyColumn(Modifier.weight(1f)) {
                 items(list, key = { it.id }) { c ->
