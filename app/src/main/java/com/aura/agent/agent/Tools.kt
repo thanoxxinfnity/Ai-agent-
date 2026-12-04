@@ -143,6 +143,11 @@ object Tools {
     private fun JsonElement.o() = this as JsonObject
     private fun JsonElement?.s(k: String) = (this as? JsonObject)?.s(k)
 
+    /** the tools that only look: they still work while the user has not approved a plan */
+    val PLAN_ALLOWED: Set<String> by lazy {
+        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "search_memory", "delegate", "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list")
+    }
+
     suspend fun execute(ctx: ToolCtx, name: String, argsJson: String): String {
         val store = ctx.store
         ctx.cloud.progress = { line -> ctx.emit(line + "\n") }   // codespace start-up shows what it is doing instead of a silent "Starting..."
@@ -165,6 +170,7 @@ object Tools {
             return "Skill '${sk.name}' saved. It is now listed under Settings > Skills."
         }
         if (ctx.readOnly && name !in ToolsPro.READ_ONLY) return "ERROR: workers are read-only and cannot use $name."
+        if (ctx.plan && name !in PLAN_ALLOWED) return "ERROR: PLAN MODE is on: nothing may be changed yet. Use read and research tools only, then present your plan and ask the user to approve it. ($name is not allowed until the plan is approved.)"
         if (name in ToolsPro.NAMES) return ToolsPro.run(ctx, name, a)
         if (name in ToolsVercel.NAMES) return ToolsVercel.run(ctx, name, a)
         if (name in ToolsMemory.NAMES) return ToolsMemory.run(ctx, name, a)

@@ -17,6 +17,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
@@ -161,6 +162,7 @@ fun ChatHost(vm: MainVM) {
     val chat = chats.firstOrNull { it.id == currentId }
     val auto by vm.store.autoMode.collectAsState()
     val thinkMode by vm.store.thinkMode.collectAsState()
+    val planOn by vm.planOn.collectAsState()
     // keyed on the store values so the chip updates as soon as a provider or model changes
     val current = remember(providers, activeProvider, activeModel) { vm.store.current() }
     val hasModel = remember(providers, activeProvider, activeModel, auto) { current != null || (auto && vm.store.candidates().isNotEmpty()) }
@@ -263,7 +265,7 @@ fun ChatHost(vm: MainVM) {
                 value = input, onValue = { input = it }, running = running, modelLabel = modelLabel,
                 attachments = pending, onRemoveAttachment = vm::removePending,
                 onPickImages = { pickImages.launch("image/*") }, onPickFiles = { pickFiles.launch("*/*") },
-                mode = thinkMode, onMode = { vm.store.setThinkMode(it) },
+                mode = thinkMode, onMode = { vm.store.setThinkMode(it) }, plan = planOn, onPlan = { vm.setPlan(it) },
                 onModel = { picker = true },
                 onSend = { vm.send(input); input = "" }, onStop = vm::stop,
                 micState = dState, partial = dPartial,
@@ -296,6 +298,8 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
     val liveState = vm.runner.live.collectAsState()
     val voiceState = vm.voice.state.collectAsState()
     val running by vm.running.collectAsState()
+    val planOn by vm.planOn.collectAsState()
+    val queuedNow by vm.runner.queued.collectAsState()
     val status by vm.runner.status.collectAsState()
     val reversed = remember(messages) { messages.asReversed() }
     val state = rememberLazyListState()
@@ -337,6 +341,21 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         if (running) item(key = "thinking") { Thinking(status) }
+        // messages typed while the agent works: shown at once, read by the agent at the next safe point
+        val waiting = queuedNow[vm.currentId.value].orEmpty()
+        if (waiting.isNotEmpty()) item(key = "queued") {
+            Column(Modifier.fillMaxWidth().alpha(0.65f).testTag("queued"), horizontalAlignment = Alignment.End) {
+                waiting.forEach { UserBubble(it, emptyList()) }
+                Text("Queued: the AI reads it after the current step", color = A.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp, end = 6.dp))
+            }
+        }
+        // plan mode: the plan is on screen and nothing has been changed: offer to start the work
+        if (planOn && !running && messages.lastOrNull()?.let { it.role == "assistant" && !it.isError && it.content.isNotBlank() } == true) item(key = "plan-approve") {
+            Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                PillButton("Approve and start", { vm.approvePlan() }, modifier = Modifier.testTag("plan-approve"))
+                Text("Or reply to change the plan", color = A.dim, fontSize = 12.sp)
+            }
+        }
         items(reversed, key = { it.id }) { m -> MessageItem(m, liveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds) { vm.speak(m.id, m.content) } }
     }
     AnimatedVisibility(
@@ -607,7 +626,7 @@ private fun EmptyState(hasModel: Boolean, onSuggest: (String) -> Unit, onSetup: 
 private fun Composer(
     value: String, onValue: (String) -> Unit, running: Boolean, modelLabel: String,
     attachments: List<Attachment>, onRemoveAttachment: (Attachment) -> Unit, onPickImages: () -> Unit, onPickFiles: () -> Unit,
-    mode: com.aura.agent.agent.ThinkMode, onMode: (com.aura.agent.agent.ThinkMode) -> Unit,
+    mode: com.aura.agent.agent.ThinkMode, onMode: (com.aura.agent.agent.ThinkMode) -> Unit, plan: Boolean = false, onPlan: (Boolean) -> Unit = {},
     onModel: () -> Unit, onSend: () -> Unit, onStop: () -> Unit,
     micState: com.aura.agent.agent.DictationState = com.aura.agent.agent.DictationState.Idle, partial: String = "", onMic: () -> Unit = {},
 ) {
@@ -664,7 +683,7 @@ private fun Composer(
                     ) {
                         AIcon(R.drawable.ic_brain, tint = if (mode == com.aura.agent.agent.ThinkMode.STEADY) A.dim else A.accent, size = 16.dp)
                         Spacer(Modifier.width(5.dp))
-                        Text(mode.label, color = if (mode == com.aura.agent.agent.ThinkMode.STEADY) A.dim else A.accent, fontSize = 13.sp, maxLines = 1)
+                        Text(if (plan) "Plan" else mode.label, color = if (mode == com.aura.agent.agent.ThinkMode.STEADY && !plan) A.dim else A.accent, fontSize = 13.sp, maxLines = 1)
                     }
                     DropdownMenu(modeMenu, { modeMenu = false }) {
                         com.aura.agent.agent.ThinkMode.entries.forEach { m ->
@@ -679,6 +698,13 @@ private fun Composer(
                                 onClick = { modeMenu = false; onMode(m) },
                             )
                         }
+                        HorizontalDivider(color = A.border)
+                        DropdownMenuItem(
+                            text = { Column { Text("Plan first", fontWeight = if (plan) FontWeight.SemiBold else FontWeight.Normal); Text("Read and research only. The AI shows a plan and waits for your approval before it changes anything.", fontSize = 12.sp, color = A.dim, modifier = Modifier.widthIn(max = 230.dp)) } },
+                            trailingIcon = { if (plan) AIcon(R.drawable.ic_check, tint = A.accent, size = 18.dp) },
+                            modifier = Modifier.testTag("plan-toggle"),
+                            onClick = { modeMenu = false; onPlan(!plan) },
+                        )
                     }
                 }
                 Spacer(Modifier.width(6.dp))
@@ -686,14 +712,17 @@ private fun Composer(
                 IconBtn(R.drawable.ic_mic, onMic, tint = if (micState == com.aura.agent.agent.DictationState.Listening) A.onAccent else if (micState == com.aura.agent.agent.DictationState.Polishing) A.accent else A.dim, size = 40.dp,
                     bg = if (micState == com.aura.agent.agent.DictationState.Listening) A.accent else androidx.compose.ui.graphics.Color.Transparent, modifier = Modifier.requiredSize(40.dp).testTag("mic"))
                 Spacer(Modifier.width(4.dp))
-                val ready = running || value.isNotBlank() || attachments.isNotEmpty()
+                // while the agent works the button stops it; once something is typed it sends the message, which the agent reads at its next safe point
+                val hasText = value.isNotBlank() || attachments.isNotEmpty()
+                val asStop = running && !hasText
+                val ready = running || hasText
                 Box(
                     Modifier.requiredSize(40.dp).testTag("send").clip(CircleShape)
-                        .background(if (running) A.text else if (ready) A.accent else A.border)
-                        .clickable(enabled = ready) { if (running) onStop() else onSend() },
+                        .background(if (asStop) A.text else if (ready) A.accent else A.border)
+                        .clickable(enabled = ready) { if (asStop) onStop() else onSend() },
                     contentAlignment = Alignment.Center,
                 ) {
-                    AIcon(if (running) R.drawable.ic_stop else R.drawable.ic_send, tint = if (running) A.bg else A.onAccent, size = 20.dp)
+                    AIcon(if (asStop) R.drawable.ic_stop else R.drawable.ic_send, tint = if (asStop) A.bg else A.onAccent, size = 20.dp)
                 }
             }
         }

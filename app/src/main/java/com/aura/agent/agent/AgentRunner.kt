@@ -21,6 +21,24 @@ class AgentRunner(private val app: App) {
     val active = MutableStateFlow<Set<String>>(emptySet())
     /** assistant message id -> streamed text not yet flushed to the database. */
     val live = MutableStateFlow<Map<String, String>>(emptyMap())
+
+    /** messages the user typed while the agent was working: kept here and read at the next safe point of the same run */
+    class Queued(val text: String, val attachments: String?)
+    private val queue = java.util.concurrent.ConcurrentHashMap<String, java.util.concurrent.CopyOnWriteArrayList<Queued>>()
+    val queued = MutableStateFlow<Map<String, List<String>>>(emptyMap())
+    fun enqueue(chatId: String, text: String, attachments: String? = null) {
+        queue.getOrPut(chatId) { java.util.concurrent.CopyOnWriteArrayList() } += Queued(text, attachments)
+        queued.update { it + (chatId to queue[chatId]!!.map { q -> q.text }) }
+    }
+    /** puts the queued messages into the chat (as user messages) and returns how many there were */
+    private suspend fun drainQueue(chatId: String): Int {
+        val q = queue[chatId] ?: return 0
+        if (q.isEmpty()) return 0
+        val items = q.toList(); q.clear(); queued.update { it - chatId }
+        for (m in items) { dao.upsertMessage(MessageEntity(Ids.id(), chatId, "user", m.text, Ids.now(), attachments = m.attachments)); delay(2) }
+        dao.touch(chatId, Ids.now())
+        return items.size
+    }
     val status = MutableStateFlow("")
     private val userStopped = ConcurrentHashMap.newKeySet<String>()
     private val subAgents = SubAgents(app)
@@ -84,6 +102,7 @@ class AgentRunner(private val app: App) {
         val activeRepo = dao.chat(chatId)?.repo.orEmpty()
         val extraRepos = dao.chat(chatId)?.allRepos().orEmpty().filter { it != activeRepo }
         val mode = store.thinkMode.value
+        val plan = app.extras.planOn(chatId)
         fun mk(emit: (String) -> Unit): ToolCtx {
             val ref = arrayOfNulls<ToolCtx>(1)
             val c = ToolCtx(
@@ -91,7 +110,7 @@ class AgentRunner(private val app: App) {
                 approve = { t, d -> askApproval(chatId, t, d) },
                 askSecret = { ask -> askSecret(chatId, ask) },
                 subAgents = { tasks -> subAgents.run(tasks, ref[0]!!) },
-                activeRepo = activeRepo, extraRepos = extraRepos, mode = mode,
+                activeRepo = activeRepo, extraRepos = extraRepos, mode = mode, plan = plan,
             )
             ref[0] = c
             return c
@@ -108,7 +127,9 @@ class AgentRunner(private val app: App) {
                     for (c in pending) execTool(chatId, c, ::mk, stepNo)
                     continue
                 }
-                val last = history.lastOrNull() ?: break
+                // everything started has finished: a message the user typed meanwhile is read now, in the same run
+                if (drainQueue(chatId) > 0) status.value = "Reading your new message"
+                val last = dao.messagesOnce(chatId).lastOrNull() ?: break
                 if (last.role == "assistant") return finish(chatId, null)
                 if (stepNo >= mode.steps) {
                     failed = "Stopped after ${mode.steps} steps. Send a message to continue, or pick a deeper thinking mode for longer tasks."
@@ -118,11 +139,12 @@ class AgentRunner(private val app: App) {
                 stepNo++
                 val calls = generateWithRetry(chatId) { assistantId = it }
                 if (calls.isEmpty()) {
-                    if (needsVerify(state, mode) && cloud.isOpen) {   // only when a codespace is already running: starting one just to check GitHub edits takes minutes
+                    if (needsVerify(state, mode) && cloud.isOpen && !app.extras.planOn(chatId)) {   // only when a codespace is already running: starting one just to check GitHub edits takes minutes
                         state.nudges++
                         dao.upsertMessage(MessageEntity(Ids.id(), chatId, "note", NUDGE, Ids.now()))
                         continue
                     }
+                    if (queue[chatId].orEmpty().isNotEmpty()) continue   // a message arrived while the answer was being written: answer it too
                     return finish(chatId, null)
                 }
             }
@@ -235,6 +257,7 @@ class AgentRunner(private val app: App) {
     }
 
     private suspend fun finish(chatId: String, error: String?, notify: Boolean = true) {
+        drainQueue(chatId)   // a message typed during a run that ended (stopped or failed) is kept in the chat, not lost
         if (error != null) {
             dao.upsertMessage(MessageEntity(Ids.id(), chatId, "assistant", error, Ids.now(), isError = true))
         }
@@ -352,7 +375,7 @@ class AgentRunner(private val app: App) {
         var lastEmit = 0L
         val calls = try {
             LlmRouter.stream(
-                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), store.thinkMode.value, MemoryRules.block(dao.memoriesOnce()), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty())), llm, Tools.defs + app.mcp.defs(),
+                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), store.thinkMode.value, MemoryRules.block(dao.memoriesOnce()), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()), app.extras.planOn(chatId)), llm, Tools.defs + app.mcp.defs(),
                 LlmRouter.Hooks(
                     onSwitch = { msg -> dao.upsertMessage(MessageEntity(Ids.id(), chatId, "switch", msg, placeholder.createdAt - 1)) },
                     onWait = { sec -> status.value = "Rate limited, retrying in ${sec}s" },
@@ -433,11 +456,11 @@ class AgentRunner(private val app: App) {
         return ProjectNotes.block(repo, n.first, n.second)
     }
 
-    private fun systemPrompt(repos: List<String> = emptyList(), mode: ThinkMode = ThinkMode.STEADY, memory: String = "", long: Boolean = false, notes: String = ""): String {
+    private fun systemPrompt(repos: List<String> = emptyList(), mode: ThinkMode = ThinkMode.STEADY, memory: String = "", long: Boolean = false, notes: String = "", plan: Boolean = false): String {
         val skills = store.enabledSkills()
         val repo = repos.firstOrNull().orEmpty()
         val others = repos.drop(1)
-        val base = SYSTEM + "\n\nThe user's selected app language is ${com.aura.agent.ui.AppLocale.aiName(app.extras.language.value)}; reply in that language unless the user writes in another one (Hinglish stays Hinglish)." + (if (long) "\n\n" + LONG_ANSWERS else "") + (if (mode.prompt.isNotBlank()) "\n\n" + mode.prompt else "") + (if (memory.isNotBlank()) "\n\n" + memory else "") + (if (notes.isNotBlank()) "\n\n" + notes else "") + ToolsVault.promptBlock(app.extras.vault.value).let { if (it.isBlank()) "" else "\n\n" + it } + (if (repo.isNotBlank()) "\n\nActive repository for this chat: $repo. Repo tools use it by default and the codespace opens it automatically. Other repositories can be cloned with cloud_clone." + (if (others.isNotEmpty()) "\nAlso attached to this chat: ${others.joinToString(", ")}. The user connected them on purpose: pass repo to a tool to work in one of them (for example repo=\"${others.first()}\"), and use cloud_clone to bring one into the codespace." else "") else "\n\nNo repository is attached to this chat. If the user wants code written, ask in their language where it should go: a GitHub repository (an existing one or a new one with github_create_repo) or their phone (the phone workspace). Do not push anything to GitHub unless they choose it.")
+        val base = SYSTEM + "\n\nThe user's selected app language is ${com.aura.agent.ui.AppLocale.aiName(app.extras.language.value)}; reply in that language unless the user writes in another one (Hinglish stays Hinglish)." + (if (long) "\n\n" + LONG_ANSWERS else "") + (if (mode.prompt.isNotBlank()) "\n\n" + mode.prompt else "") + (if (memory.isNotBlank()) "\n\n" + memory else "") + (if (notes.isNotBlank()) "\n\n" + notes else "") + (if (plan) "\n\n" + PLAN_MODE else "") + ToolsVault.promptBlock(app.extras.vault.value).let { if (it.isBlank()) "" else "\n\n" + it } + (if (repo.isNotBlank()) "\n\nActive repository for this chat: $repo. Repo tools use it by default and the codespace opens it automatically. Other repositories can be cloned with cloud_clone." + (if (others.isNotEmpty()) "\nAlso attached to this chat: ${others.joinToString(", ")}. The user connected them on purpose: pass repo to a tool to work in one of them (for example repo=\"${others.first()}\"), and use cloud_clone to bring one into the codespace." else "") else "\n\nNo repository is attached to this chat. If the user wants code written, ask in their language where it should go: a GitHub repository (an existing one or a new one with github_create_repo) or their phone (the phone workspace). Do not push anything to GitHub unless they choose it.")
         if (skills.isEmpty()) return base
         return base + "\n\nAvailable skills (call use_skill with the name to load the full instructions when the task matches):\n" +
             skills.joinToString("\n") { "- ${it.name}: ${it.description}" }
@@ -505,6 +528,7 @@ class AgentRunner(private val app: App) {
 
     companion object {
         const val READ_REUSE_MS = 5_000L
+        const val PLAN_MODE = "PLAN MODE is on for this chat. You may only read and research: read tools, search, web search and fetch, memory search and delegate. Do not change, create, delete, push, deploy or run anything that changes state: those tools are blocked until the user approves. Explore what you need, then answer with a short, concrete plan: Goal; What I found; Steps (numbered, each with the files or tools involved); Risks; How I will verify it works. Then ask the user to approve it. Do not start the work yourself."
         const val TOOL_FAIL_LIMIT = 4
         val LOOP_EXEMPT = setOf("verify_project", "github_wait_run", "github_list_runs", "github_run_logs", "playwright_call", "agent_browser", "cloud_exec")
         const val HISTORY_LIMIT = 120

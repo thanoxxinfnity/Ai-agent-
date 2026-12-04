@@ -56,6 +56,8 @@ class ToolCtx(
     /** other repositories attached to the chat */
     val extraRepos: List<String> = emptyList(),
     val mode: ThinkMode = ThinkMode.STEADY,
+    /** plan mode: only reading and research tools work until the user approves the plan */
+    val plan: Boolean = false,
 ) {
     /** files this call created (generated images, downloads); they appear on the tool step in the chat */
     val produced = java.util.concurrent.CopyOnWriteArrayList<com.aura.agent.data.Attachment>()

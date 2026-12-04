@@ -41,6 +41,19 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     val route = MutableStateFlow<Route>(Route.Chat)
     val currentId = MutableStateFlow<String?>(null)
 
+    /** plan mode of the chat on screen; before the first message it is kept here and given to the new chat */
+    private val pendingPlan = MutableStateFlow(false)
+    val planOn: StateFlow<Boolean> = combine(currentId, a.extras.planChats, pendingPlan) { id, set, pend -> if (id == null) pend else id in set }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+    fun setPlan(on: Boolean) { val id = currentId.value; if (id == null) pendingPlan.value = on else a.extras.setPlan(id, on) }
+    /** the user approves the plan: plan mode ends and the agent is told to carry it out */
+    fun approvePlan() {
+        val id = currentId.value ?: return
+        a.extras.setPlan(id, false)
+        send("Plan approved. Carry it out now, step by step, and verify each part.")
+    }
+
+
     val chats = dao.chats().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
     val messages = currentId.flatMapLatest { id -> if (id == null) flowOf(emptyList()) else dao.messages(id) }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
@@ -204,8 +217,13 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 pendingExtra.value = emptyList()
                 if (pendingRepo.value.isNotBlank()) store.lastRepo = pendingRepo.value
                 currentId.value = id
+                if (pendingPlan.value) { a.extras.setPlan(id, true); pendingPlan.value = false }
             }
-            if (runner.isActive(id)) return@launch
+            if (runner.isActive(id)) {
+                // the agent is working: the message waits and is read at the next safe point of the same run
+                runner.enqueue(id, t, Attachments.toJson(atts)); pending.value = emptyList(); a.extras.resetChain(id)
+                return@launch
+            }
             pending.value = emptyList()
             dao.upsertMessage(MessageEntity(Ids.id(), id, "user", t, Ids.now(), attachments = Attachments.toJson(atts)))
             dao.touch(id, Ids.now())

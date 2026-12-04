@@ -105,6 +105,15 @@ class Extras(ctx: Context) {
     @Synchronized fun bumpChain(chatId: String) { val m = chains(); m[chatId] = (m[chatId] ?: 0) + 1; prefs.edit().putString("scheduleChain", AppJson.encodeToString(m.toMap())).apply() }
     @Synchronized fun resetChain(chatId: String) { val m = chains(); if (m.remove(chatId) != null) prefs.edit().putString("scheduleChain", AppJson.encodeToString(m.toMap())).apply() }
 
+    // ---- plan mode: chats where the agent may only read and plan until the user approves ----
+    private val _planChats = MutableStateFlow(runCatching { AppJson.decodeFromString<List<String>>(prefs.getString("planChats", "[]") ?: "[]") }.getOrDefault(emptyList()).toSet())
+    val planChats: StateFlow<Set<String>> = _planChats.asStateFlow()
+    fun planOn(chatId: String) = chatId in _planChats.value
+    @Synchronized fun setPlan(chatId: String, on: Boolean) {
+        val s = _planChats.value.toMutableSet(); if (on) s += chatId else s -= chatId
+        _planChats.value = s; prefs.edit().putString("planChats", AppJson.encodeToString(s.toList())).apply()
+    }
+
     // ---- a voice of its own for each chat ----
     private val _chatVoices = MutableStateFlow(runCatching { AppJson.decodeFromString<Map<String, String>>(prefs.getString("chatVoices", "{}") ?: "{}") }.getOrDefault(emptyMap()))
     val chatVoices: StateFlow<Map<String, String>> = _chatVoices.asStateFlow()
