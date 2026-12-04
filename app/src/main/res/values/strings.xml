@@ -82,4 +82,7 @@
     <string name="sec_images">Image generators</string>
     <string name="sec_scheduled">Scheduled checks</string>
     <string name="sec_rules">Approval rules</string>
+    <string name="sec_termux">Termux (run code on the phone)</string>
+    <string name="accessibility_description">Lets the AI read what is on the screen and tap or type in other apps, only when you ask it to. It never records anything, never touches password fields, and you can switch it off here at any time.</string>
+    <string name="sec_android_control">Control other apps</string>
 </resources>

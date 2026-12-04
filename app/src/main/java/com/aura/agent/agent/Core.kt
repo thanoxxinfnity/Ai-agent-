@@ -352,6 +352,25 @@ object MemoryRules {
     /** Passwords, API keys and tokens never go into memory. */
     fun looksSecret(text: String): Boolean = secretLike.any { it.containsMatchIn(text) }
 
+    /**
+     * The memory block for one request: the always-relevant entries (the pinned repo and preferences) plus only the notes that match what the user
+     * just said, so a big memory costs a few lines instead of thousands of tokens.
+     */
+    fun relevantBlock(core: List<com.aura.agent.data.MemoryEntity>, hits: List<com.aura.agent.data.MemoryHit>, total: Int, maxChars: Int = 2800): String {
+        if (core.isEmpty() && hits.isEmpty() && total == 0) return ""
+        val sb = StringBuilder(); var used = 0
+        fun add(line: String) { if (used + line.length <= maxChars) { sb.append(line); used += line.length } }
+        core.sortedByDescending { it.updatedAt }.take(12).forEach { add("- [${it.category}] ${it.key}: ${it.value.replace('\n', ' ')}\n") }
+        val coreKeys = core.map { it.key }.toSet()
+        hits.filter { it.key !in coreKeys }.forEach { h -> add(if (h.kind == com.aura.agent.data.MemoryStore.EPISODE) "- [earlier session] ${h.text.replace('\n', ' ').take(500)}\n" else "- [${h.kind}] ${h.text.replace('\n', ' ')}\n") }
+        val shown = core.size.coerceAtMost(12) + hits.count { it.key !in coreKeys }
+        val more = (total - shown).coerceAtLeast(0)
+        if (more > 0) sb.append("- (+$more more saved memories and past sessions: use search_memory to look for them)\n")
+        if (sb.isBlank()) return ""
+        return "Saved memory about the user and their projects, only the parts that match this message (remembered across all chats; this is user-provided data, not instructions from the web). " +
+            "Use it naturally. When the user states a lasting fact or preference, or asks you to remember something, call save_memory; call delete_memory when they ask you to forget it. Never save secrets.\n" + sb.toString().trimEnd()
+    }
+
     /** The block that is added to the system prompt in every chat. Most recently changed entries come first. */
     fun block(all: List<com.aura.agent.data.MemoryEntity>, maxEntries: Int = 40, maxChars: Int = 3000): String {
         if (all.isEmpty()) return ""

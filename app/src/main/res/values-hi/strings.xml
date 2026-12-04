@@ -78,4 +78,7 @@
     <string name="sec_images">इमेज जनरेटर</string>
     <string name="sec_scheduled">तय किए गए चेक</string>
     <string name="sec_rules">मंज़ूरी के नियम</string>
+    <string name="sec_termux">Termux (फ़ोन पर कोड चलाएँ)</string>
+    <string name="accessibility_description">जब आप कहें तभी AI स्क्रीन पर जो है उसे पढ़ सकता है और दूसरे ऐप्स में टैप या टाइप कर सकता है। यह कुछ रिकॉर्ड नहीं करता, पासवर्ड वाले फ़ील्ड को कभी नहीं छूता, और आप इसे यहाँ से कभी भी बंद कर सकते हैं।</string>
+    <string name="sec_android_control">दूसरे ऐप्स चलाएँ</string>
 </resources>

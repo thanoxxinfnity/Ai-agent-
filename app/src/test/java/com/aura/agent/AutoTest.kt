@@ -85,6 +85,40 @@ class AutoModeTest {
         assertTrue(r.none { it.role == "switch" })
     }
 
+    @Test fun a_chosen_backup_provider_takes_over_on_429_without_auto_and_is_used_first_while_the_primary_cools_down() {
+        val m = Mock().start(); val app = setup(m)
+        app.store.upsertProvider(app.store.providers.value.first { it.id == "A" }.copy(fallbackId = "B"))
+        m.script += limited()
+        val r = run(app)
+        assertEquals("from B", r.last { it.role == "assistant" }.content)
+        assertTrue(r.any { it.role == "switch" && it.content.contains("Switched to mb") && it.content.contains("rate limited") })
+        assertEquals("the primary was tried once, not four times", 1, m.mainRequests.size)
+        run(app, "second message")
+        assertEquals("the primary is left alone while it cools", 1, m.mainRequests.size)
+    }
+
+    @Test fun a_backup_also_catches_a_rejected_key_and_a_server_error_but_never_hides_a_bad_request() {
+        val m = Mock().start(); val app = setup(m)
+        app.store.upsertProvider(app.store.providers.value.first { it.id == "A" }.copy(fallbackId = "B"))
+        m.script += MockResponse().setResponseCode(401).setBody("{\"error\":{\"message\":\"bad key\"}}")
+        assertEquals("from B", run(app).last { it.role == "assistant" }.content)
+        Cooldowns.reset(); m.altRequests.clear()
+        m.script += MockResponse().setResponseCode(503).setBody("down")
+        assertEquals("from B", run(app, "again").last { it.role == "assistant" }.content)
+        Cooldowns.reset()
+        m.script += MockResponse().setResponseCode(400).setBody("{\"error\":{\"message\":\"invalid request\"}}")
+        val bad = run(app, "bad request").last { it.role == "assistant" }
+        assertTrue("a request error is shown, not silently retried elsewhere: ${bad.content}", bad.isError)
+    }
+
+    @Test fun a_backup_that_does_not_exist_or_points_at_itself_is_ignored() {
+        val m = Mock().start(); val app = setup(m)
+        assertNull(app.store.fallbackFor(app.store.providers.value.first { it.id == "A" }))
+        assertNull(app.store.fallbackFor(app.store.providers.value.first { it.id == "A" }.copy(fallbackId = "A")))
+        assertNull(app.store.fallbackFor(app.store.providers.value.first { it.id == "A" }.copy(fallbackId = "gone")))
+        assertEquals("mb", app.store.fallbackFor(app.store.providers.value.first { it.id == "A" }.copy(fallbackId = "B"))!!.second)
+    }
+
     @Test fun without_auto_a_429_waits_for_retry_after_and_then_succeeds() {
         val m = Mock().start(); val app = setup(m)
         m.script += limited(1)

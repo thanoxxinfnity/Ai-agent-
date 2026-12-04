@@ -129,6 +129,14 @@ class Extras(ctx: Context) {
     @Synchronized fun bumpChain(chatId: String) { val m = chains(); m[chatId] = (m[chatId] ?: 0) + 1; prefs.edit().putString("scheduleChain", AppJson.encodeToString(m.toMap())).apply() }
     @Synchronized fun resetChain(chatId: String) { val m = chains(); if (m.remove(chatId) != null) prefs.edit().putString("scheduleChain", AppJson.encodeToString(m.toMap())).apply() }
 
+    // ---- floating bubble ----
+    private val _bubbleOn = MutableStateFlow(prefs.getBoolean("bubbleOn", false))
+    /** the floating bubble that asks about the screen; off until the user switches it on and allows display over other apps */
+    val bubbleOn: StateFlow<Boolean> = _bubbleOn.asStateFlow()
+    fun setBubbleOn(on: Boolean) { _bubbleOn.value = on; prefs.edit().putBoolean("bubbleOn", on).apply() }
+    fun bubbleChat(): String = prefs.getString("bubbleChat", "") ?: ""
+    fun setBubbleChat(id: String) { prefs.edit().putString("bubbleChat", id).apply() }
+
     // ---- projects: chats grouped by topic ----
     private val _projects = MutableStateFlow(runCatching { AppJson.decodeFromString<List<ProjectInfo>>(prefs.getString("projects", "[]") ?: "[]") }.getOrDefault(emptyList()))
     val projects: StateFlow<List<ProjectInfo>> = _projects.asStateFlow()

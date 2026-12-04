@@ -48,7 +48,7 @@ object AndroidActions {
         return known[ext] ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "application/octet-stream"
     }
 
-    private fun launch(app: App, intent: Intent, title: String, text: String): String {
+    internal fun launch(app: App, intent: Intent, title: String, text: String): String {
         intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         if (app.foreground) {
             return try { app.startActivity(intent); "opened now" } catch (e: Exception) { "could not open it: ${e.message}" }

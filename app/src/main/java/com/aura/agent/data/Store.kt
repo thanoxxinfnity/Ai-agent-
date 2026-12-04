@@ -31,6 +31,8 @@ data class Provider(
     val contexts: Map<String, Int> = emptyMap(),
     /** price per million tokens as [input, output] in US dollars, for the models whose provider lists prices */
     val prices: Map<String, List<Double>> = emptyMap(),
+    /** id of the provider to switch to when this one is rate limited or down; "" = none */
+    val fallbackId: String = "",
     /** requests per minute this provider allows; 0 = Aura's built-in default for known hosts */
     val rpm: Int = 0,
     /** "auto" sends the reasoning level only to hosts known to accept it; "on" always; "off" never */
@@ -227,6 +229,14 @@ class Store(ctx: Context) {
     /** Opt-in: when the user picks Auto, a busy or limited provider is skipped and the next one is used. */
     val autoMode = _autoMode.asStateFlow()
     fun setAuto(on: Boolean) { _autoMode.value = on; prefs.edit().putBoolean("autoMode", on).apply() }
+
+    /** the backup of a provider (its first usable model), or null when none is set, it was deleted, or it has no usable model */
+    fun fallbackFor(p: Provider): Pair<Provider, String>? {
+        if (p.fallbackId.isBlank() || p.fallbackId == p.id) return null
+        val f = _providers.value.firstOrNull { it.id == p.fallbackId } ?: return null
+        val m = listOf(f.defaultModel).plus(f.models).firstOrNull { it.isNotBlank() && com.aura.agent.net.ModelGuard.reason(f, it) == null } ?: return null
+        return f to m
+    }
 
     /** Auto mode order: the current choice first, then each other provider's default model. */
     fun candidates(): List<Pair<Provider, String>> {

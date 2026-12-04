@@ -3,6 +3,7 @@ package com.aura.agent.agent
 import com.aura.agent.App
 import com.aura.agent.data.Ids
 import com.aura.agent.data.MemoryEntity
+import com.aura.agent.data.MemoryStore
 import com.aura.agent.net.ToolDef
 import kotlinx.serialization.json.*
 
@@ -20,6 +21,7 @@ class MemoryRepo(private val app: App) {
         if (dao.memory(k) == null) require(dao.memoryCount() < MemoryRules.MAX_ENTRIES) { "Memory is full (${MemoryRules.MAX_ENTRIES} entries). Delete old entries first." }
         val m = MemoryEntity(k, v, if (k == MemoryRules.PINNED_KEY) "project" else MemoryRules.normCategory(category), Ids.now())
         dao.upsertMemory(m)
+        runCatching { app.memoryStore.upsert(m.key, m.category, "${m.key.replace('_', ' ')}: ${m.value}", m.updatedAt) }
         if (k == MemoryRules.PINNED_KEY) app.store.setPinnedRepo(v)
         m
     }
@@ -27,11 +29,18 @@ class MemoryRepo(private val app: App) {
     suspend fun delete(key: String): Boolean {
         val k = MemoryRules.normKey(key)
         val removed = dao.deleteMemory(k) > 0
+        runCatching { app.memoryStore.delete(k) }
         if (k == MemoryRules.PINNED_KEY) app.store.setPinnedRepo("")
         return removed
     }
 
     suspend fun search(query: String, limit: Int = 20): List<MemoryEntity> {
+        // the full-text index finds the best matches first (explicit memories and notes about earlier sessions); the plain word match below is the fallback
+        val viaIndex = runCatching {
+            app.memoryStore.syncMemories(dao.memoriesOnce())
+            app.memoryStore.search(query, limit).filter { it.kind != MemoryStore.EPISODE }.mapNotNull { dao.memory(it.key) }
+        }.getOrNull().orEmpty()
+        if (viaIndex.isNotEmpty()) return viaIndex
         val terms = query.lowercase().split(Regex("\\s+")).filter { it.length > 1 }
         val all = dao.memoriesOnce()
         if (terms.isEmpty()) return all.take(limit)

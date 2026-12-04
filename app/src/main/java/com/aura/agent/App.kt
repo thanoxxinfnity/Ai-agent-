@@ -30,6 +30,8 @@ class App : Application() {
     lateinit var runner: AgentRunner
     lateinit var supabase: Supabase
     lateinit var voice: com.aura.agent.agent.Voice
+    /** local full-text memory: finds the facts and past sessions that match what the user says now */
+    val memoryStore: com.aura.agent.data.MemoryStore by lazy { com.aura.agent.data.MemoryStore(this) }
     var geminiBase = com.aura.agent.net.GeminiTts.BASE
     var vercelBase = "https://api.vercel.com"
     var vercelPollMs = 3000L
@@ -55,6 +57,8 @@ class App : Application() {
         runner = AgentRunner(this)
         voice = com.aura.agent.agent.VoiceEngine(this, store, base = { geminiBase }, style = { extras.voiceStyle.value })
         appScope.launch { supabase.loadConfig() }
+        // the floating bubble comes back after a restart, but only when the user switched it on and allowed it
+        if (extras.bubbleOn.value) runCatching { com.aura.agent.agent.OverlayService.sync(this) }
         appScope.launch { CloudSession.recover(store, ::codespacePat) }
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_RUN, "Background work", NotificationManager.IMPORTANCE_LOW))

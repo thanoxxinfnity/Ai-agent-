@@ -9,6 +9,8 @@ class RunState {
     @Volatile var modified = false
     /** the user message that started this run */
     @Volatile var turnId = ""
+    /** the user agreed during this run that the AI may read the screen of other apps */
+    @Volatile var screenOk = false
     @Volatile var verified = false
     @Volatile var verifyFailures = 0
     @Volatile var nudges = 0

@@ -80,8 +80,8 @@ object ToolsPro {
         ),
         ToolDef(
             "delegate",
-            "Hand research to read-only worker sub-agents that run in parallel (max 3) and return only a concise summary, which keeps your own context small. Give each worker one focused question, for example 'find where login is implemented and list the functions involved'.",
-            schema(listOf("tasks"), "tasks" to buildJsonObject { put("type", "array"); putJsonObject("items") { put("type", "string") }; put("description", "One task per worker") }),
+            "Split a research job into up to 6 focused questions and hand them to read-only worker sub-agents that run in parallel (2 or 3 at a time, depending on the phone). Each worker returns only a concise summary, and you receive one merged report: every worker's answer, the files several workers agree on, and which workers failed. Workers cannot change anything: you make the changes yourself afterwards. Give each worker one focused, independent question, for example 'find where login is implemented and list the functions involved'.",
+            schema(listOf("tasks"), "tasks" to buildJsonObject { put("type", "array"); putJsonObject("items") { put("type", "string") }; put("description", "One independent question per worker (up to 6)") }),
         ),
     )
 

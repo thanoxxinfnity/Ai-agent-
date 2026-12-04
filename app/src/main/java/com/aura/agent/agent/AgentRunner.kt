@@ -272,7 +272,13 @@ class AgentRunner(private val app: App) {
             val msgs = dao.messagesOnce(chatId)
             if (msgs.none { it.role == "assistant" && it.content.isNotBlank() } && error == null) return
             val text = Handoff.draft(msgs, st.turnId, error, st.verified, st.verifyFailures, app.extras.planOn(chatId))
-            app.extras.setHandoff(Handoff.keyFor(app, chat.repo, chatId), text)
+            val key = Handoff.keyFor(app, chat.repo, chatId)
+            app.extras.setHandoff(key, text)
+            // the note also goes into the searchable memory, so a later chat that mentions the same things can find this session
+            if (error == null) runCatching {
+                app.memoryStore.upsert("ep:$key:${System.currentTimeMillis() / 60000}", MemoryStore.EPISODE, text)
+                app.memoryStore.trimKind(MemoryStore.EPISODE, 150)
+            }
         }
     }
 
@@ -396,7 +402,7 @@ class AgentRunner(private val app: App) {
         var lastEmit = 0L
         val calls = try {
             LlmRouter.stream(
-                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), store.thinkMode.value, MemoryRules.block(dao.memoriesOnce()), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId)), llm, Tools.defs + app.mcp.defs(),
+                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), store.thinkMode.value, memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId)), llm, Tools.defs + app.mcp.defs(),
                 LlmRouter.Hooks(
                     onSwitch = { msg -> dao.upsertMessage(MessageEntity(Ids.id(), chatId, "switch", msg, placeholder.createdAt - 1)) },
                     onWait = { sec -> status.value = "Rate limited, retrying in ${sec}s" },
@@ -441,7 +447,7 @@ class AgentRunner(private val app: App) {
     suspend fun inspectContext(chatId: String): List<Pair<String, Int>> {
         val chat = dao.chat(chatId)
         val repos = chat?.allRepos().orEmpty()
-        val memory = MemoryRules.block(dao.memoriesOnce())
+        val memory = memoryBlock(chatId)
         val notes = projectNotes(repos)
         val session = sessionNotes(chatId)
         val full = systemPrompt(repos, store.thinkMode.value, memory, app.extras.longAnswers.value, notes + session, app.extras.planOn(chatId))
@@ -504,6 +510,23 @@ class AgentRunner(private val app: App) {
         val repo = repos.firstOrNull().orEmpty()
         val n = runCatching { ProjectNotes.load(app, repo) }.getOrNull() ?: return ""
         return ProjectNotes.block(repo, n.first, n.second)
+    }
+
+    /**
+     * The memory for this request: the pinned repo and preferences, plus only what the full-text index finds for the user's latest message
+     * (explicit memories and short notes about earlier sessions). Falls back to the plain list when the index cannot be used.
+     */
+    private suspend fun memoryBlock(chatId: String): String {
+        val all = dao.memoriesOnce()
+        if (all.isEmpty() && app.memoryStore.count() == 0) return ""
+        return runCatching {
+            app.memoryStore.syncMemories(all)
+            val query = dao.messagesOnce(chatId).lastOrNull { it.role == "user" }?.content.orEmpty()
+            val hits = app.memoryStore.search(query, limit = 6)
+            // always shown: the pinned repo, the preferences and the three newest memories (so a fresh chat starts with the latest things the user said); the rest only when it matches
+            val core = (all.filter { it.key == MemoryRules.PINNED_KEY || it.category == "preference" } + all.sortedByDescending { it.updatedAt }.take(3)).distinctBy { it.key }
+            MemoryRules.relevantBlock(core, hits, total = all.size + app.memoryStore.count().coerceAtMost(0))
+        }.getOrElse { MemoryRules.block(all) }
     }
 
     /** the handoff and decisions of this project's earlier sessions, as a prompt block (or "") */

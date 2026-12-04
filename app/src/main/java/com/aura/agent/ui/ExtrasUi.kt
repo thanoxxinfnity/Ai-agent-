@@ -1027,3 +1027,72 @@ fun ContextDialog(vm: MainVM, onDismiss: () -> Unit) {
         dismissButton = { TextButton({ vm.compactNow(); onDismiss() }, Modifier.testTag("context-compact")) { Text("Compact now", color = A.dim) } },
     )
 }
+
+// ------------------------------------------------------------------ Termux
+
+/** Lets the AI run bash and python on the phone through Termux. Shows what is still missing and runs a small test. */
+@Composable
+fun TermuxSection(vm: MainVM) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    var tick by remember { mutableStateOf(0) }
+    val installed = remember(tick) { com.aura.agent.agent.TermuxBridge.installed(ctx) }
+    val permitted = remember(tick) { com.aura.agent.agent.TermuxBridge.permitted(ctx) }
+    var testing by remember { mutableStateOf(false) }
+    var result by remember { mutableStateOf("") }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { tick++ }
+    Text("The AI can run bash and python scripts in Termux on this phone (calculations, data work, installed tools). Each run asks for your approval. Set up once: 1) install Termux from F-Droid, 2) in Termux run  echo \"allow-external-apps = true\" >> ~/.termux/termux.properties  and restart Termux, 3) allow the permission below.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    CardRow(Modifier.testTag("termux-status")) {
+        Column(Modifier.weight(1f)) {
+            Text("Termux installed: " + if (installed) "yes" else "no", color = if (installed) A.ok else A.danger, fontSize = 14.sp, modifier = Modifier.testTag("termux-installed"))
+            Text("Permission: " + if (permitted) "granted" else "not granted", color = if (permitted) A.ok else A.dim, fontSize = 14.sp, modifier = Modifier.testTag("termux-permitted"))
+        }
+    }
+    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 4.dp)) {
+        if (!permitted) PillButton("Allow", { ask.launch(com.aura.agent.agent.TermuxBridge.PERMISSION) }, primary = false, modifier = Modifier.testTag("termux-allow"))
+        PillButton("Run a test", {
+            testing = true; result = ""
+            scope.launch { result = com.aura.agent.agent.TermuxBridge.setupProblem(ctx) ?: com.aura.agent.agent.TermuxBridge.render(com.aura.agent.agent.TermuxBridge.run(ctx, "bash", "echo Aura is connected; uname -m", com.aura.agent.agent.TermuxBridge.HOME, 20)); testing = false }
+        }, primary = false, loading = testing, modifier = Modifier.testTag("termux-test"))
+    }
+    if (result.isNotBlank()) Text(result, color = A.dim, fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(top = 8.dp).testTag("termux-result"))
+}
+
+// ------------------------------------------------------------------ control other apps and the floating bubble
+
+/** Switches for the AI operating other apps (accessibility service) and the floating bubble that asks about the screen. */
+@Composable
+fun AndroidControlSection(vm: MainVM) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val app = ctx.applicationContext as com.aura.agent.App
+    var tick by remember { mutableStateOf(0) }
+    androidx.lifecycle.compose.LifecycleEventEffect(androidx.lifecycle.Lifecycle.Event.ON_RESUME) { tick++ }
+    val on = remember(tick) { com.aura.agent.agent.AndroidControl.backend != null }
+    val canDraw = remember(tick) { android.provider.Settings.canDrawOverlays(ctx) }
+    val bubble by vm.extras.bubbleOn.collectAsState()
+    val prefs = remember { ctx.getSharedPreferences("aura_control", android.content.Context.MODE_PRIVATE) }
+    var idle by remember { mutableStateOf(prefs.getInt("idleOffMinutes", 0)) }
+    Text("With the accessibility service on, the AI can read the screen of other apps and tap, type and scroll in them, but only when you ask it to and approve each step. It never touches password fields, never records anything, and cannot control the phone's settings, installer or Aura itself. It listens to nothing in the background, so it costs no battery or memory while idle.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    CardRow(Modifier.testTag("control-status")) {
+        Column(Modifier.weight(1f)) {
+            Text("Accessibility service: " + if (on) "on" else "off", color = if (on) A.ok else A.dim, fontSize = 14.sp, modifier = Modifier.testTag("control-on"))
+            Text(if (on) "The AI can look at and operate other apps." else "Turn it on in the phone's accessibility settings (Installed apps > Aura).", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+        }
+        PillButton("Open settings", { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }, primary = false, modifier = Modifier.testTag("control-open"))
+    }
+    Text("Switch it off by itself after", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 10.dp, bottom = 6.dp, start = 2.dp))
+    Segmented(listOf("0" to "Never", "10" to "10 min", "30" to "30 min"), idle.toString()) { idle = it.toInt(); prefs.edit().putInt("idleOffMinutes", idle).apply() }
+    Spacer(Modifier.height(14.dp))
+    Text("Floating bubble", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
+    Text("A small round button above other apps. Tap it and Aura takes a screenshot, sends it with a question to the model you chose, and shows the answer. Press and hold it to close it. Protected screens such as banking apps come out blank. Needs the accessibility service and Android 11 or newer.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 8.dp, start = 2.dp))
+    CardRow(Modifier.testTag("bubble-row")) {
+        Column(Modifier.weight(1f)) {
+            Text("Show the bubble", color = A.text, fontSize = 15.sp)
+            Text(if (canDraw) "Display over other apps: allowed" else "Display over other apps: not allowed yet", color = if (canDraw) A.ok else A.dim, fontSize = 12.sp, modifier = Modifier.testTag("bubble-permission"))
+        }
+        AuraSwitch(bubble && canDraw, "bubble-switch") { want ->
+            if (want && !canDraw) ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_MANAGE_OVERLAY_PERMISSION, android.net.Uri.parse("package:" + ctx.packageName)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            else { vm.extras.setBubbleOn(want); com.aura.agent.agent.OverlayService.sync(app) }
+        }
+    }
+}

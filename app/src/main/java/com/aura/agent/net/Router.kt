@@ -82,10 +82,12 @@ object LlmRouter {
         hooks: Hooks = Hooks(), effort: String? = null, onText: (String) -> Unit,
     ): List<ToolCall> {
         val auto = store.autoMode.value
-        val cands = if (auto) store.candidates() else listOfNotNull(store.current())
+        var cands = if (auto) store.candidates() else listOfNotNull(store.current())
         if (cands.isEmpty()) throw LlmError("No model selected. Open Settings, add a provider and pick a model.")
         if (!auto) cands[0].let { (p, m) -> ModelGuard.reason(p, m)?.let { throw LlmError(ModelGuard.warning(p, m, it), 400) } }
-        if (!auto) return Llm.stream(cands[0].first, cands[0].second, system, msgs, tools, onText, 3, hooks.onWait, effort, hooks.onUsage) { hooks.onTokens(cands[0].first, cands[0].second, it) }
+        // a chosen backup provider: the same switching as Auto mode, but only between the primary and its backup
+        if (!auto) store.fallbackFor(cands[0].first)?.let { cands = cands + it }
+        if (!auto && cands.size == 1) return Llm.stream(cands[0].first, cands[0].second, system, msgs, tools, onText, 3, hooks.onWait, effort, hooks.onUsage) { hooks.onTokens(cands[0].first, cands[0].second, it) }
 
         val ready = cands.filter { Cooldowns.remaining(Cooldowns.key(it.first, it.second)) == 0L }
         val cooling = cands.filter { Cooldowns.remaining(Cooldowns.key(it.first, it.second)) > 0 }.sortedBy { Cooldowns.remaining(Cooldowns.key(it.first, it.second)) }

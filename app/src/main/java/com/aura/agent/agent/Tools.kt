@@ -26,7 +26,7 @@ object Tools {
         putJsonArray("required") { add("path"); add("content") }
     }
 
-    val defs: List<ToolDef> by lazy { (baseDefs + ToolsPro.defs + ToolsVercel.defs + ToolsMemory.defs + ToolsLive.defs + ToolsMcp.defs + ToolsFolders.defs + ToolsVault.defs + ToolsFiles.defs + ToolsSchedule.defs + ToolsNotes.defs + ToolsPanels.defs).map(::relaxRepo) }
+    val defs: List<ToolDef> by lazy { (baseDefs + ToolsPro.defs + ToolsVercel.defs + ToolsMemory.defs + ToolsLive.defs + ToolsMcp.defs + ToolsFolders.defs + ToolsVault.defs + ToolsFiles.defs + ToolsSchedule.defs + ToolsNotes.defs + ToolsPanels.defs + ToolsExec.defs + ToolsAndroid.defs).map(::relaxRepo) }
 
     /** `repo` stops being required: it defaults to the repository chosen when the chat started. */
     private fun relaxRepo(t: ToolDef): ToolDef {
@@ -177,6 +177,8 @@ object Tools {
         if (name in ToolsLive.NAMES) return ToolsLive.run(ctx, name, a)
         if (name in ToolsMcp.NAMES) return ToolsMcp.run(ctx, name, a)
         if (name in ToolsFolders.NAMES) return ToolsFolders.run(ctx, name, a)
+        if (name in ToolsAndroid.NAMES) return if (ctx.readOnly) "ERROR: workers cannot operate the phone." else ToolsAndroid.run(ctx, name, a)
+        if (name in ToolsExec.NAMES) return if (ctx.readOnly) "ERROR: workers cannot run commands." else ToolsExec.run(ctx, name, a)
         if (name in ToolsPanels.NAMES) return if (ctx.readOnly) "ERROR: workers cannot change panels." else ToolsPanels.run(ctx, name, a)
         if (name in ToolsNotes.NAMES) return if (ctx.readOnly) "ERROR: workers cannot write notes." else ToolsNotes.run(ctx, name, a)
         if (name in ToolsSchedule.NAMES) return if (ctx.readOnly) "ERROR: workers cannot schedule wake-ups." else ToolsSchedule.run(ctx, name, a)
@@ -505,6 +507,14 @@ object Tools {
         "github_run_logs" -> "Reading build logs"
         "schedule_check" -> "Scheduling a check"
         "record_decision" -> "Noting a decision"
+        "termux_run" -> "Running in Termux"
+        "android_open_app" -> "Opening an app"
+        "android_intent" -> "Opening a screen"
+        "android_screen" -> "Reading the screen"
+        "android_click" -> "Tapping"
+        "android_type" -> "Typing"
+        "android_scroll" -> "Scrolling"
+        "android_press" -> "Pressing a button"
         "suggest_actions" -> "Suggesting next steps"
         "create_panel" -> "Building a panel"
         "update_panel" -> "Updating a panel"

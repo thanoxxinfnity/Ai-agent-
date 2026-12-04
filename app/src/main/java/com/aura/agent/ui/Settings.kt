@@ -458,6 +458,8 @@ fun SettingsScreen(vm: MainVM) {
             item { Section(stringResource(R.string.sec_images)) { ImageGeneratorsSection(vm) } }
             item { Section(stringResource(R.string.sec_scheduled)) { ScheduledChecksSection(vm) } }
             item { Section(stringResource(R.string.sec_rules)) { ApprovalRulesSection(vm) } }
+            item { Section(stringResource(R.string.sec_termux)) { TermuxSection(vm) } }
+            item { Section(stringResource(R.string.sec_android_control)) { AndroidControlSection(vm) } }
             item { Section(stringResource(R.string.sec_vault)) { VaultSection(vm) } }
             item { Section(stringResource(R.string.sec_mcp)) { McpEntry(vm) } }
             item { Section(stringResource(R.string.sec_folders)) { FoldersSection(vm) } }
@@ -636,6 +638,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
     var priced by remember(route) { mutableStateOf(existing?.priced ?: false) }
     var contextMap by remember(route) { mutableStateOf(existing?.contexts ?: emptyMap()) }
     var priceMap by remember(route) { mutableStateOf(existing?.prices ?: emptyMap()) }
+    var fallbackId by remember(route) { mutableStateOf(existing?.fallbackId ?: "") }
     var limitedNote by remember(route) { mutableStateOf(false) }
     val priceFilter by vm.extras.priceFilter.collectAsState()
 
@@ -644,7 +647,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
         modelsUrl = modelsUrl.trim(),
         headers = com.aura.agent.net.Llm.parseHeaders(headers),
         models = models, defaultModel = defaultModel.ifBlank { models.firstOrNull().orEmpty() },
-        rpm = rpm.toIntOrNull()?.coerceIn(0, 100000) ?: 0, reasoning = reasoning, blocked = blockedMap, free = freeList.filter { it in models }, priced = priced, contexts = contextMap.filterKeys { it in models }, prices = priceMap.filterKeys { it in models },
+        rpm = rpm.toIntOrNull()?.coerceIn(0, 100000) ?: 0, reasoning = reasoning, blocked = blockedMap, free = freeList.filter { it in models }, priced = priced, contexts = contextMap.filterKeys { it in models }, prices = priceMap.filterKeys { it in models }, fallbackId = fallbackId,
     )
     val built = remember { mutableStateOf<Provider?>(null) }
     val badHeader = remember(headers) { com.aura.agent.net.Llm.headerProblem(headers) }
@@ -678,6 +681,20 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                     Text("Send the thinking level (reasoning effort)", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
                     Segmented(listOf("auto" to "Auto", "on" to "Always", "off" to "Never"), reasoning) { reasoning = it }
                     Text("Auto sends it only to hosts known to accept it (OpenAI, Gemini, Groq, xAI). If a model rejects it, Aura retries without it.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
+                }
+            }
+            item {
+                val others = vm.store.providers.collectAsState().value.filter { it.id != existing?.id }
+                Column {
+                    Text("Backup provider", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("" to "None").plus(others.map { it.id to it.name }).forEach { (id, label) ->
+                            val sel = fallbackId == id
+                            Text(label, color = if (sel) A.onAccent else A.dim, fontSize = 13.sp, maxLines = 1,
+                                modifier = Modifier.testTag("backup-${id.ifBlank { "none" }}").clip(CircleShape).background(if (sel) A.accent else A.bubble).clickable { fallbackId = id }.padding(horizontal = 14.dp, vertical = 8.dp))
+                        }
+                    }
+                    Text("If this provider is rate limited (429), refuses the key or is down, Aura continues on the backup by itself and tells you in the chat. After a failure the backup is used first for a minute.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
                 }
             }
             item { Field("Requests per minute limit (optional)", rpm, { rpm = it.filter { c -> c.isDigit() }.take(5) }, placeholder = "empty = automatic (Gemini 10, NVIDIA 30)") }
