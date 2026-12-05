@@ -149,6 +149,20 @@ fun GithubSignIn(vm: MainVM) {
         else -> Column {
             GithubButton(Modifier.testTag("login-button")) { vm.startGithubLogin() }
             if (msg.isNotBlank()) Text(msg, color = A.danger, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
+            // when the normal sign-in cannot be reached (offline service, paused server) a token made on GitHub does the same job
+            var tokenOpen by remember { mutableStateOf(false) }
+            var tokenText by remember { mutableStateOf("") }
+            var tokenErr by remember { mutableStateOf("") }
+            var tokenBusy by remember { mutableStateOf(false) }
+            val scope = rememberCoroutineScope()
+            Text("Sign in with a token instead", color = A.accent, fontSize = 14.sp,
+                modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable { tokenOpen = !tokenOpen }.padding(vertical = 8.dp).testTag("token-signin-toggle"))
+            if (tokenOpen) Column(Modifier.testTag("token-signin")) {
+                Field("GitHub token", tokenText, { tokenText = it; tokenErr = "" }, placeholder = "ghp_...", secret = true, mono = true, tag = "token-signin-field")
+                Text("GitHub > Settings > Developer settings > Personal access tokens: create one with the repo and workflow scopes and paste it here. It stays encrypted on this phone.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(vertical = 6.dp))
+                PillButton("Sign in", { tokenBusy = true; scope.launch { vm.signInWithToken(tokenText).onFailure { tokenErr = it.message.orEmpty() }; tokenBusy = false } }, enabled = tokenText.isNotBlank(), loading = tokenBusy, modifier = Modifier.testTag("token-signin-go"))
+                if (tokenErr.isNotBlank()) Text(tokenErr, color = A.danger, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp).testTag("token-signin-error"))
+            }
         }
     }
 }
@@ -501,10 +515,15 @@ fun SettingsScreen(vm: MainVM) {
                     }
                     Spacer(Modifier.height(14.dp))
                     Text("Context window of your model", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
+                    val ctxExplicit by vm.store.contextExplicit.collectAsState()
                     Segmented(
-                        listOf("32000" to "32k", "64000" to "64k", "128000" to "128k", "200000" to "200k", "1000000" to "1M"),
-                        ctxTokens.toString(),
+                        listOf("0" to "Auto", "32000" to "32k", "128000" to "128k", "256000" to "256k", "1000000" to "1M"),
+                        if (ctxExplicit) ctxTokens.toString() else "0",
                     ) { vm.store.setContextTokens(it.toInt()) }
+                    Text(
+                        if (ctxExplicit) "Using your choice: ${com.aura.agent.agent.ContextMeter.format(ctxTokens)} tokens, for the header meter and for the automatic summarising." else "Auto: using the model's own window when its provider lists one (now ${com.aura.agent.agent.ContextMeter.format(vm.store.contextLimit())}), otherwise 128k. Pick a size to override it.",
+                        color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp).testTag("context-hint"),
+                    )
                     Text(
                         "At about 75% Aura summarises older steps automatically so long sessions never hit the token limit. Every turn that changes files also gets a checkpoint you can restore.",
                         color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 10.dp),

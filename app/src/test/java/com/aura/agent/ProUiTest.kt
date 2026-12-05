@@ -78,7 +78,10 @@ class AgentSettingsUiTest : UiBase() {
         assertTrue(text("Agent safety and memory") && text("Ask before dangerous commands"))
         assertTrue("guardrails default on", app.store.guardrails.value)
         rule.onNodeWithText("32k").performClick(); rule.waitForIdle()
-        assertEquals(32000, app.store.contextTokens.value)
+        assertEquals(32000, app.store.contextTokens.value); assertTrue(app.store.contextExplicit.value)
+        assertTrue(text("Using your choice: 32k"))
+        rule.onNodeWithText("Auto").performClick(); rule.waitForIdle()
+        assertFalse(app.store.contextExplicit.value); assertTrue(text("Auto: using the model"))
     }
 }
 

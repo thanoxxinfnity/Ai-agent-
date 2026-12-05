@@ -304,6 +304,17 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Signs in with a personal access token the user made on GitHub: works even when the sign-in service cannot be reached. The token is checked with GitHub first. */
+    suspend fun signInWithToken(token: String): Result<String> = runCatching {
+        val t = token.trim()
+        require(t.isNotBlank()) { "Paste a token first." }
+        val user = GitHub(t, a.cloudApi).login()
+        store.setGithub(t, user)
+        loginMsg.value = ""
+        if (reposState.value == GITHUB_EXPIRED) { reposState.value = ""; loadRepos(force = true) }
+        user
+    }.recoverCatching { e -> throw IllegalStateException(if (e is com.aura.agent.net.GhError && e.code == 401) "GitHub does not accept this token (401). Check that it is copied completely and has the repo and workflow scopes." else e.message ?: "Could not sign in with this token.") }
+
     fun cancelGithubLogin() { loginJob?.cancel(); device.value = null }
 
     suspend fun connectCodespace(token: String): Result<String> = runCatching {

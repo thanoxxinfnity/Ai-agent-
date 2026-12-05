@@ -214,8 +214,9 @@ fun ChatHost(vm: MainVM) {
                     if (repoLabel.isNotBlank()) Text(repoLabel, color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("repo-label"))
                     if (messages.isNotEmpty()) {
                         val ctxSetting by vm.store.contextTokens.collectAsState()
+                        val ctxExplicit by vm.store.contextExplicit.collectAsState()
                         val realMap by vm.runner.realUsage.collectAsState()
-                        val ctxLimit = remember(providers, activeProvider, activeModel, ctxSetting) { vm.store.contextLimit() }
+                        val ctxLimit = remember(providers, activeProvider, activeModel, ctxSetting, ctxExplicit) { vm.store.contextLimit() }
                         val (used, estimated) = remember(messages, realMap, currentId) { com.aura.agent.agent.ContextMeter.used(messages, realMap[currentId]) }
                         ContextGauge(used, ctxLimit, estimated, Modifier.padding(top = 2.dp))
                     }

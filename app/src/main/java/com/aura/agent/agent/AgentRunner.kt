@@ -471,7 +471,7 @@ class AgentRunner(private val app: App) {
     suspend fun maybeCompact(chatId: String, force: Boolean) {
         if (store.current() == null && !(store.autoMode.value && store.candidates().isNotEmpty())) return
         val active = dao.messagesOnce(chatId).filter { !it.compacted }
-        val limit = store.contextTokens.value
+        val limit = store.contextLimit()   // the same size the header meter shows
         if (!force && Tokens.estimate(contextChars(active)) < limit * 0.75) return
         // never compact over and over: one summary request is enough per couple of minutes unless the model says the prompt is too long
         if (!force && System.currentTimeMillis() - (lastCompact[chatId] ?: 0L) < 120_000L) return

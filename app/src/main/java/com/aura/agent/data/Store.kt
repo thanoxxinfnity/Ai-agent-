@@ -98,7 +98,14 @@ class Store(ctx: Context) {
     fun setGuardrails(v: Boolean) { _guardrails.value = v; prefs.edit().putBoolean("guardrails", v).apply() }
     private val _contextTokens = MutableStateFlow(prefs.getInt("contextTokens", 128_000))
     val contextTokens = _contextTokens.asStateFlow()
-    fun setContextTokens(v: Int) { _contextTokens.value = v; prefs.edit().putInt("contextTokens", v).apply() }
+    private val _contextExplicit = MutableStateFlow(prefs.contains("contextTokens"))
+    /** true once the user picked a context size themselves: that choice then wins over the size the model's list reports */
+    val contextExplicit = _contextExplicit.asStateFlow()
+    /** [v] > 0 is the user's own choice; 0 goes back to Auto (the model's own window when its provider lists one) */
+    fun setContextTokens(v: Int) {
+        if (v <= 0) { _contextExplicit.value = false; _contextTokens.value = 128_000; prefs.edit().remove("contextTokens").apply(); return }
+        _contextTokens.value = v; _contextExplicit.value = true; prefs.edit().putInt("contextTokens", v).apply()
+    }
 
     // ---- read aloud (Gemini voice): the user's own key, kept only on this device
     private val _voiceKey = MutableStateFlow(s("voiceKey"))
@@ -267,7 +274,8 @@ class Store(ctx: Context) {
     }
 
     /** The context window to show for the model in use: the model's own window when its provider lists it, else the size set in Settings. */
-    fun contextLimit(): Int = current()?.let { (p, m) -> p.contexts[m] }?.takeIf { it > 0 } ?: contextTokens.value
+    /** The size used by the meter and by the automatic summarising: your own choice if you made one, else the model's window from its provider, else 128k. */
+    fun contextLimit(): Int = if (contextExplicit.value) contextTokens.value else current()?.let { (p, m) -> p.contexts[m] }?.takeIf { it > 0 } ?: contextTokens.value
 
     fun current(): Pair<Provider, String>? {
         val p = _providers.value.firstOrNull { it.id == _activeProvider.value } ?: return null

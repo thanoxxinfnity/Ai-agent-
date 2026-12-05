@@ -59,13 +59,17 @@ class ModelListFactsTest {
         assertEquals(1048576, l.contexts["gemini-2.5-flash"])
     }
 
-    @Test fun the_store_uses_the_models_own_window_and_falls_back_to_the_setting() {
+    @Test fun auto_uses_the_models_own_window_but_a_size_you_pick_always_wins() {
         val m = Mock().start(); val app = Env.setup(m)
-        app.store.setContextTokens(64_000)
-        assertEquals(64_000, app.store.contextLimit())
-        app.store.upsertProvider(Provider("p", "T", "http://x/v1", "k", models = listOf("m", "n"), defaultModel = "m", contexts = mapOf("m" to 1_000_000)))
-        app.store.select("p", "m"); assertEquals(1_000_000, app.store.contextLimit())
-        app.store.select("p", "n"); assertEquals("a model without a listed window uses the setting", 64_000, app.store.contextLimit())
+        app.store.setContextTokens(0)   // Auto
+        assertFalse(app.store.contextExplicit.value); assertEquals("nothing listed, nothing picked: 128k", 128_000, app.store.contextLimit())
+        app.store.upsertProvider(Provider("p", "T", "http://x/v1", "k", models = listOf("m", "n"), defaultModel = "m", contexts = mapOf("m" to 256_000)))
+        app.store.select("p", "m"); assertEquals("Auto follows the model's own window", 256_000, app.store.contextLimit())
+        app.store.select("p", "n"); assertEquals("a model without a listed window uses 128k", 128_000, app.store.contextLimit())
+        app.store.select("p", "m")
+        app.store.setContextTokens(1_000_000)
+        assertTrue(app.store.contextExplicit.value); assertEquals("your 1M beats the model's 256k, for the meter and for summarising", 1_000_000, app.store.contextLimit())
+        app.store.setContextTokens(0); assertEquals(256_000, app.store.contextLimit())
     }
 }
 
