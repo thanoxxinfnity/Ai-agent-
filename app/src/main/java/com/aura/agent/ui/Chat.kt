@@ -373,6 +373,9 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
         }
         set
     }
+    // a long run of finished tool steps folds into one card, so the chat reads as a conversation instead of a wall of cards
+    val liveIds = liveState.value.keys
+    val rowsReversed = remember(messages, liveIds) { ChatRow.build(messages, liveIds).asReversed() }
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = state, reverseLayout = true, modifier = Modifier.fillMaxSize().testTag("messages"),
@@ -395,7 +398,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
                 Text("Or reply to change the plan", color = A.dim, fontSize = 12.sp)
             }
         }
-        items(reversed, key = { it.id }) { m -> MessageItem(m, liveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }) { vm.speak(m.id, m.content) } }
+        items(rowsReversed, key = { it.key }) { row -> if (row is ChatRow.Steps) ToolGroup(row.steps, liveState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor) else { val m = (row as ChatRow.One).m; MessageItem(m, liveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }) { vm.speak(m.id, m.content) } } }
     }
     AnimatedVisibility(
         visible = !atBottom, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
@@ -552,8 +555,11 @@ private fun ToolStep(m: MessageEntity, live: State<Map<String, String>>, onShare
             if (running) CircularProgressIndicator(Modifier.size(16.dp), color = A.accent, strokeWidth = 2.dp)
             else AIcon(if (m.isError) R.drawable.ic_close else R.drawable.ic_terminal, tint = if (m.isError) A.danger else A.accent, size = 18.dp)
             Spacer(Modifier.width(10.dp))
-            Text(label, color = A.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.weight(1f))
+            Column(Modifier.weight(1f)) {
+                Text(label, color = A.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                val detail = remember(m.toolArgs) { Tools.detail(m.toolName.orEmpty(), m.toolArgs) }
+                if (detail.isNotBlank()) Text(detail, color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("step-detail"))
+            }
             Text(if (running) "Running" else if (m.isError) "Failed" else "Done", color = if (m.isError && !running) A.danger else A.dim, fontSize = 13.sp)
             Spacer(Modifier.width(6.dp))
             AIcon(if (expanded) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right, tint = A.dim, size = 16.dp)
@@ -587,6 +593,59 @@ private fun ToolStep(m: MessageEntity, live: State<Map<String, String>>, onShare
             val mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp, color = A.dim)
             if (!m.toolArgs.isNullOrBlank() && !running) Text(m.toolArgs.take(600), style = mono, modifier = Modifier.padding(bottom = 8.dp))
             Terminal(if (running) liveText.orEmpty().ifBlank { "Starting..." } else m.content, running)
+        }
+    }
+}
+
+/** Chat rows: a single message, or a folded run of finished tool steps. */
+internal sealed class ChatRow(val key: String) {
+    class One(val m: MessageEntity) : ChatRow(m.id)
+    class Steps(val steps: List<MessageEntity>) : ChatRow("steps-" + steps.first().id)
+    companion object {
+        const val MIN_GROUP = 3
+        fun build(messages: List<MessageEntity>, live: Set<String>): List<ChatRow> {
+            val out = ArrayList<ChatRow>()
+            var i = 0
+            while (i < messages.size) {
+                val m = messages[i]
+                if (!isStep(m)) { out += One(m); i++; continue }
+                var j = i
+                while (j < messages.size && isStep(messages[j])) j++
+                var run = messages.subList(i, j)
+                // the step that is running right now stays on its own so its output is visible
+                val tail = if (run.last().id in live) run.last() else null
+                if (tail != null) run = run.dropLast(1)
+                if (run.size >= MIN_GROUP) out += Steps(run) else run.forEach { out += One(it) }
+                if (tail != null) out += One(tail)
+                i = j
+            }
+            return out
+        }
+        private fun isStep(m: MessageEntity) = m.role == "tool" && m.toolName != "suggest_actions" && Attachments.parse(m.attachments).isEmpty()
+    }
+}
+
+/** A run of finished steps as one line; tap to see each step (and tap a step for its output). */
+@Composable
+private fun ToolGroup(steps: List<MessageEntity>, live: State<Map<String, String>>, onShare: (Attachment) -> Unit, onSave: (Attachment) -> Unit, onPreview: (Attachment) -> Unit, onEdit: (Attachment) -> Unit) {
+    var open by remember(steps.first().id) { mutableStateOf(false) }
+    val failed = steps.count { it.isError }
+    val last = Tools.label(steps.last().toolName.orEmpty())
+    Column(Modifier.fillMaxWidth().testTag("step-group")) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, A.border, RoundedCornerShape(14.dp)).clickable { open = !open }.padding(horizontal = 14.dp, vertical = 11.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AIcon(R.drawable.ic_terminal, tint = A.accent, size = 18.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("${steps.size} steps" + if (failed > 0) ", $failed failed" else ", all done", color = A.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+                Text("Last: $last", color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            AIcon(if (open) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right, tint = A.dim, size = 16.dp)
+        }
+        if (open) Column(Modifier.padding(top = 8.dp, start = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            steps.forEach { ToolStep(it, live, onShare, onSave, onPreview, onEdit) }
         }
     }
 }

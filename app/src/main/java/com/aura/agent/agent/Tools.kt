@@ -444,6 +444,17 @@ object Tools {
         return out.toString().ifBlank { "No failed jobs for run $id" }
     }
 
+    /** The file, command or query a step worked on, shortened, for the line under the step title. */
+    fun detail(name: String, args: String?): String {
+        if (args.isNullOrBlank()) return ""
+        val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(args) as? kotlinx.serialization.json.JsonObject }.getOrNull() ?: return ""
+        for (k in listOf("path", "file", "filename", "command", "cmd", "query", "url", "repo", "name", "title")) {
+            val v = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
+            if (v.isNotBlank()) return v.lineSequence().first().take(80)
+        }
+        return ""
+    }
+
     /** One-line description for the UI and notifications. */
     fun label(name: String) = when (name) {
         "cloud_exec" -> "Running in your codespace"

@@ -1,6 +1,12 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <path android:pathData="M54,32 L54,76 M32,54 L76,54 M38.4,38.4 L69.6,69.6 M69.6,38.4 L38.4,69.6"
-        android:strokeColor="#FFFFFFFF" android:strokeWidth="6" android:strokeLineCap="round" />
+    <!-- Aura mark: an open halo, a bright core and a small spark where the halo opens -->
+    <path android:pathData="M54,26 A28,28 0 1,1 28.4,65.6"
+        android:strokeColor="#FFFFFFFF" android:strokeWidth="6"
+        android:strokeLineCap="round" android:fillColor="#00000000" />
+    <path android:pathData="M54,41 A13,13 0 1,1 54,67 A13,13 0 1,1 54,41 Z"
+        android:fillColor="#FFFFFFFF" />
+    <path android:pathData="M30,76 A4.5,4.5 0 1,1 30,85 A4.5,4.5 0 1,1 30,76 Z"
+        android:fillColor="#FF9BE3F0" />
 </vector>

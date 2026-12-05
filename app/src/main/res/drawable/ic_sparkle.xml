@@ -1,7 +1,10 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="24dp" android:height="24dp"
     android:viewportWidth="24" android:viewportHeight="24">
-    <path android:pathData="M12,3v18 M3,12h18 M5.6,5.6l12.8,12.8 M18.4,5.6L5.6,18.4"
-        android:strokeColor="#FF000000" android:strokeWidth="1.8"
-        android:strokeLineCap="round" android:strokeLineJoin="round" />
+    <!-- Aura mark: an open halo with a bright core -->
+    <path android:pathData="M12,3.5 A8.5,8.5 0 1,1 4.2,15.4"
+        android:strokeColor="#FF000000" android:strokeWidth="2.2"
+        android:strokeLineCap="round" android:fillColor="#00000000" />
+    <path android:pathData="M12,8.2 A3.8,3.8 0 1,1 12,15.8 A3.8,3.8 0 1,1 12,8.2 Z"
+        android:fillColor="#FF000000" />
 </vector>
