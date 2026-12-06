@@ -97,6 +97,23 @@ class Extras(ctx: Context) {
     val language: StateFlow<String> = _lang.asStateFlow()
     fun setLanguage(code: String) { val c = if (code == "hi") "hi" else "en"; _lang.value = c; prefs.edit().putString("language", c).apply() }
 
+    // ---- the user's own search address (stored encrypted; headers may hold a token) ----
+    private val _searchUrl = MutableStateFlow(prefs.getString("searchUrl", "") ?: "")
+    val searchUrl: StateFlow<String> = _searchUrl.asStateFlow()
+    private val _searchHeaders = MutableStateFlow(prefs.getString("searchHeaders", "") ?: "")
+    val searchHeaders: StateFlow<String> = _searchHeaders.asStateFlow()
+    private fun applySearch() {
+        val u = _searchUrl.value.trim()
+        com.aura.agent.net.Web.custom = if (u.isBlank()) null else com.aura.agent.net.CustomSearch(u, com.aura.agent.net.Llm.parseHeaders(_searchHeaders.value))
+    }
+    /** Saves (or, with an empty address, removes) the user's own search address; the agent's web_search tries it first. */
+    fun setSearch(url: String, headers: String) {
+        _searchUrl.value = url.trim(); _searchHeaders.value = headers.trim()
+        prefs.edit().putString("searchUrl", _searchUrl.value).putString("searchHeaders", _searchHeaders.value).apply()
+        applySearch()
+    }
+    init { applySearch() }
+
     // ---- image generators ----
     private val _images = MutableStateFlow(runCatching { AppJson.decodeFromString<List<ImageEndpoint>>(prefs.getString("imageEndpoints", "[]") ?: "[]") }.getOrDefault(emptyList()))
     val imageEndpoints: StateFlow<List<ImageEndpoint>> = _images.asStateFlow()

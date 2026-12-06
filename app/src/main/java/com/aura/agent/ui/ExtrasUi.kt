@@ -648,6 +648,55 @@ fun FolderBrowserScreen(vm: MainVM) {
     }
 }
 
+// ------------------------------------------------------------------ your own search address
+
+/** Lets each user plug in their own search service; the agent's web search tries it before the built-in engines. */
+@Composable
+fun SearchAddressSection(vm: MainVM) {
+    val savedUrl by vm.extras.searchUrl.collectAsState()
+    val savedHeaders by vm.extras.searchHeaders.collectAsState()
+    var url by remember(savedUrl) { mutableStateOf(savedUrl) }
+    var headers by remember(savedHeaders) { mutableStateOf(savedHeaders) }
+    var note by remember { mutableStateOf("") }
+    var bad by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    Text("Optional. Add your own search service and Aura's web search will ask it first, then fall back to the built-in engines. It must answer JSON with a list of results (title, url, snippet). Use {q} where the words go, or leave it out and q= is added.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Field("Search address", url, { url = it; note = "" }, placeholder = "https://your-host/search?q={q}", mono = true, tag = "search-url")
+        Field("Header, if it needs one (optional)", headers, { headers = it; note = "" }, placeholder = "Authorization: Bearer ...", secret = true, mono = true, tag = "search-headers")
+        if (note.isNotBlank()) Text(note, color = if (bad) A.danger else A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("search-note"))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PillButton(if (busy) "Testing..." else "Test", {
+                val u = url.trim()
+                val problem = com.aura.agent.net.Llm.headerProblem(headers)
+                when {
+                    u.isBlank() -> { bad = true; note = "Type the search address first." }
+                    !(u.startsWith("https://") || u.startsWith("http://")) -> { bad = true; note = "The address must start with https://" }
+                    problem != null -> { bad = true; note = problem }
+                    else -> { busy = true; note = ""
+                        scope.launch {
+                            val r = runCatching { com.aura.agent.net.Web.customSearch(com.aura.agent.net.CustomSearch(u, com.aura.agent.net.Llm.parseHeaders(headers)), "test", 3) }
+                            busy = false
+                            r.onSuccess { bad = false; note = "Works: ${it.size} result(s), for example \"${it.first().title.take(60)}\"." }
+                                .onFailure { bad = true; note = (it.message ?: "It did not answer").replaceFirstChar { c -> c.uppercase() } }
+                        }
+                    }
+                }
+            }, primary = false, modifier = Modifier.testTag("search-test"))
+            PillButton("Save", {
+                val u = url.trim()
+                val problem = com.aura.agent.net.Llm.headerProblem(headers)
+                when {
+                    u.isNotBlank() && !(u.startsWith("https://") || u.startsWith("http://")) -> { bad = true; note = "The address must start with https://" }
+                    problem != null -> { bad = true; note = problem }
+                    else -> { vm.extras.setSearch(u, headers); bad = false; note = if (u.isBlank()) "Removed. Web search uses the built-in engines." else "Saved." }
+                }
+            }, modifier = Modifier.testTag("search-save"))
+        }
+    }
+}
+
 // ------------------------------------------------------------------ image generators
 
 /** Where logos and pictures come from: Pollinations (free, no key) or an endpoint the user added. */

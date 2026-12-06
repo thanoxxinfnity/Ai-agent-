@@ -52,13 +52,14 @@ class McpHub(private val extras: Extras) {
         setStatus(s.id, McpStatus.Connecting)
         return try {
             val tools = withTimeout(25_000) { client.connect() }
-            conns[s.id] = Conn(s, client, tools)
+            conns.put(s.id, Conn(s, client, tools))?.client?.close()
+            
             rebuildNames()
             setStatus(s.id, McpStatus.Connected(tools.size))
             Result.success(tools.size)
         } catch (e: Throwable) {
             if (e is CancellationException && e !is TimeoutCancellationException) throw e
-            conns.remove(s.id); rebuildNames()
+            conns.remove(s.id)?.client?.close(); client.close(); rebuildNames()
             val msg = if (e is TimeoutCancellationException) "The server did not answer in time." else e.message ?: "Could not connect."
             setStatus(s.id, McpStatus.Failed(msg))
             Result.failure(McpException(msg))
@@ -66,7 +67,7 @@ class McpHub(private val extras: Extras) {
     }
 
     fun disconnect(id: String) {
-        conns.remove(id); rebuildNames(); trusted.remove(id)
+        conns.remove(id)?.client?.close(); rebuildNames(); trusted.remove(id)
         setStatus(id, McpStatus.Off)
     }
 

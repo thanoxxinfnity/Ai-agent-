@@ -118,7 +118,7 @@ class RegistryParseTest {
 
     @Test fun only_reachable_servers_are_listed_with_their_needed_headers() {
         val r = McpRegistry.parse(sample)
-        assertEquals(listOf("io.example/open", "io.example/keyed"), r.map { it.name })
+        assertEquals(listOf("io.example/open", "io.example/keyed", "io.example/sse-only"), r.map { it.name })   // older SSE servers are reachable too
         assertTrue(r[0].headers.isEmpty()); assertEquals("https://github.com/e/open", r[0].repo)
         val h = r[1].headers; assertEquals(2, h.size); assertTrue(h[0].required && h[0].secret && h[0].name == "Authorization"); assertFalse(h[1].required)
     }
@@ -129,7 +129,7 @@ class RegistryParseTest {
         val s = MockWebServer(); s.enqueue(MockResponse().setBody(sample)); s.start()
         McpRegistry.base = s.url("/").toString().trimEnd('/')
         try {
-            assertEquals(2, McpRegistry.search("git hub").size)
+            assertEquals(3, McpRegistry.search("git hub").size)
             val req = s.takeRequest(); assertEquals("/v0/servers", req.requestUrl!!.encodedPath); assertEquals("git hub", req.requestUrl!!.queryParameter("search"))
         } finally { McpRegistry.base = "https://registry.modelcontextprotocol.io" }
     }
@@ -153,6 +153,24 @@ class McpAgentTest {
         assertEquals("echo: hello", run("mcp__my_fake__echo", """{"text":"hello"}"""))
         assertEquals("5", run("mcp__my_fake__add", """{"a":2,"b":3}"""))
         assertEquals("ERROR: it broke", run("mcp__my_fake__boom", "{}"))
+    }
+
+    @Test fun an_sse_server_connects_through_the_hub_and_its_tools_run() {
+        val f = FakeSseMcp().start()
+        val s = McpServer(Ids.id(), "Browser", f.base + "/sse")
+        try {
+            assertTrue(runBlocking { app.mcp.connect(s) }.isSuccess)
+            assertEquals(listOf("mcp__browser__browse_page"), app.mcp.defs().map { it.name })
+            assertEquals("page: https://example.com", run("mcp__browser__browse_page", """{"url":"https://example.com"}"""))
+            app.mcp.disconnect(s.id)
+            assertTrue(app.mcp.defs().isEmpty())
+        } finally { app.mcp.forget(s.id); f.stop() }
+    }
+
+    @Test fun the_search_tool_tells_the_model_to_use_english_keywords() {
+        val d = Tools.defs.first { it.name == "web_search" }
+        assertTrue(d.description, d.description.contains("English keywords"))
+        assertTrue(d.params.toString().contains("English keywords"))
     }
 
     @Test fun the_user_approves_a_server_once_and_a_no_stops_the_call() {

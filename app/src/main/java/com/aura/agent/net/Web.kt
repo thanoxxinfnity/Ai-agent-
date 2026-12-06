@@ -28,6 +28,9 @@ class FetchOutcome(val finalUrl: String, val title: String, val text: String, va
 
 class WebException(msg: String) : Exception(msg)
 
+/** A search address the user added (for example their own search service). `{q}` in the address is replaced by the query; without it `q=` is added. */
+class CustomSearch(val url: String, val headers: Map<String, String> = emptyMap())
+
 class WebConfig(
     val ddg: String = "https://html.duckduckgo.com/html/",
     val lite: String = "https://lite.duckduckgo.com/lite/",
@@ -41,6 +44,8 @@ class WebConfig(
 /** Fast direct web access from the phone: search with a fallback chain, and fetch pages as clean Markdown. */
 object Web {
     var config = WebConfig()
+    /** the user's own search address, tried before the built-in engines */
+    @Volatile var custom: CustomSearch? = null
     const val UA = "Mozilla/5.0 (Linux; Android 14; Aura) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
     private const val MAX_BODY = 2_500_000
     const val DEFAULT_CHARS = 12_000
@@ -122,7 +127,9 @@ object Web {
         val q = query.trim()
         if (q.isEmpty()) throw WebException("The search query is empty.")
         val n = max.coerceIn(1, 10)
-        val engines: List<Pair<String, suspend () -> List<WebResult>>> = listOf(
+        val own = custom
+        val engines: List<Pair<String, suspend () -> List<WebResult>>> = listOfNotNull(
+            own?.let { c -> ("Your search (" + (c.url.toHttpUrlOrNull()?.host ?: "custom") + ")") to { customSearch(c, q, n) } },
             "DuckDuckGo" to { ddg(q) }, "DuckDuckGo Lite" to { ddgLite(q) }, "Bing" to { bing(q) }, "Wikipedia" to { wikipedia(q) },
         )
         var lastError: String? = null
@@ -133,6 +140,49 @@ object Web {
             } catch (e: WebException) { lastError = "$name: ${e.message}" } catch (e: Exception) { lastError = "$name: ${e.message}" }
         }
         throw WebException("No search engine answered" + (lastError?.let { " ($it)" } ?: "") + ". Try again in a moment, or use web_fetch on a known URL.")
+    }
+
+    internal fun customUrl(template: String, q: String, n: Int): String {
+        val enc = java.net.URLEncoder.encode(q, "UTF-8")
+        val t = template.trim()
+        if ("{q}" in t) return t.replace("{q}", enc).replace("{max}", n.toString())
+        return t + (if ('?' in t) "&" else "?") + "q=" + enc
+    }
+
+    /** Asks the user's own search address and reads the answer in any of the usual JSON shapes. */
+    suspend fun customSearch(c: CustomSearch, q: String, n: Int): List<WebResult> {
+        val url = customUrl(c.url, q, n)
+        val b = Request.Builder().url(url.toHttpUrlOrNull() ?: throw WebException("The search address is not a valid http(s) address.")).header("User-Agent", UA).header("Accept", "application/json")
+        c.headers.forEach { (k, v) -> runCatching { b.header(k, v) } }
+        val r = send(b.get().build(), retries = 1)
+        if (r.code == 401 || r.code == 403) throw WebException("your search address refused access (HTTP ${r.code}); check its header or token")
+        if (r.code != 200) throw WebException("your search address answered HTTP ${r.code}")
+        return parseCustom(String(r.body))
+    }
+
+    internal fun parseCustom(body: String): List<WebResult> {
+        val root = runCatching { Json.parseToJsonElement(body) }.getOrNull() ?: throw WebException("your search address did not answer with JSON")
+        val arr = findResults(root, 0)
+        val out = arr.orEmpty().mapNotNull { e ->
+            val o = e as? JsonObject ?: return@mapNotNull null
+            fun pick(vararg keys: String) = keys.firstNotNullOfOrNull { k -> (o[k] as? JsonPrimitive)?.takeIf { it.isString }?.content?.takeIf { it.isNotBlank() } }
+            val url = pick("url", "href", "link") ?: return@mapNotNull null
+            WebResult(pick("title", "name") ?: url, url, pick("snippet", "body", "content", "description", "text").orEmpty().take(600))
+        }
+        if (out.isEmpty()) {
+            val msg = ((root as? JsonObject)?.get("error") as? JsonPrimitive)?.contentOrNull
+            throw WebException(msg ?: "your search address returned no results")
+        }
+        return out
+    }
+
+    private fun findResults(el: JsonElement, depth: Int): JsonArray? {
+        if (el is JsonArray) return el
+        if (el !is JsonObject || depth > 2) return null
+        for (k in listOf("results", "items", "data", "organic", "organic_results", "hits", "web")) {
+            el[k]?.let { v -> findResults(v, depth + 1)?.let { return it } }
+        }
+        return null
     }
 
     private suspend fun ddg(q: String): List<WebResult> {

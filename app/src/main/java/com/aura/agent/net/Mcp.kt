@@ -24,11 +24,14 @@ data class McpServer(
 
 class McpTool(val name: String, val description: String, val schema: JsonObject, val readOnly: Boolean)
 
-class McpException(msg: String) : Exception(msg)
+open class McpException(msg: String) : Exception(msg)
+
+/** The address answered, but not as a Streamable HTTP MCP server (the caller may try the older SSE transport). */
+class McpNotStreamable(msg: String) : McpException(msg)
 
 /**
- * Minimal MCP client for servers that speak Streamable HTTP (the current remote transport): initialize, tools/list, tools/call.
- * A reply can be plain JSON or a short event stream; both are understood.
+ * Minimal MCP client: initialize, tools/list, tools/call. Speaks Streamable HTTP (the current remote transport; a reply can be plain JSON
+ * or a short event stream) and the older SSE transport (an address ending in /sse, or one that does not answer Streamable HTTP).
  */
 class McpClient(private val server: McpServer, private val http: OkHttpClient = defaultHttp) {
     private var sessionId: String? = null
@@ -39,6 +42,11 @@ class McpClient(private val server: McpServer, private val http: OkHttpClient = 
         val b = Request.Builder().url(server.url)
             .header("Accept", "application/json, text/event-stream")
             .header("MCP-Protocol-Version", PROTOCOL)
+        sessionId?.let { b.header("Mcp-Session-Id", it) }
+        return withUserHeaders(b)
+    }
+
+    private fun withUserHeaders(b: Request.Builder): Request.Builder {
         server.headers.forEach { (k, v) ->
             if (k.isBlank()) return@forEach
             // a header name or value with a space, a line break or a non-ASCII character would crash OkHttp: say which one instead
@@ -46,7 +54,6 @@ class McpClient(private val server: McpServer, private val http: OkHttpClient = 
                 throw McpException("The header \"${k.trim().take(40)}\" is not valid (names may not contain spaces, and neither names nor values may contain line breaks or special characters). Fix it in the server's settings.")
             }
         }
-        sessionId?.let { b.header("Mcp-Session-Id", it) }
         return b
     }
 
@@ -66,17 +73,136 @@ class McpClient(private val server: McpServer, private val http: OkHttpClient = 
         throw McpException("The server sent no answer for the request.")
     }
 
+    private fun initParams() = buildJsonObject {
+        put("protocolVersion", PROTOCOL)
+        putJsonObject("capabilities") { }
+        putJsonObject("clientInfo") { put("name", "Aura"); put("version", "1.0") }
+    }
+
     private fun initialize() {
         sessionId = null
-        rpc("initialize", buildJsonObject {
-            put("protocolVersion", PROTOCOL)
-            putJsonObject("capabilities") { }
-            putJsonObject("clientInfo") { put("name", "Aura"); put("version", "1.0") }
-        }, retried = true)
+        close()
+        if (looksLikeSse()) openSse()
+        else try {
+            rpc("initialize", initParams(), retried = true)
+        } catch (e: McpNotStreamable) {
+            // not a Streamable HTTP address: the same address may be an old-style SSE server
+            try { openSse(); rpc("initialize", initParams(), retried = true) } catch (e2: McpException) { throw McpException(e.message.orEmpty()) }
+            notify("notifications/initialized"); return
+        }
+        if (sse != null) rpc("initialize", initParams(), retried = true)
         notify("notifications/initialized")
     }
 
+    private fun looksLikeSse() = runCatching { server.url.toHttpUrl().encodedPath.trimEnd('/').endsWith("/sse") }.getOrDefault(false)
+
+    // ------------------------------------------------------------ older SSE transport: GET opens an event stream that names a POST address; answers come back on the stream
+
+    @Volatile private var sse: SseLink? = null
+
+    private inner class SseLink {
+        val pending = java.util.concurrent.ConcurrentHashMap<Int, java.util.concurrent.CompletableFuture<JsonObject>>()
+        val ready = java.util.concurrent.CountDownLatch(1)
+        @Volatile var postUrl: String? = null
+        @Volatile var failure: String? = null
+        @Volatile var closing = false
+        @Volatile var call: okhttp3.Call? = null
+        val dead get() = failure != null
+
+        fun open() {
+            val req = withUserHeaders(Request.Builder().url(server.url).header("Accept", "text/event-stream").header("Cache-Control", "no-cache")).get().build()
+            val c = http.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).callTimeout(0, TimeUnit.MILLISECONDS).build().newCall(req)
+            call = c
+            Thread {
+                try {
+                    c.execute().use { resp ->
+                        if (!resp.isSuccessful) { failure = "HTTP ${resp.code}"; return@use }
+                        val src = resp.body?.source() ?: run { failure = "empty reply"; return@use }
+                        var event = ""; val data = StringBuilder()
+                        while (true) {
+                            val line = src.readUtf8Line() ?: break
+                            when {
+                                line.isEmpty() -> { dispatch(event, data.toString()); event = ""; data.clear() }
+                                line.startsWith("event:") -> event = line.substring(6).trim()
+                                line.startsWith("data:") -> { if (data.isNotEmpty()) data.append('\n'); data.append(line.substring(5).trim()) }
+                            }
+                        }
+                        if (failure == null) failure = "the server closed the stream"
+                    }
+                } catch (e: Exception) { if (!closing && failure == null) failure = e.message ?: "network error" }
+                finally {
+                    if (failure == null) failure = "the stream ended"
+                    ready.countDown()
+                    pending.values.forEach { it.completeExceptionally(McpException("The connection to the server was lost.")) }
+                }
+            }.apply { isDaemon = true; name = "aura-mcp-sse" }.start()
+            if (!ready.await(15, TimeUnit.SECONDS) && postUrl == null) { c.cancel(); throw McpNotStreamable("The server did not announce a message address (older SSE MCP servers must send an endpoint event).") }
+            if (postUrl == null) throw McpNotStreamable("This address does not speak Streamable HTTP MCP or the older SSE transport (${failure ?: "no endpoint event"}).")
+        }
+
+        fun dispatch(event: String, data: String) {
+            if (event == "endpoint") {
+                // only the server's own host may receive our messages
+                val base = server.url.toHttpUrl()
+                val target = base.resolve(data.trim())
+                if (target != null && target.host == base.host) postUrl = target.toString()
+                ready.countDown()
+                return
+            }
+            if (!data.startsWith("{") && !data.startsWith("[")) return
+            val el = runCatching { json.parseToJsonElement(data) }.getOrNull() ?: return
+            val objs = if (el is JsonArray) el.mapNotNull { it as? JsonObject } else listOfNotNull(el as? JsonObject)
+            for (o in objs) {
+                val id = (o["id"] as? JsonPrimitive)?.let { it.intOrNull ?: it.contentOrNull?.toIntOrNull() } ?: continue
+                pending.remove(id)?.complete(o)
+            }
+        }
+    }
+
+    private fun openSse() {
+        val l = SseLink()
+        try { l.open() } catch (e: McpException) { l.call?.cancel(); throw e }
+        sse = l
+    }
+
+    private fun postSse(l: SseLink, body: JsonObject): Int {
+        val url = l.postUrl ?: throw McpException("The server did not announce a message address.")
+        val req = withUserHeaders(Request.Builder().url(url).header("Content-Type", "application/json")).post(body.toString().toRequestBody(Http.JSON)).build()
+        http.newCall(req).execute().use { r ->
+            if (r.code == 401 || r.code == 403) throw McpException("The server refused access (${r.code}). Check the token or header you entered.")
+            return r.code
+        }
+    }
+
+    private fun rpcSse(l: SseLink, method: String, params: JsonObject?, retried: Boolean): JsonObject {
+        if (l.dead && !retried && method != "initialize") { initialize(); return rpc(method, params, retried = true) }
+        val id = nextId++
+        val fut = java.util.concurrent.CompletableFuture<JsonObject>()
+        l.pending[id] = fut
+        val body = buildJsonObject { put("jsonrpc", "2.0"); put("id", id); put("method", method); if (params != null) put("params", params) }
+        try {
+            val code = postSse(l, body)
+            if (code in 400..599) {
+                l.pending.remove(id)
+                if ((code == 404 || code == 410) && !retried && method != "initialize") { initialize(); return rpc(method, params, retried = true) }
+                throw McpException("HTTP $code from the server's message address.")
+            }
+            val msg = try { fut.get(SSE_WAIT_SECONDS, TimeUnit.SECONDS) } catch (e: java.util.concurrent.TimeoutException) {
+                l.pending.remove(id); throw McpException("The server did not answer in time.")
+            } catch (e: java.util.concurrent.ExecutionException) { throw (e.cause as? McpException ?: McpException("The connection to the server was lost.")) }
+            (msg["error"] as? JsonObject)?.let { throw McpException((it["message"] as? JsonPrimitive)?.contentOrNull ?: "The server returned an error.") }
+            return (msg["result"] as? JsonObject) ?: buildJsonObject { }
+        } catch (e: IOException) {
+            l.pending.remove(id)
+            throw McpException("Could not reach the server: ${e.message ?: "network error"}")
+        }
+    }
+
+    /** Ends an open SSE stream (a no-op for Streamable HTTP). */
+    fun close() { sse?.let { it.closing = true; it.call?.cancel() }; sse = null }
+
     private fun rpc(method: String, params: JsonObject?, retried: Boolean = false): JsonObject {
+        sse?.let { return rpcSse(it, method, params, retried) }
         val hadSession = sessionId != null
         val id = nextId++
         val body = buildJsonObject { put("jsonrpc", "2.0"); put("id", id); put("method", method); if (params != null) put("params", params) }
@@ -90,7 +216,7 @@ class McpClient(private val server: McpServer, private val http: OkHttpClient = 
                     if (resp.code == 404 && hadSession && !retried && method != "initialize") { initialize(); return rpc(method, params, retried = true) }
                     throw McpException(when (resp.code) {
                         401, 403 -> "The server refused access (${resp.code}). Check the token or header you entered."
-                        404, 405 -> "This address does not speak Streamable HTTP MCP (HTTP ${resp.code}). Servers that only offer the old SSE transport are not supported."
+                        404, 405 -> if (method == "initialize") throw McpNotStreamable("This address does not speak Streamable HTTP MCP (HTTP ${resp.code}), nor the older SSE transport. Use the server's /mcp address, or its /sse address.") else "HTTP ${resp.code}: $b"
                         else -> "HTTP ${resp.code}: $b"
                     })
                 }
@@ -105,6 +231,7 @@ class McpClient(private val server: McpServer, private val http: OkHttpClient = 
 
     private fun notify(method: String) {
         val body = buildJsonObject { put("jsonrpc", "2.0"); put("method", method) }
+        sse?.let { l -> runCatching { postSse(l, body) }; return }
         runCatching { http.newCall(builder().post(body.toString().toRequestBody(Http.JSON)).build()).execute().use { } }
     }
 
@@ -151,6 +278,7 @@ class McpClient(private val server: McpServer, private val http: OkHttpClient = 
     companion object {
         const val PROTOCOL = "2025-06-18"
         const val MAX_RESULT = 20_000
+        const val SSE_WAIT_SECONDS = 100L
         val defaultHttp: OkHttpClient = Http.client.newBuilder().readTimeout(120, TimeUnit.SECONDS).build()
     }
 }
@@ -210,7 +338,7 @@ object McpRegistry {
 
     class Page(val entries: List<RegistryEntry>, val next: String?)
 
-    /** Servers that offer a Streamable HTTP address. Others (local packages, SSE-only) cannot run on a phone and are left out. */
+    /** Servers that offer a Streamable HTTP address. Others (local packages) cannot run on a phone and are left out. */
     suspend fun search(query: String, limit: Int = 30): List<RegistryEntry> = searchPage(query, null).entries.take(limit)
 
     /** One page of the registry; [Page.next] is the cursor for the page after it (null at the end). */
@@ -234,7 +362,7 @@ object McpRegistry {
         for (item in (root["servers"] as? JsonArray).orEmpty()) {
             val s = ((item as? JsonObject)?.get("server") as? JsonObject) ?: (item as? JsonObject) ?: continue
             val remotes = (s["remotes"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
-            val r = remotes.firstOrNull { (it["type"] as? JsonPrimitive)?.contentOrNull == "streamable-http" } ?: continue
+            val r = remotes.firstOrNull { (it["type"] as? JsonPrimitive)?.contentOrNull == "streamable-http" } ?: remotes.firstOrNull { (it["type"] as? JsonPrimitive)?.contentOrNull == "sse" } ?: continue
             val url = (r["url"] as? JsonPrimitive)?.contentOrNull ?: continue
             if ('{' in url) continue   // templated addresses need values Aura cannot guess
             val headers = (r["headers"] as? JsonArray).orEmpty().mapNotNull { h ->

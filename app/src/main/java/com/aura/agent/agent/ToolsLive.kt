@@ -21,8 +21,8 @@ object ToolsLive {
     val defs: List<ToolDef> = listOf(
         ToolDef(
             "web_search",
-            "Fast live web search straight from the phone (no codespace). Returns titles, URLs and snippets. Use it first for facts, news, docs and prices; then read the best results with web_fetch. For pages that need JavaScript, logins or UI testing use agent_browser or playwright_call in the codespace instead.",
-            schema(listOf("query"), "query" to prop("string", "What to search for"), "max_results" to prop("number", "1 to 10, default 6")),
+            "Fast live web search straight from the phone (no codespace). Returns titles, URLs and snippets. Always write the query in English keywords: search services answer other languages poorly. Use it first for facts, news, docs and prices; then read the best results with web_fetch. For pages that need JavaScript, logins or UI testing use agent_browser or playwright_call in the codespace instead.",
+            schema(listOf("query"), "query" to prop("string", "What to search for, as short English keywords (translate the user's words to English first, even when they write in Hindi or another language)"), "max_results" to prop("number", "1 to 10, default 6")),
         ),
         ToolDef(
             "web_fetch",
