@@ -83,7 +83,7 @@ class CloudTasks(private val app: App) {
         return try {
             val t = Gateway.fetch(base, id)
             when {
-                t.status == "completed" -> { deliver(row, t.result.orEmpty().ifBlank { "(The cloud returned an empty answer.)" }, error = false); true }
+                t.status == "completed" -> { deliver(row, t.result.orEmpty().ifBlank { "(The cloud returned an empty answer.)" }, error = false, extra = t.thinking); true }
                 t.failed -> { deliver(row, t.error?.takeIf { it.isNotBlank() } ?: "The cloud could not finish this task.", error = true); true }
                 else -> { if (row.content != PROCESSING) setStatus(row, PROCESSING); false }
             }
@@ -105,12 +105,12 @@ class CloudTasks(private val app: App) {
     private suspend fun fail(row: MessageEntity, text: String) = deliver(row, text, error = true)
 
     /** Saves the answer into the chat at once (the gateway deletes it the moment it is read) and tells the user if the app is closed. */
-    private suspend fun deliver(row: MessageEntity, raw: String, error: Boolean) {
+    private suspend fun deliver(row: MessageEntity, raw: String, error: Boolean, extra: String? = null) {
         // a model that reasons inside think tags: the reasoning goes to the Thinking card, the answer stays clean
         val ans = StringBuilder(); val th = StringBuilder()
         if (!error) com.aura.agent.net.ThinkSplit({ ans.append(it) }, { th.append(it) }).also { it.feed(raw); it.finish() } else ans.append(raw)
         val text = ans.toString().trim().ifBlank { raw }
-        val thought = th.toString().trim().ifBlank { null }
+        val thought = listOfNotNull(extra?.trim()?.ifBlank { null }, th.toString().trim().ifBlank { null }).joinToString("\n\n").ifBlank { null }
         dao.upsertMessage(MessageEntity(Ids.id(), row.chatId, "assistant", text, Ids.now() + 2, isError = error, thinking = thought))
         dao.deleteMessage(row.id)
         dao.touch(row.chatId, Ids.now())

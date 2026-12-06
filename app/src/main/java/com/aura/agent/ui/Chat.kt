@@ -474,17 +474,24 @@ private fun ThinkingCard(text: String, startedAt: Long?, doneMs: Long, answering
     Spacer(Modifier.height(6.dp))
 }
 
-/** The cloud is working on the answer (or waiting for the phone's network): shown instead of a "could not reach the provider" error. */
+/** The cloud is working on the answer (or waiting for the phone's network): one thin line with a small floating cloud, not an error. */
 @Composable
 private fun CloudWaitRow(text: String, onStop: () -> Unit) {
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, A.border, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 11.dp).testTag("cloud-wait"), verticalAlignment = Alignment.CenterVertically) {
-        CircularProgressIndicator(Modifier.size(16.dp), color = A.accent, strokeWidth = 2.dp)
-        Spacer(Modifier.width(10.dp))
-        Column(Modifier.weight(1f)) {
-            Text(text, color = A.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-            Text("You can close the app. The answer is saved here when you are back online.", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp)
+    val t = androidx.compose.animation.core.rememberInfiniteTransition(label = "cloud")
+    val lift by t.animateFloat(0f, -3f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1100, easing = androidx.compose.animation.core.FastOutSlowInEasing), androidx.compose.animation.core.RepeatMode.Reverse), label = "lift")
+    val glow by t.animateFloat(0.45f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1100), androidx.compose.animation.core.RepeatMode.Reverse), label = "glow")
+    val wave by t.animateFloat(0f, 3f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(1200, easing = androidx.compose.animation.core.LinearEasing)), label = "wave")
+    Row(Modifier.clip(CircleShape).border(1.dp, A.border, CircleShape).padding(start = 10.dp, end = 4.dp).height(30.dp).testTag("cloud-wait"), verticalAlignment = Alignment.CenterVertically) {
+        AIcon(R.drawable.ic_cloud, tint = A.accent, size = 16.dp, modifier = Modifier.graphicsLayer { translationY = lift.dp.toPx(); alpha = glow })
+        Spacer(Modifier.width(7.dp))
+        Text(text.removeSuffix("..."), color = A.dim, fontSize = 12.sp, maxLines = 1)
+        Spacer(Modifier.width(3.dp))
+        repeat(3) { i ->
+            val on = (wave.toInt() == i)
+            Box(Modifier.padding(horizontal = 1.5.dp).size(3.dp).clip(CircleShape).background(if (on) A.accent else A.border))
         }
-        TextButton(onStop, Modifier.testTag("cloud-stop")) { Text("Stop", color = A.dim) }
+        Spacer(Modifier.width(2.dp))
+        Text("Stop", color = A.dim, fontSize = 12.sp, modifier = Modifier.clip(CircleShape).clickable(onClick = onStop).padding(horizontal = 8.dp, vertical = 5.dp).testTag("cloud-stop"))
     }
 }
 

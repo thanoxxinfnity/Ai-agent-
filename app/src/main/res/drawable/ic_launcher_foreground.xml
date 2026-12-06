@@ -1,12 +1,11 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Aura mark: an open halo, a bright core and a small spark where the halo opens -->
-    <path android:pathData="M54,26 A28,28 0 1,1 28.4,65.6"
-        android:strokeColor="#FFFFFFFF" android:strokeWidth="6"
-        android:strokeLineCap="round" android:fillColor="#00000000" />
-    <path android:pathData="M54,41 A13,13 0 1,1 54,67 A13,13 0 1,1 54,41 Z"
-        android:fillColor="#FFFFFFFF" />
-    <path android:pathData="M30,76 A4.5,4.5 0 1,1 30,85 A4.5,4.5 0 1,1 30,76 Z"
-        android:fillColor="#FF9BE3F0" />
+    <!-- Aura mark: a cloud (it works while you are away), an infinity loop (it keeps going) and a spark (the AI) -->
+    <path android:pathData="M33.70,67.30 C21.70,67.30 20.70,49.70 39.30,49.70 C38.10,38.30 45.70,32.30 54.10,32.30 C62.90,32.30 70.10,38.90 68.50,49.70 C86.10,49.70 86.10,67.70 74.10,67.70"
+        android:strokeColor="#FFF4F1EA" android:strokeWidth="2.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+    <path android:pathData="M54.1,67.7 C59.7,59.7 71.7,59.7 71.7,67.7 C71.7,75.7 59.7,75.7 54.1,67.7 C48.5,59.7 36.5,59.7 36.5,67.7 C36.5,75.7 48.5,75.7 54.1,67.7 Z"
+        android:strokeColor="#FFF4F1EA" android:strokeWidth="2.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
+    <path android:pathData="M54.1,40.3 Q55.1,46.3 60.9,47.3 Q55.1,48.3 54.1,54.3 Q53.1,48.3 47.3,47.3 Q53.1,46.3 54.1,40.3 Z"
+        android:fillColor="#FFF4F1EA" />
 </vector>

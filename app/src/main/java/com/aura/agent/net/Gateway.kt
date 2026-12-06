@@ -7,7 +7,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-class GatewayTask(val id: String, val status: String, val result: String?, val error: String?) {
+class GatewayTask(val id: String, val status: String, val result: String?, val error: String?, val thinking: String? = null) {
     val done get() = status == "completed" || status == "failed"
     val failed get() = status == "failed"
 }
@@ -94,7 +94,7 @@ object Gateway {
                 val t = o?.get("task") as? JsonObject
                     ?: throw GatewayException(errorOf(o, r.code).takeIf { (o?.get("ok") as? JsonPrimitive)?.booleanOrNull == false } ?: "The gateway sent an answer Aura cannot read.")
                 fun s(k: String) = (t[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
-                GatewayTask(s("id") ?: taskId, s("status") ?: "running", s("result"), s("error"))
+                GatewayTask(s("id") ?: taskId, s("status") ?: "running", s("result"), s("error"), s("thinking") ?: s("reasoning"))
             }
         }
     }
