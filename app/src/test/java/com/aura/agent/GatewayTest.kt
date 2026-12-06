@@ -216,6 +216,20 @@ class CloudTasksTest {
         g.server.shutdown()
     }
 
+    @Test fun a_tool_call_written_as_json_is_explained_not_shown() {
+        val g = FakeGateway().start(); app.extras.setGatewayUrl(g.url); app.extras.setCloudMcpUrl("")
+        app.cloud.online = { true }; app.cloud.schedule = { wakes++ }
+        val id = chat("open this video")
+        runBlocking { app.cloud.submit(id) }
+        val sys = g.bodies.single()["messages"]!!.jsonArray.first().jsonObject["content"]!!.jsonPrimitive.content
+        assertTrue(sys, sys.contains("cannot open links"))
+        g.status = "completed"; g.result = "{\"tool\": \"browser\", \"action\": \"open\", \"url\": \"https://youtu.be/x\"}"
+        assertTrue(runBlocking { app.cloud.poll(id) })
+        val a = msgs(id).last()
+        assertTrue(a.content, a.content.contains("no browser is connected") && !a.content.contains("{"))
+        g.server.shutdown()
+    }
+
     @Test fun with_no_gateway_address_the_old_direct_mode_is_used() {
         assertFalse(app.cloud.enabled())
         app.extras.setGatewayUrl("https://gw.example.com"); assertTrue(app.cloud.enabled())

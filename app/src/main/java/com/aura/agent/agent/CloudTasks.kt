@@ -64,6 +64,7 @@ class CloudTasks(private val app: App) {
         val chat = dao.messagesOnce(chatId).filter { (it.role == "user" || it.role == "assistant") && it.toolCalls == null && it.content.isNotBlank() && !it.compacted }
             .takeLast(40).map { it.role to it.content }
         val system = "You are Aura, a helpful assistant inside an Android app. Answer in the language the user writes in. Write any web search query as short English keywords." +
+            (if (app.extras.cloudMcpUrl.value.isBlank()) " You cannot open links or run tools in this chat: if asked to, say so in one short sentence. " else " Use the connected tools for real; never write a tool call as JSON in your answer. ") +
             app.store.thinkMode.value.let { m -> if (m.thinks) " " + m.prompt + " " + ThinkMode.TAG_PROMPT else " " + m.prompt }
         // the search and browser addresses come from the three Settings fields, nothing is built in
         return Gateway.body(listOf("system" to system) + chat, p, model, app.extras.searchUrl.value.trim(), app.extras.cloudMcpUrl.value.trim())
@@ -109,7 +110,12 @@ class CloudTasks(private val app: App) {
         // a model that reasons inside think tags: the reasoning goes to the Thinking card, the answer stays clean
         val ans = StringBuilder(); val th = StringBuilder()
         if (!error) com.aura.agent.net.ThinkSplit({ ans.append(it) }, { th.append(it) }).also { it.feed(raw); it.finish() } else ans.append(raw)
-        val text = ans.toString().trim().ifBlank { raw }
+        var text = ans.toString().trim().ifBlank { raw }
+        // the model wrote a tool call as its answer ({"tool": ...}) instead of using one: show a plain explanation, not the JSON
+        if (!error && looksLikeToolCall(text)) {
+            text = if (app.extras.cloudMcpUrl.value.isBlank()) "The cloud model tried to open a link or use a tool, but no browser is connected. Add a Cloud Browser MCP URL in Settings > Cloud services, then ask again."
+            else "The cloud model asked for a tool but did not run it. Please ask again, or try another model."
+        }
         val thought = listOfNotNull(extra?.trim()?.ifBlank { null }, th.toString().trim().ifBlank { null }).joinToString("\n\n").ifBlank { null }
         dao.upsertMessage(MessageEntity(Ids.id(), row.chatId, "assistant", text, Ids.now() + 2, isError = error, thinking = thought))
         dao.deleteMessage(row.id)
@@ -120,6 +126,13 @@ class CloudTasks(private val app: App) {
             if (!TitleMaker.onlySmallTalk(users)) dao.setTitle(row.chatId, TitleMaker.fallback(users), true)
         }
         if (!app.foreground && !error) notifyDone(chat?.title ?: "Aura")
+    }
+
+    private fun looksLikeToolCall(t: String): Boolean {
+        val x = t.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
+        if (!x.startsWith("{") || !x.endsWith("}")) return false
+        val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(x) as? kotlinx.serialization.json.JsonObject }.getOrNull() ?: return false
+        return o.size <= 6 && ("tool" in o || "tool_call" in o || "function_call" in o) && o.keys.none { it == "answer" || it == "result" }
     }
 
     private fun notifyDone(title: String) {

@@ -443,9 +443,12 @@ private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, thin
             val tl = thinkLive.value[m.id]
             val thought = tl?.text ?: m.thinking.orEmpty()
             if (text.isBlank() && thought.isBlank() && tl == null) return
+            // one Column so the card always sits above the answer (a lazy item with several children is laid out in reverse in this reversed list)
+            Column(Modifier.fillMaxWidth()) {
             if (thought.isNotBlank() || tl != null) ThinkingCard(thought, tl?.startedAt, if (tl != null && streaming == null) 0L else m.thinkMs, answering = streaming != null)
-            if (text.isBlank()) return
+            if (text.isBlank()) return@Column
             if (m.isError) ErrorRow(text) else AssistantText(text, showActions = streaming == null && showActions, restoreCount = restoreCount, onRestore = onRestore, msgId = m.id, voice = voice, onSpeak = onSpeak)
+            }
         }
         "note" -> {}
         "switch" -> if (m.toolName == "gateway") CloudWaitRow(m.content, onStop) else Text(m.content, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
