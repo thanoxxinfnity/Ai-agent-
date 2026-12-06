@@ -22,7 +22,7 @@ class LoopGuardTest {
         app.store.setCodespace("ghp_secret_token_123", "octo")
         app.store.providers.value.forEach { app.store.deleteProvider(it.id) }
         app.store.upsertProvider(Provider("p", "T", m.server.url("/v1").toString().trimEnd('/'), "k", models = listOf("m"), defaultModel = "m"))
-        app.store.select("p", "m")
+        app.store.select("p", "m"); app.store.setThinkMode(ThinkMode.MEDIUM)
         app.store.setGithub("gho_x", "octo")
         app.store.setGuardrails(true); app.extras.setAskBeforePush(false); app.store.setContextTokens(128_000)
         return app
@@ -68,7 +68,7 @@ class LoopGuardTest {
 
     @Test fun six_failures_in_a_row_stop_the_run() {
         val m = Mock().start(); val app = setup(m)
-        val limit = ThinkMode.STEADY.streak
+        val limit = ThinkMode.MEDIUM.streak
         repeat(limit + 3) { i -> m.script += m.tool("github_read_file", "{\"repo\":\"r\",\"path\":\"missing$i.txt\"}") }
         val r = run(app)
         assertEquals(limit, tools(r).size)
@@ -97,7 +97,7 @@ class LoopGuardTest {
 
     @Test fun build_fix_attempts_are_capped_by_the_thinking_mode() {
         val m = Mock().start(); val app = setup(m)
-        val limit = ThinkMode.STEADY.verify
+        val limit = ThinkMode.MEDIUM.verify
         for (id in 1..limit) m.script += m.tool("github_wait_run", "{\"repo\":\"r\",\"run_id\":$id}")
         m.script += m.tool("github_run_workflow", "{\"repo\":\"r\",\"workflow\":\"build.yml\"}")
         m.script += m.text("the build still fails, here is why")

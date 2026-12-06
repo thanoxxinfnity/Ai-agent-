@@ -13,6 +13,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
+import androidx.compose.ui.draw.rotate
 import androidx.compose.runtime.*
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -331,6 +332,7 @@ fun ChatHost(vm: MainVM) {
 @Composable
 private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
     val liveState = vm.runner.live.collectAsState()
+    val thinkLiveState = vm.runner.liveThink.collectAsState()
     val voiceState = vm.voice.state.collectAsState()
     val running by vm.running.collectAsState()
     val planOn by vm.planOn.collectAsState()
@@ -407,7 +409,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
                 Text("Or reply to change the plan", color = A.dim, fontSize = 12.sp)
             }
         }
-        items(rowsReversed, key = { it.key }) { row -> if (row is ChatRow.Steps) ToolGroup(row.steps, liveState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor) else { val m = (row as ChatRow.One).m; MessageItem(m, liveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }, onStop = { vm.cloudStopWaiting() }) { vm.speak(m.id, m.content) } } }
+        items(rowsReversed, key = { it.key }) { row -> if (row is ChatRow.Steps) ToolGroup(row.steps, liveState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor) else { val m = (row as ChatRow.One).m; MessageItem(m, liveState, thinkLiveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }, onStop = { vm.cloudStopWaiting() }) { vm.speak(m.id, m.content) } } }
     }
     AnimatedVisibility(
         visible = !atBottom, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
@@ -432,12 +434,16 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
 }
 
 @Composable
-private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, restoreCount: Int?, onRestore: () -> Unit, voice: State<com.aura.agent.agent.VoiceState>, onShare: (Attachment) -> Unit, onSave: (Attachment) -> Unit, onPreview: (Attachment) -> Unit, onEdit: (Attachment) -> Unit, showActions: Boolean = true, suggestOk: Boolean = false, onSuggest: (String) -> Unit = {}, onStop: () -> Unit = {}, onSpeak: () -> Unit) {
+private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, thinkLive: State<Map<String, com.aura.agent.agent.AgentRunner.ThinkLive>>, restoreCount: Int?, onRestore: () -> Unit, voice: State<com.aura.agent.agent.VoiceState>, onShare: (Attachment) -> Unit, onSave: (Attachment) -> Unit, onPreview: (Attachment) -> Unit, onEdit: (Attachment) -> Unit, showActions: Boolean = true, suggestOk: Boolean = false, onSuggest: (String) -> Unit = {}, onStop: () -> Unit = {}, onSpeak: () -> Unit) {
     when (m.role) {
         "user" -> UserBubble(m.content, remember(m.attachments) { Attachments.parse(m.attachments) })
         "assistant" -> {
             val streaming = live.value[m.id]
             val text = streaming ?: m.content
+            val tl = thinkLive.value[m.id]
+            val thought = tl?.text ?: m.thinking.orEmpty()
+            if (text.isBlank() && thought.isBlank() && tl == null) return
+            if (thought.isNotBlank() || tl != null) ThinkingCard(thought, tl?.startedAt, if (tl != null && streaming == null) 0L else m.thinkMs, answering = streaming != null)
             if (text.isBlank()) return
             if (m.isError) ErrorRow(text) else AssistantText(text, showActions = streaming == null && showActions, restoreCount = restoreCount, onRestore = onRestore, msgId = m.id, voice = voice, onSpeak = onSpeak)
         }
@@ -446,6 +452,26 @@ private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, rest
         "summary" -> SummaryRow(m.content)
         else -> if (m.toolName == "suggest_actions") { if (suggestOk) SuggestedActions(m, onSuggest) } else ToolStep(m, live, onShare, onSave, onPreview, onEdit)
     }
+}
+
+/** The model's reasoning: a collapsed card above the answer. While it thinks it shows a live "Thinking... Ns" timer; afterwards "Thought for Ns". Tap to read it. */
+@Composable
+private fun ThinkingCard(text: String, startedAt: Long?, doneMs: Long, answering: Boolean) {
+    var open by rememberSaveable(startedAt, doneMs) { mutableStateOf(false) }
+    val thinkingNow = startedAt != null && !answering && doneMs == 0L
+    var secs by remember { mutableStateOf(0L) }
+    if (thinkingNow) LaunchedEffect(startedAt) { while (true) { secs = (System.currentTimeMillis() - startedAt!!) / 1000; kotlinx.coroutines.delay(500) } }
+    val label = if (thinkingNow) "Thinking... ${secs}s" else if (doneMs > 0 || secs > 0) "Thought for ${maxOf(1L, if (doneMs > 0) doneMs / 1000 else secs)}s" else "Thought process"
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, A.border, RoundedCornerShape(14.dp)).testTag("thinking-card")) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (thinkingNow) CircularProgressIndicator(Modifier.size(14.dp), color = A.accent, strokeWidth = 2.dp) else AIcon(R.drawable.ic_brain, tint = A.dim, size = 16.dp)
+            Spacer(Modifier.width(10.dp))
+            Text(label, color = if (thinkingNow) A.accent else A.dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f).testTag("thinking-label"))
+            AIcon(R.drawable.ic_chevron_down, tint = A.dim, size = 14.dp, modifier = Modifier.rotate(if (open) 180f else 0f))
+        }
+        if (open) Text(text.ifBlank { "..." }, color = A.dim, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp).testTag("thinking-text"))
+    }
+    Spacer(Modifier.height(6.dp))
 }
 
 /** The cloud is working on the answer (or waiting for the phone's network): shown instead of a "could not reach the provider" error. */
@@ -825,13 +851,13 @@ private fun Composer(
                 Spacer(Modifier.width(6.dp))
                 Box {
                     Row(
-                        Modifier.testTag("mode-chip").clip(CircleShape).border(1.dp, if (mode == com.aura.agent.agent.ThinkMode.STEADY) A.border else A.accent, CircleShape)
+                        Modifier.testTag("mode-chip").clip(CircleShape).border(1.dp, if (mode == com.aura.agent.agent.ThinkMode.OFF) A.border else A.accent, CircleShape)
                             .clickable { modeMenu = true }.padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AIcon(R.drawable.ic_brain, tint = if (mode == com.aura.agent.agent.ThinkMode.STEADY) A.dim else A.accent, size = 16.dp)
+                        AIcon(R.drawable.ic_brain, tint = if (mode == com.aura.agent.agent.ThinkMode.OFF) A.dim else A.accent, size = 16.dp)
                         Spacer(Modifier.width(5.dp))
-                        Text(if (plan) "Plan" else mode.label, color = if (mode == com.aura.agent.agent.ThinkMode.STEADY && !plan) A.dim else A.accent, fontSize = 13.sp, maxLines = 1)
+                        Text(if (plan) "Plan" else "Think: " + mode.label, color = if (mode == com.aura.agent.agent.ThinkMode.OFF && !plan) A.dim else A.accent, fontSize = 13.sp, maxLines = 1)
                     }
                     DropdownMenu(modeMenu, { modeMenu = false }) {
                         com.aura.agent.agent.ThinkMode.entries.forEach { m ->

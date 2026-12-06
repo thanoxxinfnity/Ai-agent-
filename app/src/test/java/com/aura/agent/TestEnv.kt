@@ -29,7 +29,7 @@ object Env {
         app.store.setCodespace(if (codespace) "ghp_secret_token_123" else "", if (codespace) "octo" else "")
         app.store.providers.value.forEach { app.store.deleteProvider(it.id) }
         app.store.upsertProvider(Provider("p", "T", "$base/v1", "k", wire = wire, models = listOf("m"), defaultModel = "m"))
-        app.store.select("p", "m"); app.store.setAuto(false); app.store.setThinkMode(ThinkMode.STEADY)
+        app.store.select("p", "m"); app.store.setAuto(false); app.store.setThinkMode(ThinkMode.MEDIUM)
         app.store.setGithub("gho_x", "octo"); app.store.setGuardrails(true); app.extras.setAskBeforePush(false); app.runner.alwaysApprove.clear()
         app.store.setPinnedRepo(""); app.store.lastRepo = ""; app.store.setRememberLastRepo(true)
         runBlocking { app.db.dao().memoriesOnce().forEach { app.db.dao().deleteMemory(it.key) } }

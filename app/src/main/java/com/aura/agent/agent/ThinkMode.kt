@@ -1,8 +1,9 @@
 package com.aura.agent.agent
 
 /**
- * How hard and how long the agent works on a task. Each mode sets the provider's reasoning level (when the provider
- * supports one), how many steps and fix attempts it may use, and how it is told to approach the work.
+ * How much the model thinks before it answers: Off, Medium, High or Ultra. The level sets the provider's own thinking setting where the
+ * provider has one (reasoning effort, a thinking budget), tells the model how to approach the work, and sets how many fix attempts for
+ * builds and checks it gets. How many steps a task may take is no longer a choice: every level has a generous limit that only stops runaway loops.
  */
 enum class ThinkMode(
     val id: String,
@@ -10,6 +11,9 @@ enum class ThinkMode(
     val blurb: String,
     /** value for the provider's reasoning_effort, or null to leave the provider default */
     val effort: String?,
+    /** tokens the model may spend thinking, for providers that take a budget (Claude, Gemini); 0 = no thinking */
+    val budget: Int,
+    /** a safety limit against runaway loops, not something the user picks */
     val steps: Int,
     /** fix attempts for builds and checks before the agent must stop and report */
     val verify: Int,
@@ -19,27 +23,40 @@ enum class ThinkMode(
     val autoVerify: Boolean,
     val prompt: String,
 ) {
-    SWIFT(
-        "swift", "Swift", "Fast and light. Short answers, few steps, no extra checks.", "low", 25, 2, 4, false,
-        "Mode: Swift. Be quick and direct. Answer briefly, use as few tool calls as possible and skip optional checks.",
+    OFF(
+        "off", "Off", "No extra thinking. Fast, short answers.", null, 0, 60, 4, 4, false,
+        "Thinking is off. Be quick and direct: answer briefly, use as few tool calls as possible and skip optional checks.",
     ),
-    STEADY(
-        "steady", "Steady", "Balanced and reliable. The default.", null, 60, 6, 8, true, "",
+    MEDIUM(
+        "medium", "Medium", "Thinks step by step before it answers.", "medium", 4_096, 80, 6, 8, true,
+        "Thinking: medium. Before you act, think through the task step by step, then answer or use your tools.",
     ),
-    DEEP(
-        "deep", "Deep", "Thinks harder, double-checks, tries more fixes.", "high", 90, 9, 10, true,
-        "Mode: Deep. Think carefully before you act. Consider edge cases and double-check your result before you answer.",
+    HIGH(
+        "high", "High", "Thinks harder, double-checks, tries more fixes.", "high", 12_000, 120, 9, 10, true,
+        "Thinking: high. Think carefully and step by step before you act. Consider edge cases, check your reasoning and double-check your result before you answer.",
     ),
-    SAGE(
-        "sage", "Sage", "Plans first, verifies every step, reviews its own work.", "high", 130, 12, 12, true,
-        "Mode: Sage. Start with a short plan, work through it step by step, verify each result and review your own work before you finish. Use delegate for research when it keeps your context small.",
-    ),
-    TITAN(
-        "titan", "Titan", "Maximum rigor and persistence. Keeps going until it is done.", "high", 200, 20, 15, true,
-        "Mode: Titan. Maximum rigor and persistence. Plan first, split the work into steps, use delegate for investigation, verify everything, and when something fails try a different approach each time until the task is truly done or you are certain it is blocked.",
+    ULTRA(
+        "ultra", "Ultra", "Deepest thinking. Plans, verifies everything, keeps going until it is done.", "high", 32_000, 200, 20, 15, true,
+        "Thinking: ultra. Think as deeply as the task needs. Start with a plan, reason step by step, use delegate for investigation, verify every result and review your own work. When something fails, try a different approach each time until the task is truly done or you are certain it is blocked.",
     );
 
+    /** whether this level asks the model to reason at all */
+    val thinks get() = this != OFF
+
     companion object {
-        fun fromId(id: String?) = entries.firstOrNull { it.id == id } ?: STEADY
+        /** the default for new installs */
+        val DEFAULT = HIGH
+
+        /** Saved choices from before (swift, steady, deep, sage, titan) map to the nearest level. */
+        fun fromId(id: String?): ThinkMode = when (id) {
+            "off", "swift" -> OFF
+            "medium", "steady" -> MEDIUM
+            "high", "deep" -> HIGH
+            "ultra", "sage", "titan" -> ULTRA
+            else -> if (id == null) DEFAULT else DEFAULT
+        }
+
+        /** Asked of models that have no thinking setting of their own: reason inside think tags, which the app folds into the Thinking card. */
+        const val TAG_PROMPT = "Write your reasoning first, inside <think> and </think> tags, then give your final answer after the closing tag. Never put the final answer or a tool call inside the think tags."
     }
 }

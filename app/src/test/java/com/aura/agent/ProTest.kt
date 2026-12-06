@@ -153,7 +153,7 @@ class ProTest {
         app.cloudPollMs = 10
         app.store.setCodespace(pat ?: "", if (pat != null) "octo" else "")
         app.store.upsertProvider(Provider("p", "T", m.server.url("/v1").toString().trimEnd('/'), "k", models = listOf("m"), defaultModel = "m"))
-        app.store.select("p", "m")
+        app.store.select("p", "m"); app.store.setThinkMode(ThinkMode.MEDIUM)
         app.store.setGithub("gho_x", "octo")
         app.store.setGuardrails(true); app.extras.setAskBeforePush(false)
         app.store.setContextTokens(128_000)
@@ -223,7 +223,7 @@ class ProTest {
         assertTrue("auto-check nudge was inserted", r.msgs.any { it.role == "note" && it.content.contains("verify_project") })
         val v = tools(r).filter { it.toolName == "verify_project" }
         assertEquals(2, v.size)
-        assertTrue(v[0].content, v[0].content.startsWith("VERIFY FAIL (attempt 1 of ${ThinkMode.STEADY.verify})") && v[0].content.contains("SyntaxError"))
+        assertTrue(v[0].content, v[0].content.startsWith("VERIFY FAIL (attempt 1 of ${ThinkMode.MEDIUM.verify})") && v[0].content.contains("SyntaxError"))
         assertTrue(v[1].content, v[1].content.startsWith("VERIFY PASS"))
         assertEquals("All green", r.msgs.last { it.role == "assistant" }.content)
         assertTrue(m.log.contains("POST /gh/user/codespaces/cs1/stop"))
@@ -231,10 +231,10 @@ class ProTest {
 
     @Test fun verify_stops_after_the_modes_attempt_limit() = runBlocking {
         val m = Mock().start(); val app = setup(m)
-        val limit = ThinkMode.STEADY.verify
+        val limit = ThinkMode.MEDIUM.verify
         repeat(limit + 2) { m.verifyResults += "boom\nVERIFY_RESULT: FAIL\n" }
         val cloud = app.newCloudSession()
-        val ctx = ToolCtx(app, "c", "t", cloud, java.io.File("/tmp"))
+        val ctx = ToolCtx(app, "c", "t", cloud, java.io.File("/tmp"), mode = ThinkMode.MEDIUM)
         val outs = (1..limit + 1).map { Tools.execute(ctx, "verify_project", "{}") }
         cloud.stop()
         assertTrue(outs[0].startsWith("VERIFY FAIL (attempt 1 of $limit)"))

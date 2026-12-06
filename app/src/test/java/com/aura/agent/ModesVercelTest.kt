@@ -64,12 +64,11 @@ class TarAndFilterTest {
 
     @Test fun every_mode_has_its_own_name_not_the_ones_used_elsewhere() {
         val labels = ThinkMode.entries.map { it.label.lowercase() }
-        assertEquals(5, labels.toSet().size)
-        for (reserved in listOf("low", "medium", "high", "max", "xhigh", "default", "ultra", "ultracode")) assertFalse(reserved, reserved in labels)
-        assertEquals(ThinkMode.STEADY, ThinkMode.fromId(null)); assertEquals(ThinkMode.TITAN, ThinkMode.fromId("titan"))
+        assertEquals(listOf("off", "medium", "high", "ultra"), labels)
+                assertEquals(ThinkMode.HIGH, ThinkMode.fromId(null)); assertEquals(ThinkMode.MEDIUM, ThinkMode.fromId("steady")); assertEquals(ThinkMode.OFF, ThinkMode.fromId("swift")); assertEquals(ThinkMode.ULTRA, ThinkMode.fromId("titan"))
         val sorted = ThinkMode.entries.sortedBy { it.steps }
         assertEquals("modes get stricter in persistence", sorted, ThinkMode.entries.toList())
-        assertTrue(ThinkMode.TITAN.verify > ThinkMode.STEADY.verify && ThinkMode.STEADY.verify > ThinkMode.SWIFT.verify)
+        assertTrue(ThinkMode.ULTRA.verify > ThinkMode.MEDIUM.verify && ThinkMode.MEDIUM.verify > ThinkMode.OFF.verify)
     }
 }
 
@@ -131,7 +130,7 @@ class VercelAgentTest {
         app.cloudApi = "$base/gh"; app.vercelBase = "$base/vc"; app.vercelPollMs = 10
         app.store.providers.value.forEach { app.store.deleteProvider(it.id) }
         app.store.upsertProvider(Provider("p", "T", "$base/v1", "k", models = listOf("m"), defaultModel = "m"))
-        app.store.select("p", "m"); app.store.setThinkMode(ThinkMode.STEADY)
+        app.store.select("p", "m"); app.store.setThinkMode(ThinkMode.MEDIUM)
         app.store.setGithub("gho_x", "octo"); app.store.setGuardrails(true); app.extras.setAskBeforePush(false); app.runner.alwaysApprove.clear()
         app.store.setVercel(if (vercel) "vercel_tok_123" else "", if (vercel) "vercel-user" else "", "")
         m.tarball = tarGz(
@@ -211,7 +210,7 @@ class VercelAgentTest {
         m.script += m.text("I will fix it")
         val r = run(app)
         val c = tools(r)[0].content
-        assertTrue(c, tools(r)[0].isError && c.contains("Build failed") && c.contains("Module not found: x") && c.contains("failure 1 of ${ThinkMode.STEADY.verify}"))
+        assertTrue(c, tools(r)[0].isError && c.contains("Build failed") && c.contains("Module not found: x") && c.contains("failure 1 of ${ThinkMode.MEDIUM.verify}"))
     }
 
     @Test fun small_sites_can_be_deployed_from_files_without_github() {
@@ -225,8 +224,8 @@ class VercelAgentTest {
 
     @Test fun repeated_failures_stop_at_the_modes_limit() = runBlocking {
         val m = Mock().start(); val app = setup(m); m.vercelState = "ERROR"
-        val ctx = ToolCtx(app, "c", "t", app.newCloudSession(), java.io.File("/tmp"), approve = { _, _ -> true }, activeRepo = "octo/r", mode = ThinkMode.SWIFT)
-        val outs = (1..ThinkMode.SWIFT.verify + 1).map { m.vercelPolls.set(0); Tools.execute(ctx, "vercel_deploy", "{\"production\":false}") }
+        val ctx = ToolCtx(app, "c", "t", app.newCloudSession(), java.io.File("/tmp"), approve = { _, _ -> true }, activeRepo = "octo/r", mode = ThinkMode.OFF)
+        val outs = (1..ThinkMode.OFF.verify + 1).map { m.vercelPolls.set(0); Tools.execute(ctx, "vercel_deploy", "{\"production\":false}") }
         assertTrue(outs.last(), outs.last().startsWith("MAX_RETRIES_REACHED"))
     }
 }
@@ -265,25 +264,51 @@ class ThinkingModeAgentTest {
     @Test fun reasoning_level_follows_the_mode_on_chat_completions() {
         val m = Mock().start(); val app = setup(m)
         m.mainFallback = { m.text("ok") }
-        run(app, ThinkMode.SWIFT); run(app, ThinkMode.STEADY); run(app, ThinkMode.DEEP); run(app, ThinkMode.TITAN)
+        run(app, ThinkMode.OFF); run(app, ThinkMode.MEDIUM); run(app, ThinkMode.HIGH); run(app, ThinkMode.ULTRA)
         val bodies = m.mainRequests.filter { !it.contains("You write chat titles") }
-        assertTrue(bodies[0].contains("\"reasoning_effort\":\"low\""))
-        assertFalse("Steady leaves the provider default", bodies[1].contains("reasoning_effort"))
+        assertFalse("Off sends no reasoning parameter", bodies[0].contains("reasoning_effort"))
+        assertTrue(bodies[1].contains("\"reasoning_effort\":\"medium\""))
         assertTrue(bodies[2].contains("\"reasoning_effort\":\"high\"")); assertTrue(bodies[3].contains("\"reasoning_effort\":\"high\""))
+    }
+
+    private fun sse(vararg deltas: String) = MockResponse().setHeader("Content-Type", "text/event-stream").setBody(deltas.joinToString("") { "data: {\"choices\":[{\"delta\":$it}]}\n\n" } + "data: [DONE]\n\n")
+
+    @Test fun reasoning_content_is_kept_as_the_thought_and_the_answer_stays_clean() {
+        val m = Mock().start(); val app = setup(m)
+        m.script += sse("{\"reasoning_content\":\"First check A. \"}", "{\"reasoning_content\":\"Then B.\"}", "{\"content\":\"Final answer\"}")
+        val r = run(app, ThinkMode.HIGH)
+        val a = r.last { it.role == "assistant" }
+        assertEquals("Final answer", a.content)
+        assertEquals("First check A. Then B.", a.thinking)
+        assertTrue(a.thinkMs >= 0)
+    }
+
+    @Test fun think_tags_in_the_text_move_into_the_thought() {
+        val m = Mock().start(); val app = setup(m)
+        m.script += sse("{\"content\":\"<thi\"}", "{\"content\":\"nk>plan it</think>Done.\"}")
+        val a = run(app, ThinkMode.ULTRA).last { it.role == "assistant" }
+        assertEquals("Done.", a.content); assertEquals("plan it", a.thinking)
+    }
+
+    @Test fun off_asks_for_no_reasoning_and_high_asks_for_it() {
+        val m = Mock().start(); val app = setup(m)
+        run(app, ThinkMode.OFF); run(app, ThinkMode.HIGH)
+        val b = m.mainRequests.filter { !it.contains("You write chat titles") }
+        assertTrue(b[0].contains("Thinking is off")); assertTrue(b[1].contains("Thinking: high"))
     }
 
     @Test fun responses_api_gets_the_reasoning_object() {
         val m = Mock().start(); val app = setup(m, wire = "responses")
-        run(app, ThinkMode.DEEP)
+        run(app, ThinkMode.HIGH)
         assertTrue(m.mainRequests.first(), m.mainRequests.first().contains("\"reasoning\":{\"effort\":\"high\"}"))
     }
 
     @Test fun unknown_hosts_and_off_never_receive_the_parameter() {
         val m = Mock().start(); val app = setup(m, reasoning = "auto")
-        run(app, ThinkMode.TITAN)
+        run(app, ThinkMode.ULTRA)
         assertFalse("auto does not guess for an unknown host", m.mainRequests.first().contains("reasoning_effort"))
         val m2 = Mock().start(); val app2 = setup(m2, reasoning = "off")
-        run(app2, ThinkMode.TITAN)
+        run(app2, ThinkMode.ULTRA)
         assertFalse(m2.mainRequests.first().contains("reasoning_effort"))
     }
 
@@ -291,51 +316,51 @@ class ThinkingModeAgentTest {
         val m = Mock().start(); val app = setup(m)
         m.script += MockResponse().setResponseCode(400).setBody("{\"error\":{\"message\":\"Unknown parameter: 'reasoning_effort'.\"}}")
         m.script += m.text("answered without it")
-        val r = run(app, ThinkMode.DEEP)
+        val r = run(app, ThinkMode.HIGH)
         assertEquals("answered without it", r.last { it.role == "assistant" }.content)
         val first = m.mainRequests.filter { !it.contains("You write chat titles") }
         assertTrue(first[0].contains("reasoning_effort")); assertFalse(first[1].contains("reasoning_effort"))
-        run(app, ThinkMode.DEEP)
+        run(app, ThinkMode.HIGH)
         assertFalse("remembered for this model", m.mainRequests.filter { !it.contains("You write chat titles") }.last().contains("reasoning_effort"))
     }
 
     @Test fun each_mode_tells_the_model_how_to_work() {
         val m = Mock().start(); val app = setup(m)
-        run(app, ThinkMode.TITAN); run(app, ThinkMode.STEADY)
+        run(app, ThinkMode.ULTRA); run(app, ThinkMode.MEDIUM)
         val bodies = m.mainRequests.filter { !it.contains("You write chat titles") }
-        assertTrue(bodies[0].contains("Mode: Titan")); assertFalse(bodies[1].contains("Mode:"))
+        assertTrue(bodies[0].contains("Thinking: ultra")); assertTrue(bodies[1].contains("Thinking: medium") && !bodies[1].contains("Thinking: ultra"))
     }
 
-    @Test fun swift_stops_at_its_small_step_budget_and_suggests_a_deeper_mode() {
+    @Test fun off_stops_at_its_safety_limit_with_a_plain_message() {
         val m = Mock().start(); val app = setup(m)
-        repeat(30) { i -> m.script += m.tool("read_lines", "{\"repo\":\"r\",\"path\":\"src/A.kt\",\"start_line\":${i + 1},\"end_line\":${i + 1}}") }
-        val r = run(app, ThinkMode.SWIFT)
-        assertEquals(ThinkMode.SWIFT.steps, r.count { it.role == "tool" } + 0)
-        assertTrue(r.last().content, r.last().isError && r.last().content.contains("Stopped after ${ThinkMode.SWIFT.steps} steps") && r.last().content.contains("deeper thinking mode"))
+        repeat(ThinkMode.OFF.steps + 5) { i -> m.script += m.tool("read_lines", "{\"repo\":\"r\",\"path\":\"src/A.kt\",\"start_line\":${i + 1},\"end_line\":${i + 1}}") }
+        val r = run(app, ThinkMode.OFF)
+        assertEquals(ThinkMode.OFF.steps, r.count { it.role == "tool" })
+        assertTrue(r.last().content, r.last().isError && r.last().content.contains("more steps than one go allows"))
     }
 
     @Test fun swift_skips_the_auto_check_but_steady_runs_it() {
         val m = Mock().start(); val app = setup(m)
         m.script += m.tool("cloud_edit_file", "{\"path\":\"/workspaces/r/a.py\",\"search\":\"x = 1\",\"replace\":\"x = 2\"}")
         m.script += m.text("changed")
-        val swift = run(app, ThinkMode.SWIFT)
-        assertTrue("no nudge in Swift", swift.none { it.role == "note" })
+        val swift = run(app, ThinkMode.OFF)
+        assertTrue("no nudge when thinking is off", swift.none { it.role == "note" })
         m.script += m.tool("cloud_edit_file", "{\"path\":\"/workspaces/r/a.py\",\"search\":\"x = 1\",\"replace\":\"x = 2\"}")
         m.script += m.text("changed")
         m.script += m.tool("verify_project", "{}")
         m.script += m.text("verified")
-        val steady = run(app, ThinkMode.STEADY)
-        assertTrue("Steady nudges", steady.any { it.role == "note" && it.content.contains("verify_project") })
+        val steady = run(app, ThinkMode.MEDIUM)
+        assertTrue("Medium nudges", steady.any { it.role == "note" && it.content.contains("verify_project") })
     }
 
     @Test fun titan_allows_many_more_fix_attempts() = runBlocking {
         val m = Mock().start(); val app = setup(m)
         repeat(25) { m.verifyResults += "boom\nVERIFY_RESULT: FAIL\n" }
         val cloud = app.newCloudSession()
-        val ctx = ToolCtx(app, "c", "t", cloud, java.io.File("/tmp"), mode = ThinkMode.TITAN)
-        val outs = (1..ThinkMode.TITAN.verify).map { Tools.execute(ctx, "verify_project", "{}") }
+        val ctx = ToolCtx(app, "c", "t", cloud, java.io.File("/tmp"), mode = ThinkMode.ULTRA)
+        val outs = (1..ThinkMode.ULTRA.verify).map { Tools.execute(ctx, "verify_project", "{}") }
         cloud.stop()
-        assertTrue(outs.last(), outs.last().contains("attempt ${ThinkMode.TITAN.verify} of ${ThinkMode.TITAN.verify}"))
+        assertTrue(outs.last(), outs.last().contains("attempt ${ThinkMode.ULTRA.verify} of ${ThinkMode.ULTRA.verify}"))
         assertFalse("attempt 7 is still allowed in Titan", outs[6].contains("MAX_RETRIES_REACHED"))
     }
 }
@@ -343,17 +368,17 @@ class ThinkingModeAgentTest {
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
 class ModeChipUiTest : UiBase() {
-    @Test fun chip_opens_the_five_modes_and_selects_one() {
+    @Test fun chip_opens_the_four_thinking_levels_and_selects_one() {
         rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
         val app = rule.activity.application as App
-        app.store.setThinkMode(ThinkMode.STEADY)
+        app.store.setThinkMode(ThinkMode.MEDIUM)
         rule.waitForIdle()
-        assertTrue(text("Steady"))
+        assertTrue(text("Think: Medium"))
         rule.onNodeWithTag("mode-chip").performClick()
-        for (n in listOf("Swift", "Deep", "Sage", "Titan")) assertTrue(n, text(n))
-        rule.onNodeWithText("Titan").performClick(); rule.waitForIdle()
-        assertEquals(ThinkMode.TITAN, app.store.thinkMode.value)
-        assertTrue(rule.onNodeWithTag("mode-chip").fetchSemanticsNode().config.toString().contains("Titan") || text("Titan"))
+        for (n in listOf("Off", "High", "Ultra")) assertTrue(n, text(n))
+        rule.onNodeWithText("Ultra").performClick(); rule.waitForIdle()
+        assertEquals(ThinkMode.ULTRA, app.store.thinkMode.value)
+        assertTrue(rule.onNodeWithTag("mode-chip").fetchSemanticsNode().config.toString().contains("Ultra") || text("Think: Ultra"))
     }
 }
 
@@ -414,5 +439,20 @@ class VercelSettingsUiTest : UiBase() {
         while (System.currentTimeMillis() < end && app.store.vercelToken.value.isBlank()) { Thread.sleep(50); rule.waitForIdle() }
         assertEquals("tok_abcdef", app.store.vercelToken.value); assertEquals("vercel-user", app.store.vercelUser.value)
         assertTrue(text("Connected"))
+    }
+}
+
+class ThinkSplitTest {
+    private fun split(vararg parts: String): Pair<String, String> {
+        val a = StringBuilder(); val t = StringBuilder()
+        val sp = com.aura.agent.net.ThinkSplit({ a.append(it) }, { t.append(it) })
+        parts.forEach { sp.feed(it) }; sp.finish()
+        return a.toString() to t.toString()
+    }
+    @Test fun plain_text_is_all_answer() { assertEquals("hello" to "", split("hel", "lo")) }
+    @Test fun tag_split_across_chunks() { assertEquals("Hi" to "why", split("<th", "ink>wh", "y</thi", "nk>Hi")) }
+    @Test fun lone_angle_bracket_is_not_swallowed() { assertEquals("a < b" to "", split("a <", " b")) }
+    @Test fun legacy_ids_map_to_the_four_levels() {
+        assertEquals(ThinkMode.HIGH, ThinkMode.fromId(null)); assertEquals(ThinkMode.ULTRA, ThinkMode.fromId("titan")); assertEquals(ThinkMode.OFF, ThinkMode.fromId("swift"))
     }
 }

@@ -38,12 +38,14 @@ object WireBodies {
 
     // ---------------- Anthropic Messages ----------------
 
-    fun anthropic(model: String, system: String, msgs: List<LlmMsg>, tools: List<ToolDef>): JsonObject {
+    fun anthropic(model: String, system: String, msgs: List<LlmMsg>, tools: List<ToolDef>, thinkBudget: Int = 0): JsonObject {
         // consecutive user and tool-result turns are one user message with several blocks (the API insists on alternating roles)
         val out = ArrayList<Pair<String, MutableList<JsonObject>>>()
         fun add(role: String, block: JsonObject) { if (out.isNotEmpty() && out.last().first == role) out.last().second += block else out += role to mutableListOf(block) }
         for (m in msgs) when (m.role) {
             "assistant" -> {
+                // with extended thinking on, the turn's own thinking (and its signature) goes back first, or a tool loop is refused
+                if (thinkBudget > 0 && m.thinking.isNotBlank() && m.thinkSig.isNotBlank()) add("assistant", buildJsonObject { put("type", "thinking"); put("thinking", m.thinking); put("signature", m.thinkSig) })
                 if (m.content.isNotBlank()) add("assistant", buildJsonObject { put("type", "text"); put("text", m.content) })
                 m.toolCalls.forEach { c -> add("assistant", buildJsonObject { put("type", "tool_use"); put("id", c.id); put("name", c.name); put("input", parseArgs(c.args)) }) }
             }
@@ -54,7 +56,8 @@ object WireBodies {
             }
         }
         return buildJsonObject {
-            put("model", model); put("max_tokens", 8192); put("stream", true)
+            put("model", model); put("max_tokens", 8192 + (if (thinkBudget > 0) maxOf(thinkBudget, 1024) else 0)); put("stream", true)
+            if (thinkBudget > 0) putJsonObject("thinking") { put("type", "enabled"); put("budget_tokens", maxOf(thinkBudget, 1024)) }
             if (system.isNotBlank()) put("system", system)
             putJsonArray("messages") { out.forEach { (role, blocks) -> add(buildJsonObject { put("role", role); putJsonArray("content") { blocks.forEach { add(it) } } }) } }
             if (tools.isNotEmpty()) putJsonArray("tools") { tools.forEach { t -> add(buildJsonObject { put("name", t.name); put("description", t.description); put("input_schema", t.params) }) } }
@@ -76,7 +79,7 @@ object WireBodies {
         else -> e
     }
 
-    fun gemini(system: String, msgs: List<LlmMsg>, tools: List<ToolDef>): JsonObject {
+    fun gemini(system: String, msgs: List<LlmMsg>, tools: List<ToolDef>, thinkBudget: Int = 0): JsonObject {
         val out = ArrayList<Pair<String, MutableList<JsonObject>>>()
         fun add(role: String, part: JsonObject) { if (out.isNotEmpty() && out.last().first == role) out.last().second += part else out += role to mutableListOf(part) }
         for (m in msgs) when (m.role) {
@@ -91,6 +94,7 @@ object WireBodies {
             }
         }
         return buildJsonObject {
+            if (thinkBudget > 0) putJsonObject("generationConfig") { putJsonObject("thinkingConfig") { put("includeThoughts", true); put("thinkingBudget", thinkBudget) } }
             if (system.isNotBlank()) putJsonObject("systemInstruction") { putJsonArray("parts") { add(buildJsonObject { put("text", system) }) } }
             putJsonArray("contents") { out.forEach { (role, parts) -> add(buildJsonObject { put("role", role); putJsonArray("parts") { parts.forEach { add(it) } } }) } }
             if (tools.isNotEmpty()) putJsonArray("tools") {

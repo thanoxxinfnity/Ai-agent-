@@ -50,8 +50,8 @@ class PromptQualityTest {
     }
 
     @Test fun swift_stays_brief_and_steady_adds_nothing() {
-        assertTrue(com.aura.agent.agent.ThinkMode.SWIFT.prompt.contains("briefly"))
-        assertEquals("", com.aura.agent.agent.ThinkMode.STEADY.prompt)
+        assertTrue(com.aura.agent.agent.ThinkMode.OFF.prompt.contains("briefly"))
+        assertTrue(com.aura.agent.agent.ThinkMode.MEDIUM.prompt.contains("step by step"))
     }
 
     @Test fun every_new_tool_is_registered_exactly_once() {

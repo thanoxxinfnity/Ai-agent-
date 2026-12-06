@@ -63,7 +63,8 @@ class CloudTasks(private val app: App) {
         val (p, model) = app.store.current() ?: return null
         val chat = dao.messagesOnce(chatId).filter { (it.role == "user" || it.role == "assistant") && it.toolCalls == null && it.content.isNotBlank() && !it.compacted }
             .takeLast(40).map { it.role to it.content }
-        val system = "You are Aura, a helpful assistant inside an Android app. Answer in the language the user writes in. Write any web search query as short English keywords."
+        val system = "You are Aura, a helpful assistant inside an Android app. Answer in the language the user writes in. Write any web search query as short English keywords." +
+            app.store.thinkMode.value.let { m -> if (m.thinks) " " + m.prompt + " " + ThinkMode.TAG_PROMPT else " " + m.prompt }
         // the search and browser addresses come from the three Settings fields, nothing is built in
         return Gateway.body(listOf("system" to system) + chat, p, model, app.extras.searchUrl.value.trim(), app.extras.cloudMcpUrl.value.trim())
     }
@@ -104,8 +105,13 @@ class CloudTasks(private val app: App) {
     private suspend fun fail(row: MessageEntity, text: String) = deliver(row, text, error = true)
 
     /** Saves the answer into the chat at once (the gateway deletes it the moment it is read) and tells the user if the app is closed. */
-    private suspend fun deliver(row: MessageEntity, text: String, error: Boolean) {
-        dao.upsertMessage(MessageEntity(Ids.id(), row.chatId, "assistant", text, Ids.now() + 2, isError = error))
+    private suspend fun deliver(row: MessageEntity, raw: String, error: Boolean) {
+        // a model that reasons inside think tags: the reasoning goes to the Thinking card, the answer stays clean
+        val ans = StringBuilder(); val th = StringBuilder()
+        if (!error) com.aura.agent.net.ThinkSplit({ ans.append(it) }, { th.append(it) }).also { it.feed(raw); it.finish() } else ans.append(raw)
+        val text = ans.toString().trim().ifBlank { raw }
+        val thought = th.toString().trim().ifBlank { null }
+        dao.upsertMessage(MessageEntity(Ids.id(), row.chatId, "assistant", text, Ids.now() + 2, isError = error, thinking = thought))
         dao.deleteMessage(row.id)
         dao.touch(row.chatId, Ids.now())
         val chat = dao.chat(row.chatId)

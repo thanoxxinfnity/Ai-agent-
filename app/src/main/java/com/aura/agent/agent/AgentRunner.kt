@@ -21,6 +21,9 @@ class AgentRunner(private val app: App) {
     val active = MutableStateFlow<Set<String>>(emptySet())
     /** assistant message id -> streamed text not yet flushed to the database. */
     val live = MutableStateFlow<Map<String, String>>(emptyMap())
+    /** the model's reasoning while it streams, with when it started, so the Thinking card can run its timer */
+    class ThinkLive(val text: String, val startedAt: Long)
+    val liveThink = MutableStateFlow<Map<String, ThinkLive>>(emptyMap())
 
     /** messages the user typed while the agent was working: kept here and read at the next safe point of the same run */
     class Queued(val text: String, val attachments: String?)
@@ -132,7 +135,7 @@ class AgentRunner(private val app: App) {
                 val last = dao.messagesOnce(chatId).lastOrNull() ?: break
                 if (last.role == "assistant") return finish(chatId, null)
                 if (stepNo >= mode.steps) {
-                    failed = "Stopped after ${mode.steps} steps. Send a message to continue, or pick a deeper thinking mode for longer tasks."
+                    failed = "This task needed more steps than one go allows. Send a message to continue where it stopped."
                     break
                 }
                 maybeCompact(chatId, force = false)
@@ -400,6 +403,8 @@ class AgentRunner(private val app: App) {
         dao.upsertMessage(placeholder)
         val sb = StringBuilder()
         var lastEmit = 0L
+        val tsb = StringBuilder(); val sig = StringBuilder()
+        var tStart = 0L; var tEnd = 0L; var lastThinkEmit = 0L
         val calls = try {
             LlmRouter.stream(
                 store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), store.thinkMode.value, memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId)), llm, Tools.defs + app.mcp.defs(),
@@ -407,29 +412,42 @@ class AgentRunner(private val app: App) {
                     onSwitch = { msg -> dao.upsertMessage(MessageEntity(Ids.id(), chatId, "switch", msg, placeholder.createdAt - 1)) },
                     onWait = { sec -> status.value = "Rate limited, retrying in ${sec}s" },
                     onUsage = { t -> realUsage.update { it + (chatId to ContextMeter.Real(t, sentCount)) } },
+                    onThinking = { chunk ->
+                        val now = System.currentTimeMillis()
+                        if (tStart == 0L) tStart = now
+                        tsb.append(chunk)
+                        if (now - lastThinkEmit > 60) { lastThinkEmit = now; liveThink.update { it + (id to ThinkLive(tsb.toString(), tStart)) } }
+                    },
+                    onThinkSig = { sig.append(it) },
                     onTokens = { p, model, t ->
                         // the ledger: tokens always, dollars where the provider lists a price (a model it calls free costs nothing)
                         runCatching { app.extras.addUsage(chatId, t.prompt, t.completion, p.prices[model], t.estimated, free = model in p.free) }
                     },
                 ),
-                effort = store.thinkMode.value.effort,
+                effort = store.thinkMode.value.effort, think = store.thinkMode.value,
             ) { chunk ->
+                if (tStart > 0L && tEnd == 0L) { tEnd = System.currentTimeMillis(); liveThink.update { it + (id to ThinkLive(tsb.toString(), tStart)) } }
                 sb.append(chunk)
                 val now = System.currentTimeMillis()
                 if (now - lastEmit > 40) { lastEmit = now; live.update { it + (id to sb.toString()) } }
             }
         } catch (e: Exception) {
-            if (e !is CancellationException) { dao.deleteMessage(id); live.update { it - id } }
+            if (e !is CancellationException) { dao.deleteMessage(id); live.update { it - id }; liveThink.update { it - id } }
             throw e
         }
         val text = sb.toString()
-        val row = placeholder.copy(content = text, toolCalls = if (calls.isEmpty()) null else callsJson(calls))
+        val thought = tsb.toString().trim()
+        val thinkMs = if (tStart > 0L) ((if (tEnd > 0L) tEnd else System.currentTimeMillis()) - tStart) else 0L
+        val row = placeholder.copy(
+            content = text, toolCalls = if (calls.isEmpty()) null else callsJson(calls),
+            thinking = thought.ifBlank { null }, thinkMs = thinkMs, thinkSig = sig.toString().ifBlank { null },
+        )
         if (text.isBlank() && calls.isEmpty()) {
-            dao.deleteMessage(id); live.update { it - id }
+            dao.deleteMessage(id); live.update { it - id }; liveThink.update { it - id }
             throw LlmError("The model returned an empty response.")
         }
         dao.upsertMessage(row)
-        live.update { it - id }
+        live.update { it - id }; liveThink.update { it - id }
         return calls
     }
 
@@ -541,7 +559,7 @@ class AgentRunner(private val app: App) {
         return if (all.isBlank()) "" else "\n\n" + all
     }
 
-    private fun systemPrompt(repos: List<String> = emptyList(), mode: ThinkMode = ThinkMode.STEADY, memory: String = "", long: Boolean = false, notes: String = "", plan: Boolean = false): String {
+    private fun systemPrompt(repos: List<String> = emptyList(), mode: ThinkMode = ThinkMode.DEFAULT, memory: String = "", long: Boolean = false, notes: String = "", plan: Boolean = false): String {
         val skills = store.enabledSkills()
         val repo = repos.firstOrNull().orEmpty()
         val others = repos.drop(1)
@@ -561,7 +579,7 @@ class AgentRunner(private val app: App) {
         if (summary != null) out += LlmMsg("user", "[Summary of the earlier conversation, kept to save context]\n" + summary.content)
         body.forEachIndexed { i, it ->
             out += when (it.role) {
-                "assistant" -> LlmMsg("assistant", it.content, parseCalls(it.toolCalls))
+                "assistant" -> LlmMsg("assistant", it.content, parseCalls(it.toolCalls), thinking = it.thinking.orEmpty(), thinkSig = it.thinkSig.orEmpty())
                 "tool" -> LlmMsg(
                     "tool",
                     if (i < recent && it.content.length > 1500) it.content.take(1500) + "\n...[older output trimmed]" else it.content.take(6000),

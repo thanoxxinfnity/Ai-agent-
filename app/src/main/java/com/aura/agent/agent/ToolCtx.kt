@@ -59,7 +59,7 @@ class ToolCtx(
     val activeRepo: String = "",
     /** other repositories attached to the chat */
     val extraRepos: List<String> = emptyList(),
-    val mode: ThinkMode = ThinkMode.STEADY,
+    val mode: ThinkMode = ThinkMode.DEFAULT,
     /** plan mode: only reading and research tools work until the user approves the plan */
     val plan: Boolean = false,
 ) {

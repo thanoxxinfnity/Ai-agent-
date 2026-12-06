@@ -200,6 +200,22 @@ class CloudTasksTest {
         g.server.shutdown()
     }
 
+    @Test fun the_gateway_is_told_how_much_to_think_and_think_tags_in_the_answer_become_the_thought() {
+        val g = FakeGateway().start(); app.extras.setGatewayUrl(g.url)
+        app.store.setThinkMode(com.aura.agent.agent.ThinkMode.ULTRA)
+        app.cloud.online = { true }; app.cloud.schedule = { wakes++ }
+        val id = chat("solve it")
+        runBlocking { app.cloud.submit(id) }
+        val sys = g.bodies.single()["messages"]!!.jsonArray.first().jsonObject["content"]!!.jsonPrimitive.content
+        assertTrue(sys, sys.contains("Thinking: ultra") && sys.contains("<think>"))
+        g.status = "completed"; g.result = "<think>step 1, step 2</think>The answer is 4."
+        assertTrue(runBlocking { app.cloud.poll(id) })
+        val a = msgs(id).last()
+        assertEquals("The answer is 4.", a.content); assertEquals("step 1, step 2", a.thinking)
+        app.store.setThinkMode(com.aura.agent.agent.ThinkMode.HIGH)
+        g.server.shutdown()
+    }
+
     @Test fun with_no_gateway_address_the_old_direct_mode_is_used() {
         assertFalse(app.cloud.enabled())
         app.extras.setGatewayUrl("https://gw.example.com"); assertTrue(app.cloud.enabled())

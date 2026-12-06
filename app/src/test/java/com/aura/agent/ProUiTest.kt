@@ -100,7 +100,7 @@ class MigrationTest {
         raw.version = 1
         raw.close()
         // strict: no destructive fallback, so a schema mismatch would crash here exactly as it would for users
-        val db = Room.databaseBuilder(ctx, AppDb::class.java, "migrate-test.db").addMigrations(AppDb.MIGRATION_1_2, AppDb.MIGRATION_2_3, AppDb.MIGRATION_3_4, AppDb.MIGRATION_4_5).allowMainThreadQueries().build()
+        val db = Room.databaseBuilder(ctx, AppDb::class.java, "migrate-test.db").addMigrations(AppDb.MIGRATION_1_2, AppDb.MIGRATION_2_3, AppDb.MIGRATION_3_4, AppDb.MIGRATION_4_5, AppDb.MIGRATION_5_6).allowMainThreadQueries().build()
         val dao = db.dao()
         val msgs = runBlocking { dao.messagesOnce("old1") }
         assertEquals("hello from v1", msgs.single().content)
@@ -123,6 +123,12 @@ class MigrationTest {
         assertEquals("", runBlocking { dao.chat("old1") }!!.extraRepos)
         runBlocking { dao.setRepos("old1", "octo/a", "octo/b,octo/c") }
         assertEquals(listOf("octo/a", "octo/b", "octo/c"), runBlocking { dao.chat("old1") }!!.allRepos())
+        // v6: thoughts are stored beside the message, empty for old messages
+        assertNull(runBlocking { dao.messagesOnce("old1") }.single().thinking)
+        assertEquals(0L, runBlocking { dao.messagesOnce("old1") }.single().thinkMs)
+        runBlocking { dao.upsertMessage(MessageEntity("m2", "old1", "assistant", "ans", 5, thinking = "plan", thinkMs = 4200, thinkSig = "sig")) }
+        val m2 = runBlocking { dao.messagesOnce("old1") }.last()
+        assertEquals("plan", m2.thinking); assertEquals(4200L, m2.thinkMs); assertEquals("sig", m2.thinkSig)
         db.close()
     }
 }

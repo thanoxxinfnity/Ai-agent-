@@ -51,6 +51,10 @@ data class MessageEntity(
     @ColumnInfo(defaultValue = "0") val compacted: Boolean = false,
     /** JSON list of attachments (images and files the user sent) */
     val attachments: String? = null,
+    /** what the model thought before answering (shown in a collapsible Thinking card), how long it thought, and Claude's signature for it */
+    val thinking: String? = null,
+    @ColumnInfo(defaultValue = "0") val thinkMs: Long = 0,
+    val thinkSig: String? = null,
 )
 
 @Entity(tableName = "checkpoints", indices = [Index("chatId"), Index("turnId")])
@@ -168,11 +172,19 @@ interface ChatDao {
     suspend fun deleteMemory(key: String): Int
 }
 
-@Database(entities = [ChatEntity::class, MessageEntity::class, CheckpointEntity::class, MemoryEntity::class], version = 5, exportSchema = false)
+@Database(entities = [ChatEntity::class, MessageEntity::class, CheckpointEntity::class, MemoryEntity::class], version = 6, exportSchema = false)
 abstract class AppDb : RoomDatabase() {
     abstract fun dao(): ChatDao
 
     companion object {
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN thinking TEXT")
+                db.execSQL("ALTER TABLE messages ADD COLUMN thinkMs INTEGER NOT NULL DEFAULT 0")
+                db.execSQL("ALTER TABLE messages ADD COLUMN thinkSig TEXT")
+            }
+        }
+
         val MIGRATION_4_5 = object : Migration(4, 5) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE chats ADD COLUMN extraRepos TEXT NOT NULL DEFAULT ''")
