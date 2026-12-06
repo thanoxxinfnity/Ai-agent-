@@ -704,7 +704,11 @@ class ThinkSplit(private val answer: (String) -> Unit, private val think: (Strin
         }
     }
     private fun StringBuilder.endsWith(s: String) = length >= s.length && substring(length - s.length) == s
-    companion object { val OPEN = listOf("<think>", "<thinking>"); val CLOSE = listOf("</think>", "</thinking>") }
+    companion object {
+        val OPEN = listOf("<think>", "<thinking>"); val CLOSE = listOf("</think>", "</thinking>")
+        /** the text with its think tags and what is inside them removed */
+        fun strip(s: String): String { val a = StringBuilder(); ThinkSplit({ a.append(it) }, { }).also { it.feed(s); it.finish() }; return a.toString().ifBlank { s } }
+    }
 }
 
 val AppJsonLenient = Json { ignoreUnknownKeys = true; isLenient = true }

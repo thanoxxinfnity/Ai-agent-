@@ -216,29 +216,41 @@ class CloudTasksTest {
         g.server.shutdown()
     }
 
-    @Test fun a_tool_call_written_as_json_is_explained_not_shown() {
+    @Test fun a_tool_call_from_the_model_is_run_by_the_app_and_the_next_round_is_sent() {
         val g = FakeGateway().start(); app.extras.setGatewayUrl(g.url); app.extras.setCloudMcpUrl("")
         app.cloud.online = { true }; app.cloud.schedule = { wakes++ }
-        val id = chat("open this video")
+        val id = chat("look at this repo")
         runBlocking { app.cloud.submit(id) }
         val sys = g.bodies.single()["messages"]!!.jsonArray.first().jsonObject["content"]!!.jsonPrimitive.content
-        assertTrue(sys, sys.contains("cannot open links"))
-        g.status = "completed"; g.result = "{\"tool\": \"browser\", \"action\": \"open\", \"url\": \"https://youtu.be/x\"}"
+        assertTrue(sys, sys.contains("web_search") && sys.contains("browse_page"))
+        g.status = "completed"
+        g.result = "{\"tool\": \"browse_page\", \"url\": \"http://localhost/x\"}\n{\"tool\": \"web_search\", \"query\": \"\"}"
+        assertFalse("a new round is started, not an answer", runBlocking { app.cloud.poll(id) })
+        assertTrue("the second request carries the tool result", g.bodies.size == 2 && g.bodies[1].toString().contains("Tool result"))
+        assertTrue("the model sees its own call", g.bodies[1].toString().contains("browse_page"))
+        assertTrue("no JSON shown in the chat", msgs(id).none { it.role == "assistant" })
+        g.result = "Here is what the page says."
         assertTrue(runBlocking { app.cloud.poll(id) })
-        val a = msgs(id).last()
-        assertTrue(a.content, a.content.contains("no browser is connected") && !a.content.contains("{"))
-        // several tool calls, one per line, is the same mistake
-        val id2 = chat("look at this repo")
+        val a = msgs(id).last { it.role == "assistant" }
+        assertEquals("Here is what the page says.", a.content)
+        g.server.shutdown()
+    }
+
+    @Test fun an_answer_that_only_contains_braces_is_left_alone_and_endless_tool_rounds_stop() {
+        val g = FakeGateway().start(); app.extras.setGatewayUrl(g.url); app.extras.setCloudMcpUrl("")
+        app.cloud.online = { true }; app.cloud.schedule = { wakes++ }
+        val id = chat("json please")
+        runBlocking { app.cloud.submit(id) }
+        g.status = "completed"; g.result = "Here: {\"tool\": \"x\"} is a sample."
+        assertTrue(runBlocking { app.cloud.poll(id) })
+        assertTrue(msgs(id).last().content.startsWith("Here:"))
+        val id2 = chat("keep searching")
         runBlocking { app.cloud.submit(id2) }
-        g.status = "completed"; g.result = "{\"tool\": \"web_search\", \"query\": \"a b\"}\n{\"tool\": \"web_search\", \"query\": \"c d\"}"
-        assertTrue(runBlocking { app.cloud.poll(id2) })
-        assertFalse(msgs(id2).last().content.contains("{"))
-        // a real answer that merely contains braces is left alone
-        val id3 = chat("json please")
-        runBlocking { app.cloud.submit(id3) }
-        g.result = "Here: {\"tool\": \"x\"} is a sample."
-        assertTrue(runBlocking { app.cloud.poll(id3) })
-        assertTrue(msgs(id3).last().content.startsWith("Here:"))
+        g.result = "{\"tool\": \"browse_page\", \"url\": \"http://localhost/x\"}"
+        var rounds = 0
+        while (!runBlocking { app.cloud.poll(id2) } && rounds < 12) rounds++
+        assertTrue("stops after the limit ($rounds)", rounds in 1..CloudTasks.MAX_ROUNDS + 1)
+        assertTrue(msgs(id2).last { it.role == "assistant" }.isError)
         g.server.shutdown()
     }
 
