@@ -114,7 +114,7 @@ class CloudTasks(private val app: App) {
         // the model wrote a tool call as its answer ({"tool": ...}) instead of using one: show a plain explanation, not the JSON
         if (!error && looksLikeToolCall(text)) {
             text = if (app.extras.cloudMcpUrl.value.isBlank()) "The cloud model tried to open a link or use a tool, but no browser is connected. Add a Cloud Browser MCP URL in Settings > Cloud services, then ask again."
-            else "The cloud model asked for a tool but did not run it. Please ask again, or try another model."
+            else "The cloud model asked for a search or tool but the gateway did not run it. Please send the message again, or pick another model."
         }
         val thought = listOfNotNull(extra?.trim()?.ifBlank { null }, th.toString().trim().ifBlank { null }).joinToString("\n\n").ifBlank { null }
         dao.upsertMessage(MessageEntity(Ids.id(), row.chatId, "assistant", text, Ids.now() + 2, isError = error, thinking = thought))
@@ -128,11 +128,14 @@ class CloudTasks(private val app: App) {
         if (!app.foreground && !error) notifyDone(chat?.title ?: "Aura")
     }
 
+    /** Every non-empty line is a JSON object that names a tool, with no other text: the model wrote tool calls instead of running them. */
     private fun looksLikeToolCall(t: String): Boolean {
         val x = t.trim().removePrefix("```json").removePrefix("```").removeSuffix("```").trim()
-        if (!x.startsWith("{") || !x.endsWith("}")) return false
-        val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(x) as? kotlinx.serialization.json.JsonObject }.getOrNull() ?: return false
-        return o.size <= 6 && ("tool" in o || "tool_call" in o || "function_call" in o) && o.keys.none { it == "answer" || it == "result" }
+        if (x.isEmpty()) return false
+        return x.lines().filter { it.isNotBlank() }.all { line ->
+            val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(line.trim()) as? kotlinx.serialization.json.JsonObject }.getOrNull()
+            o != null && o.size <= 6 && ("tool" in o || "tool_call" in o || "function_call" in o) && o.keys.none { it == "answer" || it == "result" }
+        }
     }
 
     private fun notifyDone(title: String) {

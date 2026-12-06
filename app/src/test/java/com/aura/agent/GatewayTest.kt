@@ -227,6 +227,18 @@ class CloudTasksTest {
         assertTrue(runBlocking { app.cloud.poll(id) })
         val a = msgs(id).last()
         assertTrue(a.content, a.content.contains("no browser is connected") && !a.content.contains("{"))
+        // several tool calls, one per line, is the same mistake
+        val id2 = chat("look at this repo")
+        runBlocking { app.cloud.submit(id2) }
+        g.status = "completed"; g.result = "{\"tool\": \"web_search\", \"query\": \"a b\"}\n{\"tool\": \"web_search\", \"query\": \"c d\"}"
+        assertTrue(runBlocking { app.cloud.poll(id2) })
+        assertFalse(msgs(id2).last().content.contains("{"))
+        // a real answer that merely contains braces is left alone
+        val id3 = chat("json please")
+        runBlocking { app.cloud.submit(id3) }
+        g.result = "Here: {\"tool\": \"x\"} is a sample."
+        assertTrue(runBlocking { app.cloud.poll(id3) })
+        assertTrue(msgs(id3).last().content.startsWith("Here:"))
         g.server.shutdown()
     }
 
