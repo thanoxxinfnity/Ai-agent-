@@ -114,6 +114,16 @@ class Extras(ctx: Context) {
     }
     init { applySearch() }
 
+    // ---- Cloud Agent Gateway: empty = ask the provider directly from the phone ----
+    private val _gateway = MutableStateFlow(prefs.getString("gatewayUrl", "") ?: "")
+    val gatewayUrl: StateFlow<String> = _gateway.asStateFlow()
+    fun setGatewayUrl(u: String) { _gateway.value = u.trim().trimEnd('/'); prefs.edit().putString("gatewayUrl", _gateway.value).apply() }
+
+    // ---- the user's own browser MCP address (sent to the Cloud Agent Gateway); empty by default ----
+    private val _cloudMcp = MutableStateFlow(prefs.getString("cloudMcpUrl", "") ?: "")
+    val cloudMcpUrl: StateFlow<String> = _cloudMcp.asStateFlow()
+    fun setCloudMcpUrl(u: String) { _cloudMcp.value = u.trim(); prefs.edit().putString("cloudMcpUrl", _cloudMcp.value).apply() }
+
     // ---- image generators ----
     private val _images = MutableStateFlow(runCatching { AppJson.decodeFromString<List<ImageEndpoint>>(prefs.getString("imageEndpoints", "[]") ?: "[]") }.getOrDefault(emptyList()))
     val imageEndpoints: StateFlow<List<ImageEndpoint>> = _images.asStateFlow()

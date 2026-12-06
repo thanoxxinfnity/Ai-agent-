@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -342,6 +343,14 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
     // sending a message brings the list back to the newest message, then the user can scroll freely again
     val lastUserId = messages.lastOrNull { it.role == "user" }?.id
     LaunchedEffect(lastUserId) { if (lastUserId != null) state.animateScrollToItem(0) }
+    // Cloud Agent Gateway: while this chat is open and a cloud answer is pending, ask for it every 2 seconds; nothing runs once the screen is left
+    val cloudWaiting = messages.any { it.role == "switch" && it.toolName == "gateway" }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    LaunchedEffect(cloudWaiting) {
+        if (cloudWaiting) owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {
+            while (true) { runCatching { vm.cloudPoll() }; kotlinx.coroutines.delay(2000) }
+        }
+    }
     // a reader who is at the bottom stays at the bottom when a newer message (an answer, a tool step) arrives instead of being left one item up
     val stuckToBottom = rememberUpdatedState(atBottom)
     val newestId = messages.lastOrNull()?.id
@@ -398,7 +407,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
                 Text("Or reply to change the plan", color = A.dim, fontSize = 12.sp)
             }
         }
-        items(rowsReversed, key = { it.key }) { row -> if (row is ChatRow.Steps) ToolGroup(row.steps, liveState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor) else { val m = (row as ChatRow.One).m; MessageItem(m, liveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }) { vm.speak(m.id, m.content) } } }
+        items(rowsReversed, key = { it.key }) { row -> if (row is ChatRow.Steps) ToolGroup(row.steps, liveState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor) else { val m = (row as ChatRow.One).m; MessageItem(m, liveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }, onStop = { vm.cloudStopWaiting() }) { vm.speak(m.id, m.content) } } }
     }
     AnimatedVisibility(
         visible = !atBottom, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
@@ -423,7 +432,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
 }
 
 @Composable
-private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, restoreCount: Int?, onRestore: () -> Unit, voice: State<com.aura.agent.agent.VoiceState>, onShare: (Attachment) -> Unit, onSave: (Attachment) -> Unit, onPreview: (Attachment) -> Unit, onEdit: (Attachment) -> Unit, showActions: Boolean = true, suggestOk: Boolean = false, onSuggest: (String) -> Unit = {}, onSpeak: () -> Unit) {
+private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, restoreCount: Int?, onRestore: () -> Unit, voice: State<com.aura.agent.agent.VoiceState>, onShare: (Attachment) -> Unit, onSave: (Attachment) -> Unit, onPreview: (Attachment) -> Unit, onEdit: (Attachment) -> Unit, showActions: Boolean = true, suggestOk: Boolean = false, onSuggest: (String) -> Unit = {}, onStop: () -> Unit = {}, onSpeak: () -> Unit) {
     when (m.role) {
         "user" -> UserBubble(m.content, remember(m.attachments) { Attachments.parse(m.attachments) })
         "assistant" -> {
@@ -433,9 +442,23 @@ private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, rest
             if (m.isError) ErrorRow(text) else AssistantText(text, showActions = streaming == null && showActions, restoreCount = restoreCount, onRestore = onRestore, msgId = m.id, voice = voice, onSpeak = onSpeak)
         }
         "note" -> {}
-        "switch" -> Text(m.content, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
+        "switch" -> if (m.toolName == "gateway") CloudWaitRow(m.content, onStop) else Text(m.content, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
         "summary" -> SummaryRow(m.content)
         else -> if (m.toolName == "suggest_actions") { if (suggestOk) SuggestedActions(m, onSuggest) } else ToolStep(m, live, onShare, onSave, onPreview, onEdit)
+    }
+}
+
+/** The cloud is working on the answer (or waiting for the phone's network): shown instead of a "could not reach the provider" error. */
+@Composable
+private fun CloudWaitRow(text: String, onStop: () -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, A.border, RoundedCornerShape(14.dp)).padding(horizontal = 14.dp, vertical = 11.dp).testTag("cloud-wait"), verticalAlignment = Alignment.CenterVertically) {
+        CircularProgressIndicator(Modifier.size(16.dp), color = A.accent, strokeWidth = 2.dp)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            Text(text, color = A.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+            Text("You can close the app. The answer is saved here when you are back online.", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp)
+        }
+        TextButton(onStop, Modifier.testTag("cloud-stop")) { Text("Stop", color = A.dim) }
     }
 }
 

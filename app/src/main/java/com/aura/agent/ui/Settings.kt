@@ -469,7 +469,7 @@ fun SettingsScreen(vm: MainVM) {
             item { Section(stringResource(R.string.sec_codespace)) { CodespaceToken(vm) } }
             item { Section(stringResource(R.string.sec_vercel)) { VercelSection(vm) } }
             item { Section(stringResource(R.string.sec_free)) { FreeProvidersSection(vm) } }
-            item { Section("Your own search address") { SearchAddressSection(vm) } }
+            item { Section("Cloud services") { CloudServicesSection(vm) } }
             item { Section(stringResource(R.string.sec_images)) { ImageGeneratorsSection(vm) } }
             item { Section(stringResource(R.string.sec_scheduled)) { ScheduledChecksSection(vm) } }
             item { Section(stringResource(R.string.sec_rules)) { ApprovalRulesSection(vm) } }

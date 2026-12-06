@@ -118,6 +118,10 @@ interface ChatDao {
     @Query("DELETE FROM messages WHERE id = :id")
     suspend fun deleteMessage(id: String)
 
+    /** answers still being made by a Cloud Agent Gateway (one status row per chat) */
+    @Query("SELECT * FROM messages WHERE role = 'switch' AND toolName = 'gateway' ORDER BY createdAt")
+    suspend fun gatewayPending(): List<MessageEntity>
+
     @Query("DELETE FROM messages WHERE chatId = :id")
     suspend fun deleteMessages(id: String)
 

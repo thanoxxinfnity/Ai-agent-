@@ -28,6 +28,8 @@ class App : Application() {
     lateinit var extras: com.aura.agent.data.Extras
     lateinit var mcp: com.aura.agent.agent.McpHub
     lateinit var runner: AgentRunner
+    /** answers made in the user's Cloud Agent Gateway while the phone is offline or closed */
+    val cloud: com.aura.agent.agent.CloudTasks by lazy { com.aura.agent.agent.CloudTasks(this) }
     lateinit var supabase: Supabase
     lateinit var voice: com.aura.agent.agent.Voice
     /** local full-text memory: finds the facts and past sessions that match what the user says now */

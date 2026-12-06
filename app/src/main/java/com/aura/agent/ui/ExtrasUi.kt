@@ -648,51 +648,67 @@ fun FolderBrowserScreen(vm: MainVM) {
     }
 }
 
-// ------------------------------------------------------------------ your own search address
+// ------------------------------------------------------------------ cloud services (each user's own addresses)
 
-/** Lets each user plug in their own search service; the agent's web search tries it before the built-in engines. */
+/**
+ * Three optional addresses, all empty by default and filled only by the user: a Cloud Agent Gateway (answers are made in the cloud, even when the
+ * phone goes offline), a web search service and a browser MCP server. With a gateway address, chat messages go to the gateway together with the
+ * other two; without it, Aura asks the provider directly and uses the search address for web search.
+ */
 @Composable
-fun SearchAddressSection(vm: MainVM) {
-    val savedUrl by vm.extras.searchUrl.collectAsState()
+fun CloudServicesSection(vm: MainVM) {
+    val savedGw by vm.extras.gatewayUrl.collectAsState()
+    val savedSearch by vm.extras.searchUrl.collectAsState()
     val savedHeaders by vm.extras.searchHeaders.collectAsState()
-    var url by remember(savedUrl) { mutableStateOf(savedUrl) }
+    val savedMcp by vm.extras.cloudMcpUrl.collectAsState()
+    var gw by remember(savedGw) { mutableStateOf(savedGw) }
+    var search by remember(savedSearch) { mutableStateOf(savedSearch) }
     var headers by remember(savedHeaders) { mutableStateOf(savedHeaders) }
+    var mcp by remember(savedMcp) { mutableStateOf(savedMcp) }
     var note by remember { mutableStateOf("") }
     var bad by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    Text("Optional. Add your own search service and Aura's web search will ask it first, then fall back to the built-in engines. It must answer JSON with a list of results (title, url, snippet). Use {q} where the words go, or leave it out and q= is added.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    Text("Optional, and empty until you fill them: every address is your own. With a Cloud Agent Gateway address your messages are answered in the cloud: it keeps working if your hotspot drops or the app is closed, and the answer is saved in the chat when you are online again. Leave it empty and Aura asks the provider directly from the phone.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 8.dp, start = 2.dp))
+    Text("Only use servers you trust: the gateway receives your messages and your provider key, plus the search and browser addresses below, to do the work. In gateway mode the cloud answers with text only; Aura's phone tools (GitHub, files, codespace) are not used.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        Field("Search address", url, { url = it; note = "" }, placeholder = "https://your-host/search?q={q}", mono = true, tag = "search-url")
-        Field("Header, if it needs one (optional)", headers, { headers = it; note = "" }, placeholder = "Authorization: Bearer ...", secret = true, mono = true, tag = "search-headers")
-        if (note.isNotBlank()) Text(note, color = if (bad) A.danger else A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("search-note"))
+        Field("Cloud Agent Gateway URL", gw, { gw = it; note = "" }, placeholder = "https://your-gateway-name.workers.dev", mono = true, tag = "gateway-url")
+        Field("Cloud Web Search URL", search, { search = it; note = "" }, placeholder = "https://your-search-api.workers.dev", mono = true, tag = "search-url")
+        Field("Header for the search address, if it needs one (optional)", headers, { headers = it; note = "" }, placeholder = "Authorization: Bearer ...", secret = true, mono = true, tag = "search-headers")
+        Field("Cloud Browser MCP URL", mcp, { mcp = it; note = "" }, placeholder = "https://your-browser-mcp.workers.dev/sse", mono = true, tag = "mcp-url")
+        Text("The search service must answer JSON with a list of results (title, url, snippet). Use {q} where the words go, or leave it out and q= is added.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+        if (note.isNotBlank()) Text(note, color = if (bad) A.danger else A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("cloud-note"))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            PillButton(if (busy) "Testing..." else "Test", {
-                val u = url.trim()
+            PillButton(if (busy) "Testing..." else "Test search", {
+                val u = search.trim()
                 val problem = com.aura.agent.net.Llm.headerProblem(headers)
                 when {
                     u.isBlank() -> { bad = true; note = "Type the search address first." }
-                    !(u.startsWith("https://") || u.startsWith("http://")) -> { bad = true; note = "The address must start with https://" }
+                    !(u.startsWith("https://") || u.startsWith("http://")) -> { bad = true; note = "The search address must start with https://" }
                     problem != null -> { bad = true; note = problem }
                     else -> { busy = true; note = ""
                         scope.launch {
                             val r = runCatching { com.aura.agent.net.Web.customSearch(com.aura.agent.net.CustomSearch(u, com.aura.agent.net.Llm.parseHeaders(headers)), "test", 3) }
                             busy = false
-                            r.onSuccess { bad = false; note = "Works: ${it.size} result(s), for example \"${it.first().title.take(60)}\"." }
+                            r.onSuccess { bad = false; note = "Search works: ${it.size} result(s), for example \"${it.first().title.take(60)}\"." }
                                 .onFailure { bad = true; note = (it.message ?: "It did not answer").replaceFirstChar { c -> c.uppercase() } }
                         }
                     }
                 }
             }, primary = false, modifier = Modifier.testTag("search-test"))
             PillButton("Save", {
-                val u = url.trim()
-                val problem = com.aura.agent.net.Llm.headerProblem(headers)
-                when {
-                    u.isNotBlank() && !(u.startsWith("https://") || u.startsWith("http://")) -> { bad = true; note = "The address must start with https://" }
-                    problem != null -> { bad = true; note = problem }
-                    else -> { vm.extras.setSearch(u, headers); bad = false; note = if (u.isBlank()) "Removed. Web search uses the built-in engines." else "Saved." }
+                val headerProblem = com.aura.agent.net.Llm.headerProblem(headers)
+                val problem = com.aura.agent.net.Gateway.problem(gw)
+                    ?: com.aura.agent.net.Gateway.problem(mcp)?.replace("gateway address", "browser MCP address")
+                    ?: search.trim().takeIf { it.isNotBlank() && !(it.startsWith("https://") || it.startsWith("http://")) }?.let { "The search address must start with https://" }
+                    ?: headerProblem
+                if (problem != null) { bad = true; note = problem }
+                else {
+                    vm.extras.setGatewayUrl(gw); vm.extras.setSearch(search, headers); vm.extras.setCloudMcpUrl(mcp)
+                    bad = false
+                    note = if (gw.isBlank()) "Saved. Messages go to the provider directly." else "Saved. New messages now go through your gateway."
                 }
-            }, modifier = Modifier.testTag("search-save"))
+            }, modifier = Modifier.testTag("cloud-save"))
         }
     }
 }
