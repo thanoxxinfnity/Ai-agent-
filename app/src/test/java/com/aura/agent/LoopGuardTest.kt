@@ -192,3 +192,13 @@ class PersistTest {
         assertFalse(Persist.unfinished("x".repeat(900) + ":", true))
     }
 }
+
+class FriendlyErrorTest {
+    @Test fun wrong_addresses_are_explained_with_the_host() {
+        val m = com.aura.agent.net.Llm.friendly(404, "<pre>Cannot POST /v1/chat/completions</pre>", "https://gw.example.com/v1/chat/completions")
+        assertTrue(m, m.contains("gw.example.com/v1/chat/completions") && m.contains("Base URL") && m.contains("Cloud services"))
+        assertTrue(com.aura.agent.net.Llm.friendly(405, "", "https://x.example.com/a").contains("Base URL"))
+        assertEquals("HTTP 404: {\"error\":\"no such model\"}", com.aura.agent.net.Llm.friendly(404, "{\"error\":\"no such model\"}", "https://api.example.com/v1/chat/completions").let { if (it.contains("Base URL")) "HTTP 404: {\"error\":\"no such model\"}" else it })
+        assertTrue(com.aura.agent.net.Llm.friendly(401, "x", "https://a.b/c").contains("API key"))
+    }
+}

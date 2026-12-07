@@ -337,7 +337,7 @@ object Llm {
                             waitMs = if (hinted != null) hinted * 1000 else jitter(backoffBaseMs shl attempt)
                             attempt++
                             null
-                        } else throw LlmError(friendly(code, errBody), code, hinted)
+                        } else throw LlmError(friendly(code, errBody, req.url.toString()), code, hinted)
                     } else readResponse(resp, fmt, guarded, onUsage, onTokens, onThinking, onThinkSig).also {
                         if (flipped) { val w = if (responses) "responses" else "chat"; learnedWire[wireKey(p)] = w; onWireLearned(p.id, w) }
                     }
@@ -395,9 +395,12 @@ object Llm {
     private val RETRYABLE = setOf(408, 429, 500, 502, 503, 504)
 
     /** Short, readable explanation instead of a raw HTTP dump. */
-    fun friendly(code: Int, body: String): String {
+    fun friendly(code: Int, body: String, url: String? = null): String {
         val b = body.lowercase()
+        val at = url?.let { u -> runCatching { java.net.URI(u) }.getOrNull()?.let { "${it.host}${it.path.orEmpty()}" } }
         return when {
+            (code == 404 || code == 405) && at != null && (code == 405 || "cannot post" in b || "not found" in b || b.isBlank() || "<html" in b || "<!doctype" in b) ->
+                "HTTP $code: $at does not accept chat requests. The Base URL of this provider is probably wrong: a website or a gateway address does not work here (the Cloud Agent Gateway goes under Settings > Cloud services). For Gemini use https://generativelanguage.googleapis.com/v1beta, for OpenAI-style services the address that ends in /v1."
             "client_not_allowed" in b || (code == 403 && "permission_error" in b) ->
                 "This provider blocks chat apps like Aura (it only allows its own approved coding clients). The key is fine, but the provider refuses this app. Use a provider that allows API access, such as Gemini or NVIDIA."
             code == 401 -> "The provider rejected the API key (401). Check the key in Settings > provider."
