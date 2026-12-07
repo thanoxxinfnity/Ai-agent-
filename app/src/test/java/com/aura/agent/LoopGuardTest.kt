@@ -58,6 +58,16 @@ class LoopGuardTest {
         assertTrue("and it is hidden in the chat", r.none { it.role == "assistant" && it.content.contains("auto-continue") })
     }
 
+    @Test fun a_tool_call_written_as_text_is_run_and_the_task_goes_on() {
+        val m = Mock().start(); val app = setup(m)
+        m.script += m.text("{\"tool\": \"read_lines\", \"repo\": \"r\", \"path\": \"src/A.kt\", \"start_line\": 1, \"end_line\": 2}")
+        m.script += m.text("The first lines are fine. Done.")
+        val r = run(app)
+        assertEquals("the call ran as a real tool", 1, tools(r).size)
+        assertEquals("The first lines are fine. Done.", r.last { it.role == "assistant" }.content)
+        assertTrue("no JSON bubble in the chat", r.none { it.role == "assistant" && it.content.contains("\"tool\"") })
+    }
+
     @Test fun a_finished_answer_or_a_question_is_not_pushed_to_continue() {
         val m = Mock().start(); val app = setup(m)
         m.script += m.tool("read_lines", "{\"repo\":\"r\",\"path\":\"src/A.kt\",\"start_line\":1,\"end_line\":2}")
@@ -160,6 +170,18 @@ class PersistTest {
         assertTrue(Persist.unfinished("Reading it now...", false))
         assertTrue(Persist.unfinished("Found the bug. Now I will fix it", true))
         assertTrue(Persist.unfinished("Theek hai, ab main file dekhta hoon", true))
+        assertTrue("first turn, short action announcement", Persist.unfinished("Okay, I'll create the file now.", false))
+    }
+    @Test fun tool_calls_written_as_text_become_real_calls_only_for_known_tools() {
+        val known = setOf("read_lines", "web_search")
+        val c = Persist.textCalls("{\"tool\": \"web_search\", \"query\": \"kotlin\"}\n{\"name\":\"read_lines\",\"arguments\":{\"path\":\"a.kt\"}}", known)!!
+        assertEquals(listOf("web_search", "read_lines"), c.map { it.name })
+        assertTrue(c[0].args.contains("\"query\"") && !c[0].args.contains("\"tool\""))
+        assertEquals("{\"path\":\"a.kt\"}", c[1].args)
+        assertNotNull(Persist.textCalls("```json\n{\"tool\":\"web_search\",\"query\":\"x\"}\n```", known))
+        assertNull("unknown tool", Persist.textCalls("{\"tool\":\"launch_missiles\"}", known))
+        assertNull("ordinary text", Persist.textCalls("Here is the answer", known))
+        assertNull("json that is not a call", Persist.textCalls("{\"answer\": 42}", known))
     }
     @Test fun finished_answers_questions_and_chat_are_not() {
         assertFalse(Persist.unfinished("I'll keep that in mind.", false))
