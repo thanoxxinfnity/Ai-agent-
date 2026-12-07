@@ -14,6 +14,8 @@ class RunState {
     @Volatile var verified = false
     @Volatile var verifyFailures = 0
     @Volatile var nudges = 0
+    /** times the runner told the model to carry on after it stopped half way */
+    @Volatile var continues = 0
     val callCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
     @Volatile var repoDir: String? = null
     /** (call + result) -> how many times it happened: identical results mean no progress */

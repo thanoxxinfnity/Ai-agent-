@@ -236,6 +236,22 @@ class CloudTasksTest {
         g.server.shutdown()
     }
 
+    @Test fun a_cloud_answer_that_stops_half_way_is_continued() {
+        val g = FakeGateway().start(); app.extras.setGatewayUrl(g.url)
+        app.cloud.online = { true }; app.cloud.schedule = { wakes++ }
+        val id = chat("do the job")
+        runBlocking { app.cloud.submit(id) }
+        g.status = "completed"; g.result = "Let me open the page now:"
+        assertFalse(runBlocking { app.cloud.poll(id) })
+        assertEquals(2, g.bodies.size)
+        assertTrue(g.bodies[1].toString().contains("auto-continue"))
+        assertTrue("no half sentence in the chat", msgs(id).none { it.role == "assistant" })
+        g.result = "All done: here is the result."
+        assertTrue(runBlocking { app.cloud.poll(id) })
+        assertEquals("All done: here is the result.", msgs(id).last { it.role == "assistant" }.content)
+        g.server.shutdown()
+    }
+
     @Test fun an_answer_that_only_contains_braces_is_left_alone_and_endless_tool_rounds_stop() {
         val g = FakeGateway().start(); app.extras.setGatewayUrl(g.url); app.extras.setCloudMcpUrl("")
         app.cloud.online = { true }; app.cloud.schedule = { wakes++ }

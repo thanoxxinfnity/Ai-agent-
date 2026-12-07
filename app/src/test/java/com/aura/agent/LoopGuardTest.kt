@@ -45,6 +45,36 @@ class LoopGuardTest {
 
     private fun tools(r: List<MessageEntity>) = r.filter { it.role == "tool" }
 
+    @Test fun a_model_that_stops_after_announcing_a_step_is_told_to_carry_on() {
+        val m = Mock().start(); val app = setup(m)
+        m.script += m.tool("read_lines", "{\"repo\":\"r\",\"path\":\"src/A.kt\",\"start_line\":1,\"end_line\":2}")
+        m.script += m.text("Found the file. Now I will read the second part:")
+        m.script += m.tool("read_lines", "{\"repo\":\"r\",\"path\":\"src/A.kt\",\"start_line\":3,\"end_line\":4}")
+        m.script += m.text("Done. The file has two parts and both are fine.")
+        val r = run(app)
+        assertEquals("both reads happened", 2, tools(r).size)
+        assertEquals("Done. The file has two parts and both are fine.", r.last { it.role == "assistant" }.content)
+        assertTrue("the carry-on note is in the history sent to the model", m.mainRequests.any { it.contains("auto-continue") })
+        assertTrue("and it is hidden in the chat", r.none { it.role == "assistant" && it.content.contains("auto-continue") })
+    }
+
+    @Test fun a_finished_answer_or_a_question_is_not_pushed_to_continue() {
+        val m = Mock().start(); val app = setup(m)
+        m.script += m.tool("read_lines", "{\"repo\":\"r\",\"path\":\"src/A.kt\",\"start_line\":1,\"end_line\":2}")
+        m.script += m.text("Which of the two files do you want me to change?")
+        val r = run(app)
+        assertEquals(1, m.mainRequests.size - 1)
+        assertTrue(m.mainRequests.none { it.contains("auto-continue") })
+        assertEquals("Which of the two files do you want me to change?", r.last { it.role == "assistant" }.content)
+    }
+
+    @Test fun the_carry_on_nudge_is_limited() {
+        val m = Mock().start(); val app = setup(m)
+        repeat(10) { m.script += m.text("Let me check that next:") }
+        run(app)
+        assertEquals(Persist.MAX_CONTINUES + 1, m.mainRequests.count { !it.contains("You write chat titles") })
+    }
+
     @Test fun the_same_command_with_the_same_output_is_stopped_even_for_cloud_tools() {
         val m = Mock().start(); val app = setup(m)
         repeat(9) { m.script += m.tool("cloud_exec", "{\"command\":\"ls\"}") }
@@ -121,5 +151,22 @@ class LoopGuardTest {
         assertEquals("done reading", r.last { it.role == "assistant" }.content)
         assertEquals("one summary request in total", 1, m.compactCount.get())
         assertEquals(1, r.count { it.role == "summary" })
+    }
+}
+
+class PersistTest {
+    @Test fun half_sentences_are_unfinished() {
+        assertTrue(Persist.unfinished("Let me open the file:", false))
+        assertTrue(Persist.unfinished("Reading it now...", false))
+        assertTrue(Persist.unfinished("Found the bug. Now I will fix it", true))
+        assertTrue(Persist.unfinished("Theek hai, ab main file dekhta hoon", true))
+    }
+    @Test fun finished_answers_questions_and_chat_are_not() {
+        assertFalse(Persist.unfinished("I'll keep that in mind.", false))
+        assertFalse(Persist.unfinished("Done. I fixed it and the build passes.", true))
+        assertFalse(Persist.unfinished("Should I also update the tests?", true))
+        assertFalse(Persist.unfinished("Hello! How can I help you today?", true))
+        assertFalse(Persist.unfinished("", true))
+        assertFalse(Persist.unfinished("x".repeat(900) + ":", true))
     }
 }

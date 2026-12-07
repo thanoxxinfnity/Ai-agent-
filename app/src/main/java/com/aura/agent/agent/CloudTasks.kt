@@ -61,8 +61,8 @@ class CloudTasks(private val app: App) {
 
     private suspend fun buildBody(chatId: String): kotlinx.serialization.json.JsonObject? {
         val (p, model) = app.store.current() ?: return null
-        val chat = dao.messagesOnce(chatId).filter { !it.compacted && it.content.isNotBlank() && ((it.role == "user" || it.role == "assistant") && it.toolCalls == null || (it.role == "note" && (it.toolName == CALL || it.toolName == RESULT))) }
-            .takeLast(40).map { (if (it.toolName == CALL) "assistant" else if (it.toolName == RESULT) "user" else it.role) to it.content }
+        val chat = dao.messagesOnce(chatId).filter { !it.compacted && it.content.isNotBlank() && ((it.role == "user" || it.role == "assistant") && it.toolCalls == null || (it.role == "note" && (it.toolName == CALL || it.toolName == RESULT || it.toolName == CONTINUE))) }
+            .takeLast(40).map { (if (it.toolName == CALL) "assistant" else if (it.toolName == RESULT || it.toolName == CONTINUE) "user" else it.role) to it.content }
         val system = "You are Aura, a helpful assistant inside an Android app. Answer in the language the user writes in. Write any web search query as short English keywords. " +
             "You can use the web: to search, reply with ONLY one JSON line {\"tool\":\"web_search\",\"query\":\"short English keywords\"}; to read a web page or GitHub link, reply with ONLY {\"tool\":\"browse_page\",\"url\":\"https://...\"}. " +
             "The app runs it and sends the result back as the next message; then continue, and answer in plain text when you have enough. Never claim you cannot open links before trying this." +
@@ -158,9 +158,22 @@ class CloudTasks(private val app: App) {
      * Returns true when a new round was started.
      */
     private suspend fun runTools(row: MessageEntity, raw: String): Boolean {
-        val calls = parseTools(com.aura.agent.net.ThinkSplit.strip(raw)) ?: return false
+        val plain = com.aura.agent.net.ThinkSplit.strip(raw)
         val history = dao.messagesOnce(row.chatId)
         val lastUser = history.indexOfLast { it.role == "user" }
+        val calls = parseTools(plain)
+        if (calls == null) {
+            // the model stopped half way ("Let me open it now:"): tell it to carry on, a few times at most
+            val since = history.drop(lastUser + 1)
+            if (Persist.unfinished(plain, since.any { it.toolName == RESULT }) && since.count { it.toolName == CONTINUE } < Persist.MAX_CONTINUES) {
+                val t0 = Ids.now()
+                dao.upsertMessage(MessageEntity(Ids.id(), row.chatId, "note", plain, t0, toolName = CALL))
+                dao.upsertMessage(MessageEntity(Ids.id(), row.chatId, "note", Persist.CONTINUE, t0 + 1, toolName = CONTINUE))
+                send(setStatus(row, SENDING, null))
+                return true
+            }
+            return false
+        }
         if (history.drop(lastUser + 1).count { it.toolName == RESULT } >= MAX_ROUNDS) {
             deliver(row, "The cloud model kept asking for more searches (more than $MAX_ROUNDS rounds). Ask again with a more specific question.", error = true); return true
         }
@@ -214,6 +227,7 @@ class CloudTasks(private val app: App) {
     companion object {
         const val CALL = "cloud_call"
         const val RESULT = "cloud_result"
+        const val CONTINUE = "cloud_continue"
         const val MAX_ROUNDS = 5
         const val SENDING = "Sending to the cloud..."
         const val WAITING = "Waiting for hotspot..."
