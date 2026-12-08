@@ -160,8 +160,36 @@ class CloudTasksTest {
         assertTrue(msgs(id).last().let { it.isError && it.content.contains("provider said 401") })
         val id2 = chat(); runBlocking { app.cloud.submit(id2) }
         g.gone = true
+        // a task the gateway lost is sent again, twice; the third loss is an error
+        assertFalse(runBlocking { app.cloud.poll(id2) }); assertFalse(runBlocking { app.cloud.poll(id2) })
         assertTrue(runBlocking { app.cloud.poll(id2) })
-        assertTrue(msgs(id2).last().isError)
+        assertTrue(msgs(id2).last().isError && msgs(id2).last().content.contains("lost this task"))
+        g.server.shutdown()
+    }
+
+    @Test fun a_task_lost_by_a_restarting_gateway_is_sent_again_and_the_answer_arrives() {
+        val g = FakeGateway().start(); app.extras.setGatewayUrl(g.url)
+        app.cloud.online = { true }; app.cloud.schedule = { wakes++ }
+        val id = chat("hello"); runBlocking { app.cloud.submit(id) }
+        g.gone = true
+        assertFalse(runBlocking { app.cloud.poll(id) })
+        assertEquals("the same request went out again", 2, g.bodies.size)
+        g.gone = false; g.status = "completed"; g.result = "Hi there"
+        assertTrue(runBlocking { app.cloud.poll(id) })
+        assertEquals("Hi there", msgs(id).last { it.role == "assistant" }.content)
+        assertTrue(msgs(id).none { it.isError })
+        g.server.shutdown()
+    }
+
+    @Test fun two_polls_at_once_deliver_the_answer_only_once() {
+        val g = FakeGateway().start(); app.extras.setGatewayUrl(g.url)
+        app.cloud.online = { true }; app.cloud.schedule = { wakes++ }
+        val id = chat("hello"); runBlocking { app.cloud.submit(id) }
+        g.status = "completed"; g.result = "Only once"
+        val ts = (1..4).map { Thread { runBlocking { app.cloud.poll(id) } }.also { it.start() } }
+        ts.forEach { it.join() }
+        assertEquals(1, msgs(id).count { it.role == "assistant" })
+        assertTrue(msgs(id).none { it.isError })
         g.server.shutdown()
     }
 

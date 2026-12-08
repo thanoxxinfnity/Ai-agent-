@@ -13,7 +13,7 @@ class GatewayTask(val id: String, val status: String, val result: String?, val e
 }
 
 /** [network] = the request never reached a decision (no signal, hotspot off): not an error to show, try again later. */
-class GatewayException(msg: String, val network: Boolean = false) : Exception(msg)
+class GatewayException(msg: String, val network: Boolean = false, val gone: Boolean = false) : Exception(msg)
 
 /**
  * Client for a Cloud Agent Gateway the user runs: POST /api/tasks queues a job, GET /api/tasks/{id} reads it back (the server then forgets it).
@@ -88,7 +88,7 @@ object Gateway {
         guard {
             http.newCall(req).go().use { r ->
                 val o = readBody(r)
-                if (r.code == 404) throw GatewayException("The gateway no longer has this task (it may already have been delivered or deleted).")
+                if (r.code == 404) throw GatewayException("The gateway no longer has this task (it may already have been delivered or deleted).", gone = true)
                 if (r.code in 500..599) throw GatewayException(errorOf(o, r.code), network = true)
                 if (!r.isSuccessful) throw GatewayException(errorOf(o, r.code))
                 val t = o?.get("task") as? JsonObject
