@@ -198,6 +198,22 @@ fun CodespaceToken(vm: MainVM) {
             PillButton("Remove", { vm.removeCodespace() }, primary = false, danger = true)
         }
     } else {
+        val githubToken by vm.store.githubToken.collectAsState()
+        if (githubToken.isNotBlank()) {
+            Text(
+                "Aap pehle se GitHub se connect hain. Agar us token mein `codespace` permission bhi hai to wahi yahan bhi use kar sakte hain, naya token banaye bina.",
+                color = A.dim, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(bottom = 10.dp),
+            )
+            PillButton("Use my GitHub sign-in token", {
+                busy = true; error = ""
+                scope.launch {
+                    vm.connectCodespace(githubToken).onFailure { error = it.message ?: "This token does not have the codespace permission. Make a classic token with the codespace and repo scopes instead." }
+                    busy = false
+                }
+            }, enabled = !busy, loading = busy, modifier = Modifier.testTag("codespace-use-github-token"))
+            Spacer(Modifier.height(14.dp))
+            Text("Or a separate Codespace token:", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 8.dp))
+        }
         Field("Codespace token", input, { input = it; error = "" }, placeholder = "ghp_...", secret = true, mono = true)
         Spacer(Modifier.height(10.dp))
         Text(
