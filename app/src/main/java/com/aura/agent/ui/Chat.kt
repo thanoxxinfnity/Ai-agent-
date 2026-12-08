@@ -684,26 +684,20 @@ internal sealed class ChatRow(val key: String) {
     }
 }
 
-/** A run of finished steps as one line; tap to see each step (and tap a step for its output). */
+/** A run of finished steps, styled like the Thinking card (same row, same wording family) so it reads as one kind of "working" block, not a separate look. Tap to see each step (and tap a step for its output). */
 @Composable
 private fun ToolGroup(steps: List<MessageEntity>, live: State<Map<String, String>>, onShare: (Attachment) -> Unit, onSave: (Attachment) -> Unit, onPreview: (Attachment) -> Unit, onEdit: (Attachment) -> Unit) {
-    var open by remember(steps.first().id) { mutableStateOf(false) }
+    var open by rememberSaveable(steps.first().id) { mutableStateOf(false) }
     val failed = steps.count { it.isError }
-    val last = Tools.label(steps.last().toolName.orEmpty())
-    Column(Modifier.fillMaxWidth().testTag("step-group")) {
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, A.border, RoundedCornerShape(14.dp)).clickable { open = !open }.padding(horizontal = 14.dp, vertical = 11.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AIcon(R.drawable.ic_terminal, tint = A.accent, size = 18.dp)
+    val label = if (failed > 0) "Worked through ${steps.size} steps, $failed failed" else "Worked through ${steps.size} steps"
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, A.border, RoundedCornerShape(14.dp)).testTag("step-group")) {
+        Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+            AIcon(R.drawable.ic_brain, tint = if (failed > 0) A.danger else A.dim, size = 16.dp)
             Spacer(Modifier.width(10.dp))
-            Column(Modifier.weight(1f)) {
-                Text("${steps.size} steps" + if (failed > 0) ", $failed failed" else ", all done", color = A.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                Text("Last: $last", color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            AIcon(if (open) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right, tint = A.dim, size = 16.dp)
+            Text(label, color = A.dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+            AIcon(R.drawable.ic_chevron_down, tint = A.dim, size = 14.dp, modifier = Modifier.rotate(if (open) 180f else 0f))
         }
-        if (open) Column(Modifier.padding(top = 8.dp, start = 10.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (open) Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             steps.forEach { ToolStep(it, live, onShare, onSave, onPreview, onEdit) }
         }
     }

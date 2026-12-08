@@ -13,6 +13,7 @@ import com.aura.agent.data.MessageEntity
 import com.aura.agent.net.Gateway
 import com.aura.agent.net.GatewayException
 import kotlinx.coroutines.sync.withLock
+import java.util.concurrent.TimeUnit
 
 /**
  * Sends a chat message to the user's Cloud Agent Gateway and brings the answer back, without any background service or polling loop:
@@ -108,10 +109,14 @@ class CloudTasks(private val app: App) {
         }
     }
 
-    /** Every chat that is waiting (called when the app opens and by WorkManager). Returns true when some message still has not reached the gateway. */
+    /**
+     * Every chat that is waiting (called when the app opens and by WorkManager). Returns true while any task is still unresolved,
+     * so WorkManager keeps rescheduling itself (with backoff) until the gateway actually finishes or fails a long task, instead of
+     * giving up after a single check while the task is still "processing" in the cloud.
+     */
     suspend fun resumeAll(): Boolean {
         for (row in dao.gatewayPending()) poll(row.chatId)
-        return dao.gatewayPending().any { it.toolCallId == null }
+        return dao.gatewayPending().isNotEmpty()
     }
 
     /** Stop waiting for this chat's answer (the server forgets the task on its own schedule). */
@@ -250,10 +255,17 @@ class CloudTasks(private val app: App) {
             cm.getNetworkCapabilities(cm.activeNetwork)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
         }.getOrDefault(true)
 
-        /** One work request that waits for any network, then sends or fetches everything pending. No service, no loop. */
+        /**
+         * One work request that waits for any network, then sends or fetches everything pending. No service, no loop.
+         * A long cloud task (many tool-call rounds) can take minutes: a task still "running" makes doWork() retry, and WorkManager's
+         * default retry backoff is exponential (30s, 60s, 120s, ...), so the phone can go many minutes between checks once the screen
+         * is off and the 2s foreground poll has stopped. A short, constant backoff keeps background checks frequent regardless of
+         * how long the task runs, so the answer (or notification) shows up soon after the gateway actually finishes.
+         */
         fun scheduleWake(ctx: Context) {
             runCatching {
-                val req = OneTimeWorkRequestBuilder<GatewayWorker>().setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+                val req = OneTimeWorkRequestBuilder<GatewayWorker>().setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
+                    .setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.SECONDS).build()
                 WorkManager.getInstance(ctx).enqueueUniqueWork("aura-gateway", ExistingWorkPolicy.KEEP, req)
             }
         }

@@ -215,6 +215,18 @@ class CloudTasksTest {
         g.server.shutdown()
     }
 
+    @Test fun resumeAll_keeps_asking_to_be_woken_while_a_long_task_is_still_running() {
+        val g = FakeGateway().start(); app.extras.setGatewayUrl(g.url)
+        val id = chat(); runBlocking { app.cloud.submit(id) }
+        g.status = "running"
+        assertTrue("a task still processing in the cloud must keep WorkManager retrying, not give up after one check", runBlocking { app.cloud.resumeAll() })
+        assertEquals(CloudTasks.PROCESSING, row(id)!!.content)
+        g.status = "completed"; g.result = "finally done"
+        assertFalse(runBlocking { app.cloud.resumeAll() })
+        assertEquals("finally done", msgs(id).last().content)
+        g.server.shutdown()
+    }
+
     @Test fun the_search_and_browser_addresses_come_from_the_settings_fields_only() {
         val g = FakeGateway().start(); app.extras.setGatewayUrl(g.url)
         app.extras.setSearch("", ""); app.extras.setCloudMcpUrl("")
