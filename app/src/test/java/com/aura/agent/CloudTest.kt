@@ -191,4 +191,15 @@ class CloudTest {
         assertTrue("the phone never called the provider itself", log.none { it.contains("/v1/chat/completions") })
         app.extras.setViaTerminal(false)
     }
+
+    @Test fun a_deny_rule_blocks_the_tool_call_before_anything_runs() {
+        val s = server()
+        val app = setup(s, "ghp_x")
+        app.extras.setToolRules("[{\"tool\":\"cloud_exec\",\"match\":\"echo\",\"action\":\"deny\",\"reason\":\"no echo today\"}]")
+        val msgs = runChat(app)
+        app.extras.setToolRules("")
+        val tool = msgs.first { it.role == "tool" }
+        assertTrue(tool.content, tool.content.contains("DENIED by your rule") && tool.content.contains("no echo today"))
+        assertTrue("nothing reached the codespace", log.none { it.contains("/cs/exec") })
+    }
 }

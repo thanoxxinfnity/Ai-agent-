@@ -171,6 +171,11 @@ object Tools {
         }
         if (ctx.readOnly && name !in ToolsPro.READ_ONLY) return "ERROR: workers are read-only and cannot use $name."
         if (ctx.plan && name !in PLAN_ALLOWED) return "ERROR: PLAN MODE is on: nothing may be changed yet. Use read and research tools only, then present your plan and ask the user to approve it. ($name is not allowed until the plan is approved.)"
+        ToolRules.verdict(ToolRules.parse(ctx.app.extras.toolRules.value).rules, name, argsJson)?.let { v ->
+            val why = v.reason.ifBlank { "one of your tool rules" }
+            if (v.action == "deny") return "DENIED by your rule ($why). Do not retry this; choose another way or tell the user what is blocked."
+            if (v.action == "ask" && (ctx.readOnly || !ctx.approve("Your rule asks first: $name", "$why\n" + argsJson.take(500)))) return "DENIED: the user did not approve this call ($why). Do not retry it."
+        }
         if (name in ToolsPro.NAMES) return ToolsPro.run(ctx, name, a)
         if (name in ToolsVercel.NAMES) return ToolsVercel.run(ctx, name, a)
         if (name in ToolsMemory.NAMES) return ToolsMemory.run(ctx, name, a)

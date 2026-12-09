@@ -495,6 +495,7 @@ fun SettingsScreen(vm: MainVM) {
             item { Section(stringResource(R.string.sec_mcp)) { McpEntry(vm) } }
             item { Section(stringResource(R.string.sec_folders)) { FoldersSection(vm) } }
             item { Section(stringResource(R.string.sec_answers)) { LongAnswersSection(vm) } }
+            item { Section("Tool rules") { ToolRulesSection(vm) } }
             item { Section(stringResource(R.string.sec_memory)) { MemoryEntry(vm) } }
             item { Section(stringResource(R.string.sec_dictation)) { DictationSection(vm) } }
             item { Section(stringResource(R.string.sec_voice)) { VoiceSection(vm) } }

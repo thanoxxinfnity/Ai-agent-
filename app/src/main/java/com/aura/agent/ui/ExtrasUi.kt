@@ -65,6 +65,23 @@ fun LongAnswersSection(vm: MainVM) {
     }
 }
 
+@Composable
+fun ToolRulesSection(vm: MainVM) {
+    val saved by vm.extras.toolRules.collectAsState()
+    var text by remember(saved) { mutableStateOf(saved) }
+    var note by remember { mutableStateOf("") }
+    var bad by remember { mutableStateOf(false) }
+    Text("Apne rules, bina AI ke: har tool call se pehle check hote hain. action \"deny\" = call block ho jati hai aur AI ko wajah batayi jati hai; \"ask\" = guardrails off hon tab bhi aapse poochta hai. \"tool\" tool ke naam ka regex hai, \"match\" (optional) arguments par regex. Pehla matching rule jeetta hai. Example: [{\"tool\":\"cloud_exec\",\"match\":\"rm -rf|--force\",\"action\":\"deny\",\"reason\":\"destructive\"}]", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 8.dp, start = 2.dp))
+    Field("Tool rules (JSON)", text, { text = it; note = "" }, placeholder = "[]", singleLine = false, minLines = 4, mono = true, tag = "tool-rules")
+    if (note.isNotBlank()) Text(note, color = if (bad) A.danger else A.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp).testTag("tool-rules-note"))
+    Spacer(Modifier.height(8.dp))
+    PillButton("Save rules", {
+        val r = com.aura.agent.agent.ToolRules.parse(text)
+        if (r.error != null) { bad = true; note = r.error }
+        else { vm.extras.setToolRules(text); bad = false; note = if (r.rules.isEmpty()) "No rules: every tool works as before." else "Saved ${r.rules.size} rule(s). They apply to the next tool call." }
+    }, modifier = Modifier.testTag("tool-rules-save"))
+}
+
 // ------------------------------------------------------------------ free providers
 
 @Composable
