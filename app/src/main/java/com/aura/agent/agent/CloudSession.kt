@@ -25,6 +25,8 @@ class CloudSession(
     private val pollMs: Long = 5000,
     /** the user's own tunnel to a machine already running the app's exec_server.py; when non-blank, GitHub Codespaces is skipped entirely */
     private val sandboxUrlProvider: () -> String = { "" },
+    /** optional username/password the sandbox itself checks (HTTP Basic), so a guessed tunnel URL cannot run commands on it */
+    private val sandboxAuthProvider: () -> Pair<String, String>? = { null },
 ) {
     private var cs: Codespaces? = null
     private var name: String? = null
@@ -53,7 +55,7 @@ class CloudSession(
             val cl = if (sandbox.isNotEmpty()) {
                 // the user already has a machine running: just connect, no GitHub Codespace to provision or own
                 progress("Connecting to your sandbox...")
-                val c = CloudClient(sandbox, patProvider()?.trim().orEmpty())
+                val c = CloudClient(sandbox, patProvider()?.trim().orEmpty(), sandboxAuthProvider())
                 Codespaces("", api, portUrl, pollMs).waitHealthy(c, onStatus = progress)
                 ownSandbox = true
                 name = "sandbox"

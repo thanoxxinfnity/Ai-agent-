@@ -130,6 +130,16 @@ class Extras(ctx: Context) {
     val sandboxUrl: StateFlow<String> = _sandbox.asStateFlow()
     fun setSandboxUrl(u: String) { _sandbox.value = u.trim().trimEnd('/'); prefs.edit().putString("sandboxUrl", _sandbox.value).apply() }
 
+    // ---- an optional username/password for the sandbox above (HTTP Basic), so a guessed tunnel URL cannot run commands on it; encrypted on this phone like every other secret here ----
+    private val _sandboxUser = MutableStateFlow(prefs.getString("sandboxUser", "") ?: "")
+    val sandboxUser: StateFlow<String> = _sandboxUser.asStateFlow()
+    private val _sandboxPass = MutableStateFlow(prefs.getString("sandboxPass", "") ?: "")
+    val sandboxPass: StateFlow<String> = _sandboxPass.asStateFlow()
+    fun setSandboxAuth(user: String, pass: String) {
+        _sandboxUser.value = user.trim(); _sandboxPass.value = pass
+        prefs.edit().putString("sandboxUser", _sandboxUser.value).putString("sandboxPass", _sandboxPass.value).apply()
+    }
+
     // ---- image generators ----
     private val _images = MutableStateFlow(runCatching { AppJson.decodeFromString<List<ImageEndpoint>>(prefs.getString("imageEndpoints", "[]") ?: "[]") }.getOrDefault(emptyList()))
     val imageEndpoints: StateFlow<List<ImageEndpoint>> = _images.asStateFlow()

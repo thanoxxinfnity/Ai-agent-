@@ -17,9 +17,13 @@ class ExecResult(val exit: Int, val stdout: String, val stderr: String) {
     }
 }
 
-/** Talks to the exec server inside a codespace through its private forwarded port. GitHub authenticates the PAT header. */
-class CloudClient(private val base: String, private val pat: String) {
-    private fun req(path: String) = Request.Builder().url(base.trimEnd('/') + path).header("X-Github-Token", pat)
+/** Talks to the exec server inside a codespace through its private forwarded port, or a user's own tunnelled sandbox. GitHub authenticates
+ * the PAT header for a codespace; a sandbox the user runs themselves can instead require a username and password (HTTP Basic). */
+class CloudClient(private val base: String, private val pat: String, private val basicAuth: Pair<String, String>? = null) {
+    private fun req(path: String): Request.Builder {
+        val b = Request.Builder().url(base.trimEnd('/') + path).header("X-Github-Token", pat)
+        return basicAuth?.let { (u, p) -> b.header("Authorization", okhttp3.Credentials.basic(u, p)) } ?: b
+    }
 
     private fun client(readSeconds: Long) = Http.client.newBuilder().readTimeout(readSeconds, TimeUnit.SECONDS).build()
 

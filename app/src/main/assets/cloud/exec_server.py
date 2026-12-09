@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
-"""Aura exec server. Runs inside a GitHub Codespace on a private forwarded port (GitHub authenticates
-every request), so it needs no secret of its own. VERSION is compared by the app to decide on updates."""
-VERSION = "2"
+"""Aura exec server. Inside a GitHub Codespace this runs on a private forwarded port (GitHub authenticates every
+request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
+instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
+the app to decide on updates."""
+VERSION = "3"
 
-import base64, json, os, subprocess, sys, threading, time
+import base64, hmac, json, os, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
 PORT = int(os.environ.get("AURA_PORT", "8787"))
+AURA_USER = os.environ.get("AURA_USER", "")
+AURA_PASS = os.environ.get("AURA_PASS", "")
 HOME = os.path.expanduser("~")
 OUT = os.path.join(HOME, "aura-out")
 os.makedirs(OUT, exist_ok=True)
@@ -131,11 +135,34 @@ class H(BaseHTTPRequestHandler):
         n = int(self.headers.get("Content-Length") or 0)
         return self.rfile.read(n) if n else b""
 
+    def _authorized(self):
+        if not AURA_USER:
+            return True
+        hdr = self.headers.get("Authorization") or ""
+        if not hdr.startswith("Basic "):
+            return False
+        try:
+            user, _, pw = base64.b64decode(hdr[6:]).decode().partition(":")
+        except Exception:
+            return False
+        return hmac.compare_digest(user, AURA_USER) and hmac.compare_digest(pw, AURA_PASS)
+
     def _path(self, q):
         p = (q.get("path") or [""])[0]
         return os.path.abspath(os.path.expanduser(p))
 
+    def _reject(self):
+        self.send_response(401)
+        self.send_header("WWW-Authenticate", 'Basic realm="aura-sandbox"')
+        body = json.dumps({"error": "unauthorized"}).encode()
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
     def do_GET(self):
+        if not self._authorized():
+            return self._reject()
         u = urlparse(self.path)
         q = parse_qs(u.query)
         try:
@@ -154,6 +181,9 @@ class H(BaseHTTPRequestHandler):
             self._send(500, {"error": str(e)})
 
     def do_PUT(self):
+        body = self._body()  # read it off the socket before any early return, so a kept-alive connection stays in sync
+        if not self._authorized():
+            return self._reject()
         u = urlparse(self.path)
         q = parse_qs(u.query)
         try:
@@ -161,7 +191,7 @@ class H(BaseHTTPRequestHandler):
                 p = self._path(q)
                 os.makedirs(os.path.dirname(p), exist_ok=True)
                 with open(p, "wb") as f:
-                    f.write(self._body())
+                    f.write(body)
                 return self._send(200, {"ok": True, "path": p})
             self._send(404, {"error": "not found"})
         except Exception as e:
@@ -201,9 +231,12 @@ class H(BaseHTTPRequestHandler):
         self.wfile.flush()
 
     def do_POST(self):
+        body = self._body()  # read it off the socket before any early return, so a kept-alive connection stays in sync
+        if not self._authorized():
+            return self._reject()
         u = urlparse(self.path)
         try:
-            data = json.loads(self._body() or b"{}")
+            data = json.loads(body or b"{}")
             if u.path == "/exec_stream":
                 return self._stream(data)
             if u.path == "/exec":

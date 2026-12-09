@@ -662,11 +662,15 @@ fun CloudServicesSection(vm: MainVM) {
     val savedHeaders by vm.extras.searchHeaders.collectAsState()
     val savedMcp by vm.extras.cloudMcpUrl.collectAsState()
     val savedSandbox by vm.extras.sandboxUrl.collectAsState()
+    val savedSandboxUser by vm.extras.sandboxUser.collectAsState()
+    val savedSandboxPass by vm.extras.sandboxPass.collectAsState()
     var gw by remember(savedGw) { mutableStateOf(savedGw) }
     var search by remember(savedSearch) { mutableStateOf(savedSearch) }
     var headers by remember(savedHeaders) { mutableStateOf(savedHeaders) }
     var mcp by remember(savedMcp) { mutableStateOf(savedMcp) }
     var sandbox by remember(savedSandbox) { mutableStateOf(savedSandbox) }
+    var sandboxUser by remember(savedSandboxUser) { mutableStateOf(savedSandboxUser) }
+    var sandboxPass by remember(savedSandboxPass) { mutableStateOf(savedSandboxPass) }
     var note by remember { mutableStateOf("") }
     var bad by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -680,7 +684,9 @@ fun CloudServicesSection(vm: MainVM) {
         Field("Cloud Browser MCP URL", mcp, { mcp = it; note = "" }, placeholder = "https://your-browser-mcp.workers.dev/sse", mono = true, tag = "mcp-url")
         Text("The search service must answer JSON with a list of results (title, url, snippet). Use {q} where the words go, or leave it out and q= is added.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
         Field("Apna Sandbox (tunnel URL)", sandbox, { sandbox = it; note = "" }, placeholder = "https://your-tunnel.example.com", mono = true, tag = "sandbox-url")
-        Text("Agar aapke paas apna server/VPS hai: usme app/src/main/assets/cloud/exec_server.py chalao aur use ngrok/cloudflared se tunnel karke uska https address yahan daalo. Isse GitHub Codespace banane ki zaroorat nahi padegi, cloud_* tools seedha isi se kaam karenge. Khali chhodne par Aura pehle jaisa GitHub Codespace use karega.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+        Field("Sandbox username (optional)", sandboxUser, { sandboxUser = it; note = "" }, placeholder = "username", mono = true, tag = "sandbox-user")
+        Field("Sandbox password (optional)", sandboxPass, { sandboxPass = it; note = "" }, placeholder = "password", secret = true, mono = true, tag = "sandbox-pass")
+        Text("Agar aapke paas apna server/VPS hai: usme app/src/main/assets/cloud/exec_server.py chalao aur use ngrok/cloudflared se tunnel karke uska https address yahan daalo. Isse GitHub Codespace banane ki zaroorat nahi padegi, cloud_* tools seedha isi se kaam karenge. Username/password daalne par (AURA_USER/AURA_PASS env var exec server ko dene honge) koi aur tunnel URL guess karke use access nahi kar paayega. Dono is phone par encrypted rehte hain. Khali chhodne par Aura pehle jaisa GitHub Codespace use karega.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
         if (note.isNotBlank()) Text(note, color = if (bad) A.danger else A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("cloud-note"))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PillButton(if (busy) "Testing..." else "Test search", {
@@ -709,7 +715,7 @@ fun CloudServicesSection(vm: MainVM) {
                     ?: headerProblem
                 if (problem != null) { bad = true; note = problem }
                 else {
-                    vm.extras.setGatewayUrl(gw); vm.extras.setSearch(search, headers); vm.extras.setCloudMcpUrl(mcp); vm.extras.setSandboxUrl(sandbox)
+                    vm.extras.setGatewayUrl(gw); vm.extras.setSearch(search, headers); vm.extras.setCloudMcpUrl(mcp); vm.extras.setSandboxUrl(sandbox); vm.extras.setSandboxAuth(sandboxUser, sandboxPass)
                     bad = false
                     note = if (gw.isBlank()) "Saved. Messages go to the provider directly." else "Saved. New messages now go through your gateway."
                 }

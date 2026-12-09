@@ -132,6 +132,23 @@ class CloudTest {
         assertTrue(log.none { it.contains("codespaces") })
     }
 
+    @Test fun a_sandbox_with_a_username_and_password_sends_them_as_http_basic_and_rejects_without_it() = runBlocking {
+        val s = MockWebServer()
+        var authHeader: String? = null
+        s.dispatcher = object : Dispatcher() {
+            override fun dispatch(r: RecordedRequest): MockResponse {
+                authHeader = r.getHeader("Authorization")
+                return if (authHeader == okhttp3.Credentials.basic("sam", "s3cret")) json("{\"ok\":true}") else MockResponse().setResponseCode(401)
+            }
+        }
+        s.start()
+        val unauthed = com.aura.agent.net.CloudClient(s.url("/").toString(), "")
+        assertFalse("wrong/no credentials must be refused", unauthed.health())
+        val authed = com.aura.agent.net.CloudClient(s.url("/").toString(), "", "sam" to "s3cret")
+        assertTrue("matching username/password must be accepted", authed.health())
+        s.shutdown()
+    }
+
     @Test fun a_sandbox_url_connects_directly_and_never_touches_github_codespaces() {
         val s = server()
         val app = setup(s, null) // no codespace PAT at all: the sandbox is the user's own machine, not GitHub's
