@@ -41,6 +41,10 @@ class PromptQualityTest {
         assertTrue(com.aura.agent.agent.AgentRunner.LONG_ANSWERS.contains("thorough") && com.aura.agent.agent.AgentRunner.LONG_ANSWERS.contains("several developed paragraphs"))
     }
 
+    @Test fun a_question_about_capability_is_answered_in_words_not_by_running_a_tool() {
+        assertTrue("asking whether something can be done must not be treated as a task to run", sys.contains("A question is not a task") && sys.contains("Answer from what you already know"))
+    }
+
     @Test fun the_prompt_teaches_terminal_mcp_and_phone_folders() {
         assertTrue(sys.contains("Terminal playbook") && sys.contains("fresh bash") && sys.contains("nohup") && sys.contains("never repeat the same failing command"))
         assertTrue(sys.contains("mcp__server__tool") && sys.contains("mcp_search") && sys.contains("never ask for it in chat"))
