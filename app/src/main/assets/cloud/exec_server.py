@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "3"
+VERSION = "4"
 
 import base64, hmac, json, os, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -17,6 +17,67 @@ OUT = os.path.join(HOME, "aura-out")
 os.makedirs(OUT, exist_ok=True)
 MCP_CMD = os.environ.get("AURA_MCP_CMD", "npx -y @playwright/mcp@latest --headless --no-sandbox")
 MAX_OUT = 20000
+MAX_JOB_BUF = 5_000_000
+JOB_TTL_SEC = 3600
+
+# Background jobs (started by /exec_start): each runs in its own thread, detached from whichever HTTP
+# connection started it, so a long command keeps running on this machine even if the phone's own network
+# drops or the request is never read back. /exec_poll fetches whatever output has landed since, and
+# still works once the phone reconnects, however long that takes - the job does not care if anyone is listening.
+JOBS = {}
+JOBS_LOCK = threading.Lock()
+
+
+def _gc_jobs_locked():
+    now = time.time()
+    for jid in list(JOBS):
+        j = JOBS[jid]
+        if j["done"] and j["finished_at"] and now - j["finished_at"] > JOB_TTL_SEC:
+            del JOBS[jid]
+
+
+def _run_job(job_id, data):
+    job = JOBS[job_id]
+    code = 1
+    try:
+        proc = subprocess.Popen(data["cmd"], shell=True, executable="/bin/bash", cwd=data.get("cwd") or os.getcwd(),
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=child_env(data))
+        with JOBS_LOCK:
+            job["proc"] = proc
+        killed = []
+        timer = threading.Timer(int(data.get("timeout") or 300), lambda: (killed.append(1), proc.kill()))
+        timer.start()
+        try:
+            while True:
+                buf = os.read(proc.stdout.fileno(), 4096)
+                if not buf:
+                    break
+                with JOBS_LOCK:
+                    if len(job["buf"]) < MAX_JOB_BUF:
+                        job["buf"].extend(buf)
+            code = proc.wait()
+        finally:
+            timer.cancel()
+        if killed:
+            with JOBS_LOCK:
+                job["buf"].extend(b"\n[timed out]\n")
+            code = 124
+    except Exception as e:
+        with JOBS_LOCK:
+            job["buf"].extend(("\n[server error: %s]\n" % e).encode())
+    with JOBS_LOCK:
+        job["exit"] = code
+        job["done"] = True
+        job["finished_at"] = time.time()
+
+
+def _start_job(data):
+    job_id = "%d-%d" % (int(time.time() * 1000), threading.get_ident())
+    with JOBS_LOCK:
+        _gc_jobs_locked()
+        JOBS[job_id] = {"buf": bytearray(), "done": False, "exit": None, "proc": None, "finished_at": None}
+    threading.Thread(target=_run_job, args=(job_id, data), daemon=True).start()
+    return job_id
 
 
 def tail(s):
@@ -176,6 +237,16 @@ class H(BaseHTTPRequestHandler):
                     return self._send(200, f.read(), "application/octet-stream")
             if u.path == "/mcp/tools":
                 return self._send(200, MCP.tools())
+            if u.path == "/exec_poll":
+                job_id = (q.get("job") or [""])[0]
+                offset = int((q.get("offset") or ["0"])[0])
+                with JOBS_LOCK:
+                    job = JOBS.get(job_id)
+                    if job is None:
+                        return self._send(404, {"error": "unknown job (the server may have restarted)"})
+                    chunk = bytes(job["buf"][offset:])
+                    return self._send(200, {"done": job["done"], "exit": job["exit"],
+                                            "offset": offset + len(chunk), "output": chunk.decode("utf-8", "replace")})
             self._send(404, {"error": "not found"})
         except Exception as e:
             self._send(500, {"error": str(e)})
@@ -237,6 +308,8 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         try:
             data = json.loads(body or b"{}")
+            if u.path == "/exec_start":
+                return self._send(200, {"job_id": _start_job(data)})
             if u.path == "/exec_stream":
                 return self._stream(data)
             if u.path == "/exec":

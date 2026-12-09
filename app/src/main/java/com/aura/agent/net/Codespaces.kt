@@ -58,8 +58,80 @@ class CloudClient(private val base: String, private val pat: String, private val
         )
     }
 
-    /** Runs a command and reports output as it is produced. Falls back to [exec] against an older server. */
+    private class JobGone : Exception("job unknown; the server may have restarted")
+    private class PollResult(val done: Boolean, val exit: Int?, val offset: Int, val output: String)
+
+    private suspend fun execStart(cmd: String, timeoutSec: Int, cwd: String?, env: Map<String, String>): String =
+        json("/exec_start", body(cmd, timeoutSec, cwd, env), 30).jsonObject["job_id"]!!.jsonPrimitive.content
+
+    private suspend fun execPoll(jobId: String, offset: Int): PollResult = withContext(Dispatchers.IO) {
+        val enc = java.net.URLEncoder.encode(jobId, "UTF-8")
+        client(60).newCall(req("/exec_poll?job=$enc&offset=$offset").get().build()).execute().use { r ->
+            if (r.code == 404) throw JobGone()
+            val t = r.body?.string().orEmpty()
+            if (!r.isSuccessful) throw LlmError("Cloud ${r.code}: ${t.take(300)}")
+            val o = AppJsonLenient.parseToJsonElement(t).jsonObject
+            PollResult(o["done"]?.jsonPrimitive?.booleanOrNull == true, o["exit"]?.jsonPrimitive?.intOrNull, o["offset"]?.jsonPrimitive?.intOrNull ?: offset, o["output"]?.jsonPrimitive?.contentOrNull.orEmpty())
+        }
+    }
+
+    /**
+     * Runs a command as a job on the server (codespace or the user's own sandbox) and reports output as it is produced.
+     * The job runs in its own thread on the server, detached from this connection, so it keeps going - and finishes -
+     * even if the phone's own network or hotspot drops for a while; this just keeps asking "is it done yet" and quietly
+     * retries on a network error instead of failing the whole command. Falls back to the older streaming/one-shot
+     * endpoints against a server that predates job polling.
+     */
     suspend fun execStream(cmd: String, timeoutSec: Int = 300, cwd: String? = null, env: Map<String, String> = emptyMap(), onChunk: (String) -> Unit): ExecResult =
+        withContext(Dispatchers.IO) {
+            val jobId = try {
+                execStart(cmd, timeoutSec, cwd, env)
+            } catch (e: LlmError) {
+                if (e.message?.startsWith("Cloud 404") == true) return@withContext execStreamLegacy(cmd, timeoutSec, cwd, env, onChunk)
+                throw e
+            }
+            val full = StringBuilder()
+            var pending = StringBuilder()
+            var offset = 0
+            var netFails = 0
+            val deadline = System.currentTimeMillis() + (timeoutSec + 60) * 1000L
+            while (true) {
+                val poll = try {
+                    execPoll(jobId, offset)
+                } catch (e: JobGone) {
+                    throw LlmError("The sandbox lost track of this job (it probably restarted). It may or may not have finished; try the command again.")
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // a network blip on the phone's side, not a failure of the job itself: it keeps running on the
+                    // server regardless, so just keep asking instead of losing the whole command over it
+                    netFails++
+                    if (System.currentTimeMillis() > deadline) throw LlmError("Lost the connection to the sandbox and could not reconnect in time: ${e.message}")
+                    delay(minOf(2000L * netFails, 15_000L)); continue
+                }
+                netFails = 0
+                if (poll.output.isNotEmpty()) {
+                    offset = poll.offset
+                    // mask first, then hold back only a tail that could still be the start of the token
+                    val masked = mask(pending.toString() + poll.output)
+                    var keep = 0
+                    for (k in minOf(masked.length, pat.length - 1) downTo 1) {
+                        if (pat.startsWith(masked.substring(masked.length - k))) { keep = k; break }
+                    }
+                    val safe = masked.substring(0, masked.length - keep)
+                    pending = StringBuilder(masked.substring(masked.length - keep))
+                    if (safe.isNotEmpty()) { full.append(safe); onChunk(safe) }
+                }
+                if (poll.done) {
+                    if (pending.isNotEmpty()) { val m = mask(pending.toString()); full.append(m); onChunk(m) }
+                    return@withContext ExecResult(poll.exit ?: -1, full.toString(), "")
+                }
+                delay(700)
+            }
+            @Suppress("UNREACHABLE_CODE") ExecResult(-1, "", "")
+        }
+
+    private suspend fun execStreamLegacy(cmd: String, timeoutSec: Int, cwd: String?, env: Map<String, String>, onChunk: (String) -> Unit): ExecResult =
         withContext(Dispatchers.IO) {
             val req = req("/exec_stream").post(body(cmd, timeoutSec, cwd, env).toString().toRequestBody(Http.JSON)).build()
             val call = client(timeoutSec + 30L).newCall(req)
@@ -79,7 +151,6 @@ class CloudClient(private val base: String, private val pat: String, private val
                         val line = src.readUtf8Line() ?: break
                         val o = runCatching { AppJsonLenient.parseToJsonElement(line) as? JsonObject }.getOrNull() ?: continue
                         o["o"]?.jsonPrimitive?.contentOrNull?.let { chunk ->
-                            // mask first, then hold back only a tail that could still be the start of the token
                             val masked = mask(pending.toString() + chunk)
                             var keep = 0
                             for (k in minOf(masked.length, pat.length - 1) downTo 1) {
