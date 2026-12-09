@@ -9,6 +9,8 @@ import java.io.IOException
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.ResponseBody.Companion.toResponseBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -284,6 +286,7 @@ object Llm {
         think: com.aura.agent.agent.ThinkMode? = null,
         onThinking: (String) -> Unit = {},
         onThinkSig: (String) -> Unit = {},
+        terminal: (suspend () -> CloudClient?)? = null,
     ): List<ToolCall> = withContext(Dispatchers.IO) {
         ModelGuard.reason(p, model)?.let { throw LlmError(ModelGuard.warning(p, model, it), 400) }
         var fmt = learnedWire[wireKey(p)]?.takeIf { it == WireBodies.CHAT || it == WireBodies.RESPONSES } ?: WireBodies.detect(p)
@@ -320,7 +323,10 @@ object Llm {
             val handle = job.invokeOnCompletion { if (it != null) call.cancel() }
             var waitMs = -1L
             try {
-                result = call.execute().use { resp ->
+                // when the user turned on "AI calls through the terminal", the sandbox/codespace makes the call; no terminal reachable means a normal direct call
+                val term = if (terminal != null) try { terminal() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } else null
+                val response = if (term != null) viaTerminal(term, req) else call.execute()
+                result = response.use { resp ->
                     if (!resp.isSuccessful) {
                         val code = resp.code
                         val errBody = resp.body?.string().orEmpty()
@@ -357,6 +363,36 @@ object Llm {
             }
         }
         result
+    }
+
+    private fun curlQuote(v: String) = "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ") + "\""
+
+    /**
+     * Makes the provider call with curl inside the user's sandbox/codespace and hands back the answer as a normal response.
+     * The request (with its key) goes in two temporary files there, curl runs as a detached job that survives a dropped phone
+     * connection, and both files and the job are deleted as soon as the answer has been read.
+     */
+    private suspend fun viaTerminal(c: CloudClient, req: Request): okhttp3.Response {
+        val id = java.util.UUID.randomUUID().toString().take(12)
+        val cfg = "/tmp/aura-$id.cfg"; val data = "/tmp/aura-$id.json"
+        val body = okio.Buffer().also { req.body?.writeTo(it) }.readByteArray()
+        val config = buildString {
+            append("url = ").append(curlQuote(req.url.toString())).append('\n')
+            for ((n, v) in req.headers) append("header = ").append(curlQuote("$n: $v")).append('\n')
+        }
+        c.upload(data, body); c.upload(cfg, config.toByteArray())
+        val mark = "__AURA_HTTP__"
+        val cmd = "trap 'rm -f $cfg $data' EXIT; curl -sS --max-time 900 -X POST -K $cfg --data-binary @$data -w '\\n$mark%{http_code} %{content_type}'"
+        val r = try { c.execStream(cmd, 960, null, emptyMap()) {} } finally { /* the trap already removed both files */ }
+        val out = r.stdout
+        val at = out.lastIndexOf(mark)
+        if (at < 0) throw IOException("The terminal could not reach the provider: " + out.take(300).trim())
+        val tail = out.substring(at + mark.length).trim()
+        val code = tail.substringBefore(' ').toIntOrNull() ?: throw IOException("The terminal got no HTTP answer from the provider")
+        val ct = tail.substringAfter(' ', "application/json").ifBlank { "application/json" }
+        return okhttp3.Response.Builder().request(req).protocol(okhttp3.Protocol.HTTP_1_1).code(code).message("via terminal")
+            .header("Content-Type", ct)
+            .body(out.substring(0, at).trimEnd('\n').toResponseBody(ct.toMediaTypeOrNull())).build()
     }
 
     /** Seconds the provider asks us to wait ("retry in 17.2s", "retryDelay":"17s"). */

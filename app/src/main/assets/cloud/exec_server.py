@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "4"
+VERSION = "5"
 
 import base64, hmac, json, os, subprocess, sys, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -308,6 +308,10 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         try:
             data = json.loads(body or b"{}")
+            if u.path == "/exec_delete":
+                with JOBS_LOCK:
+                    JOBS.pop(str(data.get("job") or ""), None)
+                return self._send(200, {"ok": True})
             if u.path == "/exec_start":
                 return self._send(200, {"job_id": _start_job(data)})
             if u.path == "/exec_stream":

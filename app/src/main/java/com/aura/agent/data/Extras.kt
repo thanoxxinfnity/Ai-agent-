@@ -131,6 +131,11 @@ class Extras(ctx: Context) {
     fun setSandboxUrl(u: String) { _sandbox.value = u.trim().trimEnd('/'); prefs.edit().putString("sandboxUrl", _sandbox.value).apply() }
 
     // ---- an optional username/password for the sandbox above (HTTP Basic), so a guessed tunnel URL cannot run commands on it; encrypted on this phone like every other secret here ----
+    /** when on, AI provider calls are made by curl inside the sandbox/codespace instead of from the phone; stays on until the user turns it off */
+    private val _viaTerminal = MutableStateFlow(prefs.getBoolean("viaTerminal", false))
+    val viaTerminal: StateFlow<Boolean> = _viaTerminal.asStateFlow()
+    fun setViaTerminal(on: Boolean) { _viaTerminal.value = on; prefs.edit().putBoolean("viaTerminal", on).apply() }
+
     private val _sandboxUser = MutableStateFlow(prefs.getString("sandboxUser", "") ?: "")
     val sandboxUser: StateFlow<String> = _sandboxUser.asStateFlow()
     private val _sandboxPass = MutableStateFlow(prefs.getString("sandboxPass", "") ?: "")

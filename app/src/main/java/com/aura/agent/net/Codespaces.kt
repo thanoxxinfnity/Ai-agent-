@@ -123,6 +123,8 @@ class CloudClient(private val base: String, private val pat: String, private val
                     if (safe.isNotEmpty()) { full.append(safe); onChunk(safe) }
                 }
                 if (poll.done) {
+                    // everything is read: the server can forget the job and its output now (best effort, it also expires on its own)
+                    runCatching { json("/exec_delete", buildJsonObject { put("job", jobId) }, 15) }
                     if (pending.isNotEmpty()) { val m = mask(pending.toString()); full.append(m); onChunk(m) }
                     return@withContext ExecResult(poll.exit ?: -1, full.toString(), "")
                 }

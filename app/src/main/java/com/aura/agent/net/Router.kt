@@ -57,6 +57,8 @@ object LlmRouter {
         /** the model's reasoning as it streams, and Claude's signature for it */
         val onThinking: (String) -> Unit = {},
         val onThinkSig: (String) -> Unit = {},
+        /** the user's sandbox/codespace client when AI calls should run through its terminal; null (or a throw) means call the provider directly */
+        val terminal: (suspend () -> CloudClient?)? = null,
     )
 
     private fun switchable(e: LlmError) = e.code == 0 || e.code in setOf(401, 403, 408, 429) || e.code in 500..599
@@ -90,7 +92,7 @@ object LlmRouter {
         if (!auto) cands[0].let { (p, m) -> ModelGuard.reason(p, m)?.let { throw LlmError(ModelGuard.warning(p, m, it), 400) } }
         // a chosen backup provider: the same switching as Auto mode, but only between the primary and its backup
         if (!auto) store.fallbackFor(cands[0].first)?.let { cands = cands + it }
-        if (!auto && cands.size == 1) return Llm.stream(cands[0].first, cands[0].second, system, msgs, tools, onText, 3, hooks.onWait, effort, hooks.onUsage, { hooks.onTokens(cands[0].first, cands[0].second, it) }, think, hooks.onThinking, hooks.onThinkSig)
+        if (!auto && cands.size == 1) return Llm.stream(cands[0].first, cands[0].second, system, msgs, tools, onText, 3, hooks.onWait, effort, hooks.onUsage, { hooks.onTokens(cands[0].first, cands[0].second, it) }, think, hooks.onThinking, hooks.onThinkSig, hooks.terminal)
 
         val ready = cands.filter { Cooldowns.remaining(Cooldowns.key(it.first, it.second)) == 0L }
         val cooling = cands.filter { Cooldowns.remaining(Cooldowns.key(it.first, it.second)) > 0 }.sortedBy { Cooldowns.remaining(Cooldowns.key(it.first, it.second)) }
@@ -104,7 +106,7 @@ object LlmRouter {
             if (rem > 0) for (left in (rem / 1000).toInt().coerceIn(1, 60) downTo 1) { hooks.onWait(left); delay(1000) }
             if (i > 0) hooks.onSwitch("Switched to ${c.second} (${c.first.name}) because ${queue[i - 1].second} $why.")
             try {
-                return Llm.stream(c.first, c.second, system, msgs, tools, { emitted = true; onText(it) }, if (i == queue.lastIndex) 3 else 0, hooks.onWait, effort, hooks.onUsage, { hooks.onTokens(c.first, c.second, it) }, think, hooks.onThinking, hooks.onThinkSig)
+                return Llm.stream(c.first, c.second, system, msgs, tools, { emitted = true; onText(it) }, if (i == queue.lastIndex) 3 else 0, hooks.onWait, effort, hooks.onUsage, { hooks.onTokens(c.first, c.second, it) }, think, hooks.onThinking, hooks.onThinkSig, hooks.terminal)
             } catch (e: LlmError) {
                 if (emitted || !switchable(e)) throw e
                 Cooldowns.mark(key, cooldownMs(e)); lastErr = e; why = "is not available: " + reason(e).removePrefix("it ")

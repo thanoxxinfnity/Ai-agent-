@@ -671,6 +671,7 @@ fun CloudServicesSection(vm: MainVM) {
     var sandbox by remember(savedSandbox) { mutableStateOf(savedSandbox) }
     var sandboxUser by remember(savedSandboxUser) { mutableStateOf(savedSandboxUser) }
     var sandboxPass by remember(savedSandboxPass) { mutableStateOf(savedSandboxPass) }
+    val viaTerminal by vm.extras.viaTerminal.collectAsState()
     var note by remember { mutableStateOf("") }
     var bad by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -687,6 +688,13 @@ fun CloudServicesSection(vm: MainVM) {
         Field("Sandbox username (optional)", sandboxUser, { sandboxUser = it; note = "" }, placeholder = "username", mono = true, tag = "sandbox-user")
         Field("Sandbox password (optional)", sandboxPass, { sandboxPass = it; note = "" }, placeholder = "password", secret = true, mono = true, tag = "sandbox-pass")
         Text("Agar aapke paas apna server/VPS hai: usme app/src/main/assets/cloud/exec_server.py chalao aur use ngrok/cloudflared se tunnel karke uska https address yahan daalo. Isse GitHub Codespace banane ki zaroorat nahi padegi, cloud_* tools seedha isi se kaam karenge. Username/password daalne par (AURA_USER/AURA_PASS env var exec server ko dene honge) koi aur tunnel URL guess karke use access nahi kar paayega. Dono is phone par encrypted rehte hain. Khali chhodne par Aura pehle jaisa GitHub Codespace use karega.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+        CardRow {
+            Column(Modifier.weight(1f)) {
+                Text("AI calls terminal se (Pull APIs on terminal)", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text("On: AI provider ko phone nahi, aapke sandbox/codespace ka terminal (curl) call karta hai. Phone ka network ya hotspot beech mein jaye tab bhi kaam wahi chalta rehta hai, aur jawab milte hi temporary files aur job delete ho jate hain. Ye tab tak on rehta hai jab tak aap khud off na karo. Sandbox/codespace na mile to seedha phone se call hoti hai.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+            AuraSwitch(viaTerminal, "via-terminal") { vm.extras.setViaTerminal(it) }
+        }
         if (note.isNotBlank()) Text(note, color = if (bad) A.danger else A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("cloud-note"))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PillButton(if (busy) "Testing..." else "Test search", {

@@ -79,8 +79,18 @@ class AgentRunner(private val app: App) {
         return true
     }
 
+    /** the cloud session of each running chat, so side calls (chat title, compaction) can use the terminal route too */
+    private val sessions = java.util.concurrent.ConcurrentHashMap<String, CloudSession>()
+
+    private fun terminalHooks(chatId: String) = LlmRouter.Hooks(terminal = {
+        if (!app.extras.viaTerminal.value) null
+        // the title is made just after the run ended: a sandbox has no lifecycle to manage, so a fresh connection is fine; a codespace is already stopped, so call directly
+        else sessions[chatId]?.client() ?: if (app.extras.sandboxUrl.value.isNotBlank()) app.newCloudSession().client() else null
+    })
+
     private suspend fun run(chatId: String) {
         val cloud = app.newCloudSession()
+        sessions[chatId] = cloud
         try {
             runInner(chatId, cloud)
         } catch (e: CancellationException) {
@@ -90,6 +100,7 @@ class AgentRunner(private val app: App) {
             withContext(NonCancellable) { finish(chatId, "Unexpected error: ${e.message ?: e.javaClass.simpleName}") }
         } finally {
             // strict auto-shutdown: always stop the user's codespace, also after errors, crashes and user stop
+            sessions.remove(chatId)
             cloud.stop()
         }
     }
@@ -140,7 +151,7 @@ class AgentRunner(private val app: App) {
                 }
                 maybeCompact(chatId, force = false)
                 stepNo++
-                val calls = generateWithRetry(chatId) { assistantId = it }
+                val calls = generateWithRetry(chatId, cloud) { assistantId = it }
                 if (calls.isEmpty()) {
                     if (needsVerify(state, mode) && cloud.isOpen && !app.extras.planOn(chatId)) {   // only when a codespace is already running: starting one just to check GitHub edits takes minutes
                         state.nudges++
@@ -393,17 +404,17 @@ class AgentRunner(private val app: App) {
         if (state.errorStreak >= ctxMode.streak) throw LlmError("Aura stopped: ${ctxMode.streak} steps in a row failed. Last error: ${result.take(200)}")
     }
 
-    private suspend fun generateWithRetry(chatId: String, onId: (String) -> Unit): List<ToolCall> {
+    private suspend fun generateWithRetry(chatId: String, cloud: CloudSession, onId: (String) -> Unit): List<ToolCall> {
         return try {
-            generate(chatId, onId)
+            generate(chatId, cloud, onId)
         } catch (e: LlmError) {
             if (!Sh.looksLikeContextOverflow(e.message.orEmpty())) throw e
             maybeCompact(chatId, force = true)   // the model said the prompt is too long: compact now and retry once
-            generate(chatId, onId)
+            generate(chatId, cloud, onId)
         }
     }
 
-    private suspend fun generate(chatId: String, onId: (String) -> Unit): List<ToolCall> {
+    private suspend fun generate(chatId: String, cloud: CloudSession, onId: (String) -> Unit): List<ToolCall> {
         status.value = "Thinking"
         runCatching { app.mcp.ensureConnected() }   // brings the MCP servers the user switched on up; failures only show in Settings
         val llm = toLlm(dao.messagesOnce(chatId))
@@ -430,6 +441,7 @@ class AgentRunner(private val app: App) {
                         if (now - lastThinkEmit > 60) { lastThinkEmit = now; liveThink.update { it + (id to ThinkLive(tsb.toString(), tStart)) } }
                     },
                     onThinkSig = { sig.append(it) },
+                    terminal = { if (app.extras.viaTerminal.value) cloud.client() else null },
                     onTokens = { p, model, t ->
                         // the ledger: tokens always, dollars where the provider lists a price (a model it calls free costs nothing)
                         runCatching { app.extras.addUsage(chatId, t.prompt, t.completion, p.prices[model], t.estimated, free = model in p.free) }
@@ -528,7 +540,7 @@ class AgentRunner(private val app: App) {
             withTimeout(90_000) {
                 LlmRouter.stream(
                     store, "You write precise technical summaries of an AI agent's work.",
-                    listOf(LlmMsg("user", COMPACT_PROMPT + "\n\n" + transcript)), emptyList(),
+                    listOf(LlmMsg("user", COMPACT_PROMPT + "\n\n" + transcript)), emptyList(), terminalHooks(chatId),
                 ) { sb.append(it) }
             }
             sb.toString().trim()
@@ -635,7 +647,7 @@ class AgentRunner(private val app: App) {
         val canAsk = store.current() != null || (store.autoMode.value && store.candidates().isNotEmpty())
         val raw = if (!canAsk) "" else runCatching {
             val sb = StringBuilder()
-            withTimeout(45_000) { LlmRouter.stream(store, TitleMaker.SYSTEM, listOf(LlmMsg("user", TitleMaker.prompt(users, files))), emptyList()) { sb.append(it) } }
+            withTimeout(45_000) { LlmRouter.stream(store, TitleMaker.SYSTEM, listOf(LlmMsg("user", TitleMaker.prompt(users, files))), emptyList(), terminalHooks(chatId)) { sb.append(it) } }
             sb.toString()
         }.getOrDefault("")
         val title = TitleMaker.clean(raw, firstReply).ifBlank { TitleMaker.fallback(users) }
