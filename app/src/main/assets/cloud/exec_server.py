@@ -3,9 +3,9 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "5"
+VERSION = "6"
 
-import base64, hmac, json, os, subprocess, sys, threading, time
+import base64, hmac, json, os, subprocess, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -175,6 +175,151 @@ def child_env(data):
     return env
 
 
+# ---------------------------------------------------------------------------------------------------------------
+# Window mode: this machine runs the whole agent loop for a task. The phone only sends the task, then asks for
+# new events now and then (it is just a window), so the work goes on whatever the phone's signal does. The provider
+# key lives only in this task's memory: it is dropped the moment the task ends, and nothing is written to disk.
+AGENTS = {}
+AGENTS_LOCK = threading.Lock()
+AGENT_TTL_SEC = 6 * 3600
+AGENT_MAX_STEPS = 40
+AGENT_WORK = os.path.join(HOME, "aura-work")
+os.makedirs(AGENT_WORK, exist_ok=True)
+
+
+def _fn(name, desc, props, req):
+    return {"type": "function", "function": {"name": name, "description": desc,
+                                              "parameters": {"type": "object", "properties": props, "required": req}}}
+
+
+AGENT_TOOLS = [
+    _fn("bash", "Run a shell command on this machine (a fresh bash each time, starting in the work folder). Returns the output and the exit code.",
+        {"command": {"type": "string"}, "timeout_seconds": {"type": "integer"}}, ["command"]),
+    _fn("read_file", "Read a text file from this machine.", {"path": {"type": "string"}}, ["path"]),
+    _fn("write_file", "Write (replace) a text file on this machine; folders are created as needed.",
+        {"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]),
+    _fn("fetch_url", "Download a web page or file (http/https GET) and return its text.", {"url": {"type": "string"}}, ["url"]),
+]
+
+
+def _agent_event(task, ev):
+    with AGENTS_LOCK:
+        ev["i"] = len(task["events"])
+        task["events"].append(ev)
+
+
+def _llm_call(spec, system, messages):
+    body = {"model": spec["model"], "tools": AGENT_TOOLS,
+            "messages": ([{"role": "system", "content": system}] if system else []) + messages}
+    headers = {"Content-Type": "application/json"}
+    headers.update(spec.get("headers") or {})
+    last = None
+    for attempt in range(4):
+        req = urllib.request.Request(spec["url"], data=json.dumps(body).encode(), headers=headers, method="POST")
+        try:
+            with urllib.request.urlopen(req, timeout=180) as r:
+                return json.loads(r.read())
+        except urllib.error.HTTPError as e:
+            last = "the provider answered HTTP %d: %s" % (e.code, e.read().decode("utf-8", "replace")[:300])
+            if e.code not in (408, 429, 500, 502, 503, 504):
+                break
+        except Exception as e:
+            last = "could not reach the provider from this machine: %s" % e
+        time.sleep(min(2 * (2 ** attempt), 20))
+    raise RuntimeError(last or "the provider did not answer")
+
+
+def _agent_tool(name, args_json, task):
+    try:
+        a = json.loads(args_json or "{}")
+        if name == "bash":
+            t = max(5, min(int(a.get("timeout_seconds") or 120), 900))
+            p = subprocess.Popen(a["command"], shell=True, executable="/bin/bash", cwd=AGENT_WORK, stdout=subprocess.PIPE,
+                                 stderr=subprocess.STDOUT, env=dict(os.environ), text=True, errors="replace")
+            task["proc"] = p
+            try:
+                out, _ = p.communicate(timeout=t)
+            except subprocess.TimeoutExpired:
+                p.kill()
+                out, _ = p.communicate()
+                return tail(out or "") + "\n[timed out after %ds]" % t, True
+            finally:
+                task["proc"] = None
+            return tail(out or "") + "\n[exit %d]" % p.returncode, p.returncode != 0
+        if name == "read_file":
+            with open(os.path.abspath(os.path.expanduser(a["path"])), "r", errors="replace") as f:
+                return tail(f.read()), False
+        if name == "write_file":
+            path = os.path.abspath(os.path.expanduser(a["path"]))
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w") as f:
+                f.write(a.get("content") or "")
+            return "Wrote %s (%d bytes)" % (path, len(a.get("content") or "")), False
+        if name == "fetch_url":
+            url = a["url"]
+            if not url.startswith(("http://", "https://")):
+                return "ERROR: only http and https addresses work", True
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Aura"}), timeout=25) as r:
+                return tail(r.read(200000).decode("utf-8", "replace")), False
+        return "ERROR: unknown tool " + name, True
+    except Exception as e:
+        return "ERROR: %s" % e, True
+
+
+def _agent_run(tid):
+    task = AGENTS[tid]
+    spec, system, msgs = task["spec"], task["system"], list(task["messages"])
+    try:
+        for step in range(AGENT_MAX_STEPS):
+            if task["cancel"]:
+                _agent_event(task, {"t": "error", "d": "Stopped."})
+                return
+            resp = _llm_call(spec, system, msgs)
+            m = (resp.get("choices") or [{}])[0].get("message") or {}
+            text, calls = m.get("content") or "", m.get("tool_calls") or []
+            msgs.append(dict({"role": "assistant", "content": text}, **({"tool_calls": calls} if calls else {})))
+            if text.strip():
+                _agent_event(task, {"t": "text", "d": text})
+            if not calls:
+                return
+            for c in calls:
+                fn = c.get("function") or {}
+                cid = c.get("id") or ("call%d" % step)
+                _agent_event(task, {"t": "tool", "id": cid, "name": fn.get("name", ""), "args": fn.get("arguments") or "{}"})
+                out, err = _agent_tool(fn.get("name", ""), fn.get("arguments"), task)
+                _agent_event(task, {"t": "result", "id": cid, "d": out, "err": err})
+                msgs.append({"role": "tool", "tool_call_id": cid, "content": out})
+                if task["cancel"]:
+                    _agent_event(task, {"t": "error", "d": "Stopped."})
+                    return
+        _agent_event(task, {"t": "error", "d": "Stopped after %d steps without finishing." % AGENT_MAX_STEPS})
+    except Exception as e:
+        _agent_event(task, {"t": "error", "d": str(e)[:400]})
+    finally:
+        with AGENTS_LOCK:   # the key and the conversation are forgotten the moment the task ends
+            task["spec"] = None
+            task["messages"] = None
+            task["done"] = True
+            task["finished_at"] = time.time()
+
+
+def _agent_start(data):
+    spec = data.get("spec") or {}
+    if not str(spec.get("url", "")).startswith(("http://", "https://")) or not spec.get("model"):
+        raise ValueError("spec needs url and model")
+    tid = "t%d-%d" % (int(time.time() * 1000), threading.get_ident() % 100000)
+    with AGENTS_LOCK:
+        now = time.time()
+        for k in list(AGENTS):
+            t = AGENTS[k]
+            if t["done"] and now - (t["finished_at"] or now) > AGENT_TTL_SEC:
+                del AGENTS[k]
+        AGENTS[tid] = {"events": [], "done": False, "cancel": False, "proc": None, "finished_at": None, "spec": spec,
+                       "system": data.get("system") or "", "messages": data.get("messages") or []}
+    threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()
+    return tid
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -237,6 +382,14 @@ class H(BaseHTTPRequestHandler):
                     return self._send(200, f.read(), "application/octet-stream")
             if u.path == "/mcp/tools":
                 return self._send(200, MCP.tools())
+            if u.path == "/agent/events":
+                tid = (q.get("task") or [""])[0]
+                after = int((q.get("after") or ["0"])[0])
+                with AGENTS_LOCK:
+                    t = AGENTS.get(tid)
+                    if t is None:
+                        return self._send(404, {"error": "unknown task (the server may have restarted)"})
+                    return self._send(200, {"events": t["events"][after:], "done": t["done"], "next": len(t["events"])})
             if u.path == "/exec_poll":
                 job_id = (q.get("job") or [""])[0]
                 offset = int((q.get("offset") or ["0"])[0])
@@ -308,6 +461,22 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         try:
             data = json.loads(body or b"{}")
+            if u.path == "/agent/start":
+                return self._send(200, {"task": _agent_start(data)})
+            if u.path in ("/agent/cancel", "/agent/delete"):
+                with AGENTS_LOCK:
+                    t = AGENTS.get(str(data.get("task") or ""))
+                    if t is not None and u.path == "/agent/cancel":
+                        t["cancel"] = True
+                        p = t.get("proc")
+                        if p is not None:
+                            try:
+                                p.kill()
+                            except Exception:
+                                pass
+                    if t is not None and u.path == "/agent/delete":
+                        AGENTS.pop(str(data.get("task")), None)
+                return self._send(200, {"ok": True})
             if u.path == "/exec_delete":
                 with JOBS_LOCK:
                     JOBS.pop(str(data.get("job") or ""), None)

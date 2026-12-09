@@ -233,7 +233,7 @@ class CloudTasks(private val app: App) {
         }
     }
 
-    private fun notifyDone(title: String) {
+    internal fun notifyDone(title: String) {
         runCatching {
             val nm = app.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
             val open = android.app.PendingIntent.getActivity(app, 7, app.packageManager.getLaunchIntentForPackage(app.packageName), android.app.PendingIntent.FLAG_IMMUTABLE or android.app.PendingIntent.FLAG_UPDATE_CURRENT)
@@ -278,7 +278,8 @@ class GatewayWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
         return try {
             // a message that still could not be sent (the network dropped again) is tried again later with WorkManager's own back-off;
             // an answer that is simply not ready yet is fetched when the app is opened
-            if (app.cloud.resumeAll()) Result.retry() else Result.success()
+            val a = app.cloud.resumeAll(); val b = app.window.resumeAll()
+            if (a || b) Result.retry() else Result.success()
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Result.retry() }
     }
 }

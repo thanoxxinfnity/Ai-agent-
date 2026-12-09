@@ -346,7 +346,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
     val lastUserId = messages.lastOrNull { it.role == "user" }?.id
     LaunchedEffect(lastUserId) { if (lastUserId != null) state.animateScrollToItem(0) }
     // Cloud Agent Gateway: while this chat is open and a cloud answer is pending, ask for it every 2 seconds; nothing runs once the screen is left
-    val cloudWaiting = messages.any { it.role == "switch" && it.toolName == "gateway" }
+    val cloudWaiting = messages.any { it.role == "switch" && (it.toolName == "gateway" || it.toolName == "window") }
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
     LaunchedEffect(cloudWaiting) {
         if (cloudWaiting) owner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.STARTED) {

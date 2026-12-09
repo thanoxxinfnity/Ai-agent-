@@ -1,0 +1,64 @@
+package com.aura.agent
+
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.aura.agent.data.*
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import java.io.File
+
+/** Runs the real exec_server.py as the "sandbox" and checks the phone only shows what it does. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class WindowTest {
+    private fun chat(text: String) = MockResponse().setBody("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":${org.json.JSONObject.quote(text)}}}]}")
+    private fun tool() = MockResponse().setBody("{\"choices\":[{\"message\":{\"role\":\"assistant\",\"content\":\"\",\"tool_calls\":[{\"id\":\"c1\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"{\\\"command\\\":\\\"echo hi-sandbox\\\"}\"}}]}}]}")
+
+    @Test fun sandboxRunsTheTaskAndPhoneShowsIt() { runBlocking {
+        var n = 0
+        val llm = MockWebServer()
+        llm.dispatcher = object : Dispatcher() {
+            override fun dispatch(r: RecordedRequest): MockResponse = if (++n == 1) tool() else chat("All done")
+        }
+        llm.start()
+        val script = File("src/main/assets/cloud/exec_server.py").absolutePath
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        val pb = ProcessBuilder("python3", "-I", script).redirectErrorStream(true)
+        pb.environment()["AURA_PORT"] = port.toString()
+        val proc = pb.start()
+        try {
+            val base = "http://127.0.0.1:$port"
+            repeat(50) { if (runCatching { java.net.URL("$base/health").readText() }.isSuccess) return@repeat else Thread.sleep(100) }
+            val app = ApplicationProvider.getApplicationContext<App>()
+            app.store.setSupabase("", "", false)
+            app.store.upsertProvider(Provider("p", "T", llm.url("/v1").toString().trimEnd('/'), "k", models = listOf("m"), defaultModel = "m"))
+            app.store.select("p", "m")
+            app.extras.setSandboxUrl(base)
+            app.extras.setWindowMode(true)
+            app.window.online = { true }
+            app.window.schedule = {}
+            val dao = app.db.dao()
+            val id = Ids.id()
+            dao.upsertChat(ChatEntity(id, "New chat", Ids.now(), Ids.now()))
+            dao.upsertMessage(MessageEntity(Ids.id(), id, "user", "run echo", Ids.now()))
+            app.window.submit(id)
+            assertNotNull(app.window.pending(id))
+            var done = false
+            repeat(100) { if (!done) { done = app.window.poll(id); if (!done) Thread.sleep(100) } }
+            assertTrue("window finished", done)
+            val msgs = dao.messagesOnce(id)
+            assertTrue(msgs.any { it.role == "tool" && it.content.contains("hi-sandbox") })
+            assertTrue(msgs.any { it.role == "assistant" && it.content == "All done" })
+            assertNull(app.window.pending(id))
+            assertTrue("key reached sandbox", llm.takeRequest().getHeader("Authorization")!!.contains("k"))
+            app.window.poll(id) // idempotent
+        } finally { proc.destroy(); llm.shutdown() }
+    } }
+}

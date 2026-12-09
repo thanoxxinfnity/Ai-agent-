@@ -30,6 +30,7 @@ class App : Application() {
     lateinit var runner: AgentRunner
     /** answers made in the user's Cloud Agent Gateway while the phone is offline or closed */
     val cloud: com.aura.agent.agent.CloudTasks by lazy { com.aura.agent.agent.CloudTasks(this) }
+    val window: com.aura.agent.agent.SandboxWindow by lazy { com.aura.agent.agent.SandboxWindow(this) }
     lateinit var supabase: Supabase
     lateinit var voice: com.aura.agent.agent.Voice
     /** local full-text memory: finds the facts and past sessions that match what the user says now */

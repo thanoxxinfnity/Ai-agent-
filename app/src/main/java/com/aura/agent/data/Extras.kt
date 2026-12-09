@@ -136,6 +136,11 @@ class Extras(ctx: Context) {
     val toolRules: StateFlow<String> = _toolRules.asStateFlow()
     fun setToolRules(t: String) { _toolRules.value = t.trim(); prefs.edit().putString("toolRules", _toolRules.value).apply() }
 
+    /** window mode: the sandbox runs the whole agent for a task and the phone only shows it; needs a sandbox address */
+    private val _windowMode = MutableStateFlow(prefs.getBoolean("windowMode", false))
+    val windowMode: StateFlow<Boolean> = _windowMode.asStateFlow()
+    fun setWindowMode(on: Boolean) { _windowMode.value = on; prefs.edit().putBoolean("windowMode", on).apply() }
+
     /** when on, AI provider calls are made by curl inside the sandbox/codespace instead of from the phone; stays on until the user turns it off */
     private val _viaTerminal = MutableStateFlow(prefs.getBoolean("viaTerminal", false))
     val viaTerminal: StateFlow<Boolean> = _viaTerminal.asStateFlow()

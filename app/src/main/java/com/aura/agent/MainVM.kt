@@ -90,12 +90,12 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
     /** One check of this chat's cloud answer; the chat screen calls it every 2 seconds while it is open. */
-    suspend fun cloudPoll() { val id = currentId.value ?: return; withContext(Dispatchers.IO) { a.cloud.poll(id) } }
-    fun cloudStopWaiting() { val id = currentId.value ?: return; viewModelScope.launch(Dispatchers.IO) { a.cloud.cancel(id) } }
+    suspend fun cloudPoll() { val id = currentId.value ?: return; withContext(Dispatchers.IO) { a.cloud.poll(id); a.window.poll(id) } }
+    fun cloudStopWaiting() { val id = currentId.value ?: return; viewModelScope.launch(Dispatchers.IO) { a.cloud.cancel(id); a.window.cancel(id) } }
 
     init {
         // opening the app brings home every answer the cloud finished while the phone was offline or closed
-        viewModelScope.launch(Dispatchers.IO) { if (a.cloud.enabled()) runCatching { a.cloud.resumeAll() } }
+        viewModelScope.launch(Dispatchers.IO) { if (a.cloud.enabled()) runCatching { a.cloud.resumeAll() }; if (a.window.enabled()) runCatching { a.window.resumeAll() } }
         viewModelScope.launch(Dispatchers.IO) {
             if (dao.runningChats().isNotEmpty() && runner.active.value.isEmpty()) AgentService.start(app, resume = true)
         }
@@ -251,6 +251,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 if (pendingPlan.value) { a.extras.setPlan(id, true); pendingPlan.value = false }
                 pendingProject.value?.let { a.extras.setChatProject(id, it) }
             }
+            if (a.window.pending(id) != null) { notice.value = "Your sandbox is still working on your last message. Wait for it, or stop waiting from the chat."; return@launch }
             if (a.cloud.enabled() && a.cloud.pending(id) != null) { notice.value = "The cloud is still answering your last message. Wait for it, or stop waiting from the chat."; return@launch }
             if (runner.isActive(id)) {
                 // the agent is working: the message waits and is read at the next safe point of the same run
@@ -261,6 +262,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
             dao.upsertMessage(MessageEntity(Ids.id(), id, "user", t, Ids.now(), attachments = Attachments.toJson(atts)))
             dao.touch(id, Ids.now())
             a.extras.resetChain(id)   // a real message from the user restarts the count of scheduled wake-ups
+            if (a.window.enabled()) { a.window.submit(id); return@launch }   // window mode: the sandbox runs the whole agent, this phone only shows it
             if (a.cloud.enabled()) { a.cloud.submit(id); return@launch }   // Cloud Agent Gateway: no service, no loop; the chat screen asks while it is open
             runner.start(id)
             AgentService.start(app)

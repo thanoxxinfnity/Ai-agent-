@@ -126,6 +126,10 @@ interface ChatDao {
     @Query("SELECT * FROM messages WHERE role = 'switch' AND toolName = 'gateway' ORDER BY createdAt")
     suspend fun gatewayPending(): List<MessageEntity>
 
+    /** tasks being run by the user's own sandbox in window mode (one status row per chat) */
+    @Query("SELECT * FROM messages WHERE role = 'switch' AND toolName = 'window' ORDER BY createdAt")
+    suspend fun windowPending(): List<MessageEntity>
+
     @Query("DELETE FROM messages WHERE chatId = :id")
     suspend fun deleteMessages(id: String)
 

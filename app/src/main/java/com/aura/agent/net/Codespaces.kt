@@ -14,6 +14,9 @@ class TerminalLink(val client: CloudClient, val dir: String, val keep: Boolean) 
     val pulled: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 }
 
+class TaskGone : Exception("the sandbox does not know this task (it probably restarted)")
+class AgentPoll(val events: List<JsonObject>, val done: Boolean, val next: Int)
+
 class ExecResult(val exit: Int, val stdout: String, val stderr: String) {
     fun render(): String = buildString {
         if (stdout.isNotBlank()) append(stdout.trimEnd()).append('\n')
@@ -64,6 +67,23 @@ class CloudClient(private val base: String, private val pat: String, private val
             AppJsonLenient.parseToJsonElement(t)
         }
     }
+
+    /** window mode: the sandbox runs the agent loop; the phone starts a task, asks for new events, and deletes it when read */
+    suspend fun agentStart(body: JsonObject): String = json("/agent/start", body, 30).jsonObject["task"]!!.jsonPrimitive.content
+
+    suspend fun agentEvents(task: String, after: Int): AgentPoll = withContext(Dispatchers.IO) {
+        val enc = java.net.URLEncoder.encode(task, "UTF-8")
+        client(30).newCall(req("/agent/events?task=$enc&after=$after").get().build()).execute().use { r ->
+            if (r.code == 404) throw TaskGone()
+            val t = r.body?.string().orEmpty()
+            if (!r.isSuccessful) throw LlmError("Cloud ${r.code}: ${t.take(300)}", r.code)
+            val o = AppJsonLenient.parseToJsonElement(t).jsonObject
+            AgentPoll((o["events"] as? JsonArray).orEmpty().map { it.jsonObject }, o["done"]?.jsonPrimitive?.booleanOrNull == true, o["next"]?.jsonPrimitive?.intOrNull ?: after)
+        }
+    }
+
+    suspend fun agentCancel(task: String) { json("/agent/cancel", buildJsonObject { put("task", task) }, 15) }
+    suspend fun agentDelete(task: String) { json("/agent/delete", buildJsonObject { put("task", task) }, 15) }
 
     private fun mask(t: String) = if (pat.length >= 8) t.replace(pat, "***") else t
 

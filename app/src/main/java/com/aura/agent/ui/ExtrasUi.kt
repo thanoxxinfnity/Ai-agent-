@@ -689,6 +689,7 @@ fun CloudServicesSection(vm: MainVM) {
     var sandboxUser by remember(savedSandboxUser) { mutableStateOf(savedSandboxUser) }
     var sandboxPass by remember(savedSandboxPass) { mutableStateOf(savedSandboxPass) }
     val viaTerminal by vm.extras.viaTerminal.collectAsState()
+    val windowMode by vm.extras.windowMode.collectAsState()
     var note by remember { mutableStateOf("") }
     var bad by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -711,6 +712,13 @@ fun CloudServicesSection(vm: MainVM) {
                 Text("On: AI provider ko phone nahi, aapke sandbox/codespace ka terminal (curl) call karta hai. Phone ka network ya hotspot beech mein jaye tab bhi kaam wahi chalta rehta hai, aur jawab milte hi temporary files aur job delete ho jate hain. Ye tab tak on rehta hai jab tak aap khud off na karo. Sandbox/codespace na mile to seedha phone se call hoti hai.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
             }
             AuraSwitch(viaTerminal, "via-terminal") { vm.extras.setViaTerminal(it) }
+        }
+        CardRow {
+            Column(Modifier.weight(1f)) {
+                Text("Window mode: sandbox hi main server", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text("On: poora kaam (AI + commands) aapke sandbox par chalta hai, phone sirf ek window hai. Message bhejte hi task sandbox mein shuru, kaam khatam hote hi key aur task wahan se delete. Signal kamzor ho to \"Waiting for signal\" ghoomta hai aur kaam sandbox par chalta rehta hai; signal aate hi jo hua dikh jata hai. Abhi sandbox ke tools: bash, read/write file, fetch_url; sirf OpenAI-style provider (chat/completions). Sandbox address upar daalna zaroori hai; GitHub/phone tools is mode mein nahi chalte.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+            AuraSwitch(windowMode, "window-mode") { vm.extras.setWindowMode(it) }
         }
         if (note.isNotBlank()) Text(note, color = if (bad) A.danger else A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("cloud-note"))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {

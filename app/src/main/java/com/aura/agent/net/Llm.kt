@@ -443,6 +443,18 @@ object Llm {
 
     private val RETRYABLE = setOf(408, 429, 500, 502, 503, 504)
 
+    /** What the sandbox needs to call this provider itself (address, headers with the key, model); null when the provider is not OpenAI chat style. */
+    fun windowSpec(p: Provider, model: String): JsonObject? {
+        val fmt = WireBodies.detect(p)
+        if (fmt != WireBodies.CHAT) return null
+        val url = p.baseUrl.trimEnd('/') + "/chat/completions"
+        val h = Request.Builder().url(url).auth(p, fmt).build().headers
+        return buildJsonObject {
+            put("url", url); put("model", model)
+            putJsonObject("headers") { for ((n, v) in h) put(n, v) }
+        }
+    }
+
     /** The provider says this model id does not exist (any more): a missing or retired model, not a wrong address or key. */
     fun modelGone(code: Int, body: String): Boolean {
         if (code != 404 && code != 410) return false
