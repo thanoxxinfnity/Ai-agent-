@@ -22,6 +22,7 @@ object RateLimiter {
     }
 
     suspend fun acquire(p: Provider) {
+        Quota.request(p)
         val rpm = rpmFor(p)
         if (rpm <= 0) return
         val gap = 60_000L / rpm
@@ -41,9 +42,36 @@ object RateLimiter {
 object Cooldowns {
     private val until = ConcurrentHashMap<String, Long>()
     fun key(p: Provider, model: String) = p.id + "|" + model
+    private val fails = ConcurrentHashMap<String, Int>()
     fun mark(key: String, ms: Long) { until[key] = System.currentTimeMillis() + ms }
+    /** A provider that keeps failing is left alone for longer each time: 15s, 30s, 1m ... up to 1h. A hint from the provider (Retry-After) is never shortened. Returns the pause in ms. */
+    fun markFailure(key: String, hintMs: Long = 0): Long {
+        val n = fails.merge(key, 1, Int::plus) ?: 1
+        val ms = maxOf(hintMs, minOf(15_000L shl (n - 1).coerceAtMost(8), 3_600_000L))
+        mark(key, ms); return ms
+    }
+    fun succeeded(key: String) { fails.remove(key); until.remove(key) }
+    fun failures(key: String): Int = fails[key] ?: 0
     fun remaining(key: String): Long = ((until[key] ?: 0L) - System.currentTimeMillis()).coerceAtLeast(0)
-    fun reset() = until.clear()
+    fun reset() { until.clear(); fails.clear() }
+}
+
+/** What each provider has been asked today, counted on the phone only (no tokens, no network). Free tiers have per-minute and per-day limits; this shows how close a provider is. */
+object Quota {
+    class Snap(val lastMinute: Int, val today: Int, val tokensToday: Long)
+    private class Count { val recent = java.util.ArrayDeque<Long>(); var day = -1L; var today = 0; var tokens = 0L }
+    private val counts = ConcurrentHashMap<String, Count>()
+    @Volatile var clock: () -> Long = { System.currentTimeMillis() }
+    private fun dayOf(t: Long) = t / 86_400_000L   // UTC day, which is when most free tiers reset
+
+    private fun roll(c: Count, now: Long) {
+        if (c.day != dayOf(now)) { c.day = dayOf(now); c.today = 0; c.tokens = 0 }
+        while (true) { val f = c.recent.peekFirst() ?: break; if (now - f > 60_000L) c.recent.pollFirst() else break }
+    }
+    fun request(p: Provider) { val now = clock(); val c = counts.getOrPut(p.id) { Count() }; synchronized(c) { roll(c, now); c.recent.addLast(now); c.today++ } }
+    fun tokens(p: Provider, n: Int) { val now = clock(); val c = counts.getOrPut(p.id) { Count() }; synchronized(c) { roll(c, now); c.tokens += n } }
+    fun snapshot(p: Provider): Snap { val now = clock(); val c = counts.getOrPut(p.id) { Count() }; return synchronized(c) { roll(c, now); Snap(c.recent.size, c.today, c.tokens) } }
+    fun reset() = counts.clear()
 }
 
 object LlmRouter {
@@ -61,7 +89,17 @@ object LlmRouter {
         val terminal: (suspend () -> CloudClient?)? = null,
     )
 
-    private fun switchable(e: LlmError) = e.code == 0 || e.code in setOf(401, 403, 408, 429) || e.code in 500..599
+    private fun switchable(e: LlmError) = e.dead || e.code == 0 || e.code in setOf(401, 403, 408, 429) || e.code in 500..599
+
+    /** Pause a failing provider: a rejected key or a removed model for long, anything else for longer each time it fails again. */
+    private fun penalize(key: String, e: LlmError) {
+        when {
+            e.dead -> Cooldowns.mark(key, 24 * 3_600_000L)
+            e.code == 401 || e.code == 403 -> Cooldowns.mark(key, 30 * 60_000L)
+            e.code == 429 -> Cooldowns.markFailure(key, (e.retryAfterSec ?: 60L) * 1000)
+            else -> Cooldowns.markFailure(key)
+        }
+    }
 
     private fun cooldownMs(e: LlmError) = when {
         e.code == 429 -> (e.retryAfterSec ?: 60L) * 1000
@@ -70,6 +108,7 @@ object LlmRouter {
     }
 
     private fun reason(e: LlmError) = when {
+        e.dead -> "it was removed"
         e.code == 429 -> "it is rate limited"
         e.code == 401 -> "its key was rejected"
         e.code == 403 -> "it refused this app"
@@ -92,7 +131,7 @@ object LlmRouter {
         if (!auto) cands[0].let { (p, m) -> ModelGuard.reason(p, m)?.let { throw LlmError(ModelGuard.warning(p, m, it), 400) } }
         // a chosen backup provider: the same switching as Auto mode, but only between the primary and its backup
         if (!auto) store.fallbackFor(cands[0].first)?.let { cands = cands + it }
-        if (!auto && cands.size == 1) return Llm.stream(cands[0].first, cands[0].second, system, msgs, tools, onText, 3, hooks.onWait, effort, hooks.onUsage, { hooks.onTokens(cands[0].first, cands[0].second, it) }, think, hooks.onThinking, hooks.onThinkSig, hooks.terminal)
+        if (!auto && cands.size == 1) return Llm.stream(cands[0].first, cands[0].second, system, msgs, tools, onText, 3, hooks.onWait, effort, hooks.onUsage, { Quota.tokens(cands[0].first, it.prompt + it.completion); hooks.onTokens(cands[0].first, cands[0].second, it) }, think, hooks.onThinking, hooks.onThinkSig, hooks.terminal)
 
         val ready = cands.filter { Cooldowns.remaining(Cooldowns.key(it.first, it.second)) == 0L }
         val cooling = cands.filter { Cooldowns.remaining(Cooldowns.key(it.first, it.second)) > 0 }.sortedBy { Cooldowns.remaining(Cooldowns.key(it.first, it.second)) }
@@ -106,13 +145,15 @@ object LlmRouter {
             if (rem > 0) for (left in (rem / 1000).toInt().coerceIn(1, 60) downTo 1) { hooks.onWait(left); delay(1000) }
             if (i > 0) hooks.onSwitch("Switched to ${c.second} (${c.first.name}) because ${queue[i - 1].second} $why.")
             try {
-                return Llm.stream(c.first, c.second, system, msgs, tools, { emitted = true; onText(it) }, if (i == queue.lastIndex) 3 else 0, hooks.onWait, effort, hooks.onUsage, { hooks.onTokens(c.first, c.second, it) }, think, hooks.onThinking, hooks.onThinkSig, hooks.terminal)
+                val r = Llm.stream(c.first, c.second, system, msgs, tools, { emitted = true; onText(it) }, if (i == queue.lastIndex) 3 else 0, hooks.onWait, effort, hooks.onUsage, { Quota.tokens(c.first, it.prompt + it.completion); hooks.onTokens(c.first, c.second, it) }, think, hooks.onThinking, hooks.onThinkSig, hooks.terminal)
+                Cooldowns.succeeded(key)
+                return r
             } catch (e: LlmError) {
                 if (emitted || !switchable(e)) throw e
-                Cooldowns.mark(key, cooldownMs(e)); lastErr = e; why = "is not available: " + reason(e).removePrefix("it ")
+                penalize(key, e); lastErr = e; why = "is not available: " + reason(e).removePrefix("it ")
             } catch (e: IOException) {
                 if (emitted) throw e
-                Cooldowns.mark(key, 30_000L); lastErr = e; why = "did not answer (network)"
+                Cooldowns.markFailure(key); lastErr = e; why = "did not answer (network)"
             }
         }
         throw lastErr ?: LlmError("No provider answered.")

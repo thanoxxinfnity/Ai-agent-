@@ -27,7 +27,7 @@ object Http {
     val JSON = "application/json".toMediaType()
 }
 
-class LlmError(msg: String, val code: Int = 0, val retryAfterSec: Long? = null) : Exception(msg)
+class LlmError(msg: String, val code: Int = 0, val retryAfterSec: Long? = null, val dead: Boolean = false) : Exception(msg)
 
 data class ToolCall(val id: String, val name: String, val args: String)
 /** An image sent to a vision model, already downscaled. */
@@ -343,6 +343,8 @@ object Llm {
                             waitMs = if (hinted != null) hinted * 1000 else jitter(backoffBaseMs shl attempt)
                             attempt++
                             null
+                        } else if (Llm.modelGone(code, errBody)) {
+                            throw LlmError("The model $model is no longer offered by ${p.name} (removed or renamed). Pick another model in Settings.", code, hinted, dead = true)
                         } else throw LlmError(friendly(code, errBody, req.url.toString()), code, hinted)
                     } else readResponse(resp, fmt, guarded, onUsage, onTokens, onThinking, onThinkSig).also {
                         if (flipped) { val w = if (responses) "responses" else "chat"; learnedWire[wireKey(p)] = w; onWireLearned(p.id, w) }
@@ -429,6 +431,13 @@ object Llm {
     fun resetEffortMemory() = noEffort.clear()
 
     private val RETRYABLE = setOf(408, 429, 500, 502, 503, 504)
+
+    /** The provider says this model id does not exist (any more): a missing or retired model, not a wrong address or key. */
+    fun modelGone(code: Int, body: String): Boolean {
+        if (code != 404 && code != 410) return false
+        val b = body.lowercase()
+        return "model" in b && ("not found" in b || "does not exist" in b || "no longer" in b || "deprecated" in b || "decommissioned" in b)
+    }
 
     /** Short, readable explanation instead of a raw HTTP dump. */
     fun friendly(code: Int, body: String, url: String? = null): String {
