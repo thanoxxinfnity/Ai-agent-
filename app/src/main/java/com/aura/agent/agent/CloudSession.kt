@@ -58,7 +58,11 @@ class CloudSession(
                 // the user already has a machine running: just connect, no GitHub Codespace to provision or own
                 progress("Connecting to your sandbox...")
                 val c = CloudClient(sandbox, patProvider()?.trim().orEmpty(), sandboxAuthProvider())
-                Codespaces("", api, portUrl, pollMs).waitHealthy(c, onStatus = progress)
+                // the user's own machine is already running: if it does not answer within seconds say exactly why instead of waiting minutes
+                var why = c.healthProblem()
+                var tries = 0
+                while (why != null && tries < 3) { delay(pollMs.coerceAtMost(2000)); why = c.healthProblem(); tries++ }
+                if (why != null) throw LlmError("Your sandbox at $sandbox did not answer: $why.")
                 ownSandbox = true
                 name = "sandbox"
                 c

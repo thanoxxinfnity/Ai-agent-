@@ -38,6 +38,24 @@ class CloudClient(private val base: String, private val pat: String, private val
         }.getOrDefault(false)
     }
 
+    /** null when the exec server answers; otherwise a plain reason (wrong login, tunnel up but nothing behind it, wrong address, no network). */
+    suspend fun healthProblem(): String? = withContext(Dispatchers.IO) {
+        try {
+            client(15).newCall(req("/health").get().build()).execute().use { r ->
+                val t = r.body?.string().orEmpty()
+                when {
+                    r.isSuccessful && t.contains("ok") -> null
+                    r.code == 401 || r.code == 403 -> "the login was refused (HTTP ${r.code}): the sandbox username/password in Settings are missing or wrong, or the tunnel has its own login (for example ngrok --basic-auth) that does not match"
+                    "ERR_NGROK" in t || r.code in setOf(502, 503, 504) -> "the tunnel is up but nothing answers behind it (HTTP ${r.code}): exec_server.py is not running on your machine, or it listens on another port"
+                    r.code == 404 -> "this address is not the Aura exec server (HTTP 404): check the tunnel URL"
+                    else -> "unexpected answer (HTTP ${r.code}): ${t.take(120).trim()}"
+                }
+            }
+        } catch (e: Exception) {
+            "no connection to the tunnel (${e.javaClass.simpleName}: ${e.message?.take(100)}): check the address and that your phone has internet to reach it"
+        }
+    }
+
     private suspend fun json(path: String, body: JsonObject, readSeconds: Long): JsonElement = withContext(Dispatchers.IO) {
         val r = req(path).post(body.toString().toRequestBody(Http.JSON)).build()
         client(readSeconds).newCall(r).execute().use { resp ->

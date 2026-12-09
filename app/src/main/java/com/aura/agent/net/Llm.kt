@@ -317,6 +317,7 @@ object Llm {
         var emitted = false
         val guarded: (String) -> Unit = { emitted = true; onText(it) }
         var result: List<ToolCall>? = null
+        var terminalWhy: String? = null
         while (result == null) {
             RateLimiter.acquire(p)   // spaces requests so one message cannot burst past the provider's limit
             val call = Http.client.newCall(req)
@@ -324,7 +325,7 @@ object Llm {
             var waitMs = -1L
             try {
                 // when the user turned on "AI calls through the terminal", the sandbox/codespace makes the call; no terminal reachable means a normal direct call
-                val term = if (terminal != null) try { terminal() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } else null
+                val term = if (terminal != null) try { terminal() } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { terminalWhy = e.message ?: e.javaClass.simpleName; null } else null
                 val response = if (term != null) viaTerminal(term, req) else call.execute()
                 result = response.use { resp ->
                     if (!resp.isSuccessful) {
@@ -353,7 +354,7 @@ object Llm {
             } catch (e: IOException) {
                 if (!job.isActive) throw kotlinx.coroutines.CancellationException("cancelled")
                 // a dropped connection before any text arrived is retried like a 5xx; a drop mid-answer is not
-                if (emitted || attempt >= maxRetries) throw LlmError("Could not reach the provider (network problem or timeout). Check the connection and try again.", 0)
+                if (emitted || attempt >= maxRetries) throw LlmError("Could not reach the provider (network problem or timeout). Check the connection and try again." + (terminalWhy?.let { "\n\nThe terminal route (Settings > Cloud services) was on but could not be used, so the phone tried the provider itself: $it" } ?: ""), 0)
                 waitMs = jitter(backoffBaseMs shl attempt)
                 attempt++
             } finally {

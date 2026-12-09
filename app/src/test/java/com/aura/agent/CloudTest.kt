@@ -205,4 +205,29 @@ class CloudTest {
         assertTrue(tool.content, tool.content.contains("DENIED by your rule") && tool.content.contains("no echo today"))
         assertTrue("nothing reached the codespace", log.none { it.contains("/cs/exec") })
     }
+
+    @Test fun a_sandbox_that_cannot_be_used_is_explained_in_words() = runBlocking {
+        fun client(code: Int, body: String): com.aura.agent.net.CloudClient {
+            val s = MockWebServer(); s.enqueue(MockResponse().setResponseCode(code).setBody(body)); s.start()
+            return com.aura.agent.net.CloudClient(s.url("/").toString(), "")
+        }
+        assertTrue(client(401, "").healthProblem()!!.contains("username/password"))
+        assertTrue(client(502, "ERR_NGROK_8012").healthProblem()!!.contains("exec_server.py is not running"))
+        assertTrue(client(404, "nope").healthProblem()!!.contains("not the Aura exec server"))
+        assertNull(client(200, "{\"ok\":true}").healthProblem())
+        val dead = MockWebServer().also { it.start() }; val url = dead.url("/").toString(); dead.shutdown()
+        assertTrue(com.aura.agent.net.CloudClient(url, "").healthProblem()!!.contains("no connection"))
+    }
+
+    @Test fun when_both_routes_fail_the_error_says_why_the_terminal_route_was_skipped() {
+        val dead = MockWebServer().also { it.start() }; val base = dead.url("/v1").toString().trimEnd('/'); dead.shutdown()
+        val p = Provider("pp", "T", base, "k", models = listOf("m"), defaultModel = "m")
+        val e = runCatching {
+            runBlocking {
+                com.aura.agent.net.Llm.stream(p, "m", "sys", listOf(com.aura.agent.net.LlmMsg("user", "hi")), emptyList(), {}, maxRetries = 1,
+                    terminal = { throw com.aura.agent.net.LlmError("Your sandbox at https://x did not answer: the login was refused") })
+            }
+        }.exceptionOrNull()
+        assertTrue(e?.message, e is com.aura.agent.net.LlmError && e.message!!.contains("Could not reach the provider") && e.message!!.contains("the login was refused"))
+    }
 }
