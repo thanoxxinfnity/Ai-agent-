@@ -90,7 +90,7 @@ class App : Application() {
     var cloudPortUrl: (String, Int) -> String = { n, p -> "https://$n-$p.app.github.dev" }
     var cloudPollMs = 5000L
 
-    fun newCloudSession() = CloudSession(store, ::codespacePat, ::workspaceFiles, cloudApi, cloudPortUrl, cloudPollMs)
+    fun newCloudSession() = CloudSession(store, ::codespacePat, ::workspaceFiles, cloudApi, cloudPortUrl, cloudPollMs, sandboxUrlProvider = { extras.sandboxUrl.value })
 
     private val refreshing = AtomicBoolean(false)
     private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> android.util.Log.e("Aura", "background error", e) })

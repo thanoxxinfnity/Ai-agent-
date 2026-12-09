@@ -124,6 +124,12 @@ class Extras(ctx: Context) {
     val cloudMcpUrl: StateFlow<String> = _cloudMcp.asStateFlow()
     fun setCloudMcpUrl(u: String) { _cloudMcp.value = u.trim(); prefs.edit().putString("cloudMcpUrl", _cloudMcp.value).apply() }
 
+    // ---- the user's own sandbox: a tunnel (ngrok/cloudflared/...) to a machine running the app's exec_server.py.
+    // When set, cloud_* tools talk to it directly over the tunnel and GitHub Codespaces is never provisioned. ----
+    private val _sandbox = MutableStateFlow(prefs.getString("sandboxUrl", "") ?: "")
+    val sandboxUrl: StateFlow<String> = _sandbox.asStateFlow()
+    fun setSandboxUrl(u: String) { _sandbox.value = u.trim().trimEnd('/'); prefs.edit().putString("sandboxUrl", _sandbox.value).apply() }
+
     // ---- image generators ----
     private val _images = MutableStateFlow(runCatching { AppJson.decodeFromString<List<ImageEndpoint>>(prefs.getString("imageEndpoints", "[]") ?: "[]") }.getOrDefault(emptyList()))
     val imageEndpoints: StateFlow<List<ImageEndpoint>> = _images.asStateFlow()

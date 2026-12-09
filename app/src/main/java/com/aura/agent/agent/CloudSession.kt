@@ -23,10 +23,13 @@ class CloudSession(
     private val api: String = "https://api.github.com",
     private val portUrl: (String, Int) -> String = { n, p -> "https://$n-$p.app.github.dev" },
     private val pollMs: Long = 5000,
+    /** the user's own tunnel to a machine already running the app's exec_server.py; when non-blank, GitHub Codespaces is skipped entirely */
+    private val sandboxUrlProvider: () -> String = { "" },
 ) {
     private var cs: Codespaces? = null
     private var name: String? = null
     private var client: CloudClient? = null
+    private var ownSandbox = false
     var browserReady = false
 
     val isOpen get() = name != null
@@ -45,16 +48,29 @@ class CloudSession(
         if (failedAt > 0 && System.currentTimeMillis() - failedAt < failureCooldownMs) {
             throw LlmError("The codespace could not be started a moment ago ($failedWhy). Not trying again right now. Do not use cloud_exec or other codespace tools: work with the GitHub tools or the phone workspace, or tell the user what blocks you.")
         }
-        val pat = patProvider()?.takeIf { it.isNotBlank() } ?: throw NoCodespaceToken()
+        val sandbox = sandboxUrlProvider().trim()
         try {
-            val c = Codespaces(pat, api, portUrl, pollMs)
-            cs = c
-            val repo = c.ensureWorkspace(workspaceFiles())
-            val n = c.ensureRunning(repo, onStatus = progress)
-            name = n
-            store.activeCodespace = n   // lets the next app start stop it if this process dies
-            val cl = c.client(n)
-            c.waitHealthy(cl, onStatus = progress)
+            val cl = if (sandbox.isNotEmpty()) {
+                // the user already has a machine running: just connect, no GitHub Codespace to provision or own
+                progress("Connecting to your sandbox...")
+                val c = CloudClient(sandbox, patProvider()?.trim().orEmpty())
+                Codespaces("", api, portUrl, pollMs).waitHealthy(c, onStatus = progress)
+                ownSandbox = true
+                name = "sandbox"
+                c
+            } else {
+                ownSandbox = false
+                val pat = patProvider()?.takeIf { it.isNotBlank() } ?: throw NoCodespaceToken()
+                val c = Codespaces(pat, api, portUrl, pollMs)
+                cs = c
+                val repo = c.ensureWorkspace(workspaceFiles())
+                val n = c.ensureRunning(repo, onStatus = progress)
+                name = n
+                store.activeCodespace = n   // lets the next app start stop it if this process dies
+                val cc = c.client(n)
+                c.waitHealthy(cc, onStatus = progress)
+                cc
+            }
             client = cl
             failedAt = 0
             cl
@@ -66,8 +82,9 @@ class CloudSession(
         }
     }
 
-    /** Idempotent. Retries because a failed stop would waste the user's free core-hours. */
+    /** Idempotent. Retries because a failed stop would waste the user's free core-hours; a sandbox is the user's own machine, so Aura just disconnects. */
     suspend fun stop() = withContext(NonCancellable) {
+        if (ownSandbox) { ownSandbox = false; name = null; client = null; return@withContext }
         val c = cs ?: return@withContext
         val n = name ?: return@withContext
         var ok = false

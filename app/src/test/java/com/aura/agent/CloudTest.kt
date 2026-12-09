@@ -131,4 +131,16 @@ class CloudTest {
         assertTrue(msgs.first { it.role == "tool" }.content.contains("NO_CODESPACE_TOKEN"))
         assertTrue(log.none { it.contains("codespaces") })
     }
+
+    @Test fun a_sandbox_url_connects_directly_and_never_touches_github_codespaces() {
+        val s = server()
+        val app = setup(s, null) // no codespace PAT at all: the sandbox is the user's own machine, not GitHub's
+        app.extras.setSandboxUrl(s.url("/cs").toString())
+        val msgs = runChat(app)
+        val tool = msgs.first { it.role == "tool" }
+        assertTrue(tool.content, tool.content.contains("hi") && !tool.isError)
+        assertTrue("never asked GitHub for a codespace", log.none { it.contains("codespaces") })
+        assertTrue("went straight to the sandbox's health check", log.contains("GET /cs/health"))
+        assertTrue("went straight to the sandbox's exec", log.contains("POST /cs/exec"))
+    }
 }
