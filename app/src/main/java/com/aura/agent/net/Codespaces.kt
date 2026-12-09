@@ -9,6 +9,11 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 
+/** The terminal (sandbox or codespace) that makes AI provider calls for one task. With [keep] the key config is pulled in once and stays in [dir] until the task ends; without it everything is deleted after each call. */
+class TerminalLink(val client: CloudClient, val dir: String, val keep: Boolean) {
+    val pulled: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+}
+
 class ExecResult(val exit: Int, val stdout: String, val stderr: String) {
     fun render(): String = buildString {
         if (stdout.isNotBlank()) append(stdout.trimEnd()).append('\n')

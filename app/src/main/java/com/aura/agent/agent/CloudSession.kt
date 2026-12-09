@@ -3,6 +3,7 @@ package com.aura.agent.agent
 import com.aura.agent.data.Store
 import com.aura.agent.net.CloudClient
 import com.aura.agent.net.Codespaces
+import com.aura.agent.net.TerminalLink
 import com.aura.agent.net.LlmError
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
@@ -32,6 +33,7 @@ class CloudSession(
     private var name: String? = null
     private var client: CloudClient? = null
     private var ownSandbox = false
+    private var link: TerminalLink? = null
     var browserReady = false
 
     val isOpen get() = name != null
@@ -84,8 +86,21 @@ class CloudSession(
         }
     }
 
+    /**
+     * The terminal for this task's AI provider calls. With [keep] (the default) the key config is pulled in at the first call and stays
+     * until [stop] deletes it at the end of the task; without it each call cleans up after itself.
+     */
+    suspend fun terminalLink(keep: Boolean = true): TerminalLink {
+        val c = client()
+        val dir = "/tmp/aura-run-" + java.util.UUID.randomUUID().toString().take(12)
+        if (!keep) return TerminalLink(c, dir, false)
+        return link ?: TerminalLink(c, dir, true).also { link = it }
+    }
+
     /** Idempotent. Retries because a failed stop would waste the user's free core-hours; a sandbox is the user's own machine, so Aura just disconnects. */
     suspend fun stop() = withContext(NonCancellable) {
+        // the task is over: the pulled-in key config and any request left in the terminal's task folder are deleted
+        link?.let { l -> link = null; runCatching { kotlinx.coroutines.withTimeout(10_000) { l.client.exec("rm -rf ${l.dir}", 10) } } }
         if (ownSandbox) { ownSandbox = false; name = null; client = null; return@withContext }
         val c = cs ?: return@withContext
         val n = name ?: return@withContext

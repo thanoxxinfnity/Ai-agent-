@@ -82,10 +82,11 @@ class AgentRunner(private val app: App) {
     /** the cloud session of each running chat, so side calls (chat title, compaction) can use the terminal route too */
     private val sessions = java.util.concurrent.ConcurrentHashMap<String, CloudSession>()
 
-    private fun terminalHooks(chatId: String) = LlmRouter.Hooks(terminal = {
+    private fun terminalHooks(chatId: String, afterRun: Boolean = false) = LlmRouter.Hooks(terminal = {
         if (!app.extras.viaTerminal.value) null
-        // the title is made just after the run ended: a sandbox has no lifecycle to manage, so a fresh connection is fine; a codespace is already stopped, so call directly
-        else sessions[chatId]?.client() ?: if (app.extras.sandboxUrl.value.isNotBlank()) app.newCloudSession().client() else null
+        // the chat title is made just after the run ended: a sandbox has no lifecycle to manage, so a short-lived link that deletes itself after each call is used; a codespace is already stopped, so call directly
+        else if (afterRun) { if (app.extras.sandboxUrl.value.isNotBlank()) app.newCloudSession().terminalLink(keep = false) else null }
+        else sessions[chatId]?.terminalLink()
     })
 
     private suspend fun run(chatId: String) {
@@ -441,7 +442,7 @@ class AgentRunner(private val app: App) {
                         if (now - lastThinkEmit > 60) { lastThinkEmit = now; liveThink.update { it + (id to ThinkLive(tsb.toString(), tStart)) } }
                     },
                     onThinkSig = { sig.append(it) },
-                    terminal = { if (app.extras.viaTerminal.value) cloud.client() else null },
+                    terminal = { if (app.extras.viaTerminal.value) cloud.terminalLink() else null },
                     onTokens = { p, model, t ->
                         // the ledger: tokens always, dollars where the provider lists a price (a model it calls free costs nothing)
                         runCatching { app.extras.addUsage(chatId, t.prompt, t.completion, p.prices[model], t.estimated, free = model in p.free) }
@@ -647,7 +648,7 @@ class AgentRunner(private val app: App) {
         val canAsk = store.current() != null || (store.autoMode.value && store.candidates().isNotEmpty())
         val raw = if (!canAsk) "" else runCatching {
             val sb = StringBuilder()
-            withTimeout(45_000) { LlmRouter.stream(store, TitleMaker.SYSTEM, listOf(LlmMsg("user", TitleMaker.prompt(users, files))), emptyList(), terminalHooks(chatId)) { sb.append(it) } }
+            withTimeout(45_000) { LlmRouter.stream(store, TitleMaker.SYSTEM, listOf(LlmMsg("user", TitleMaker.prompt(users, files))), emptyList(), terminalHooks(chatId, afterRun = true)) { sb.append(it) } }
             sb.toString()
         }.getOrDefault("")
         val title = TitleMaker.clean(raw, firstReply).ifBlank { TitleMaker.fallback(users) }

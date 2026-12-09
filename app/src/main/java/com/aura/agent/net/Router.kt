@@ -86,7 +86,7 @@ object LlmRouter {
         val onThinking: (String) -> Unit = {},
         val onThinkSig: (String) -> Unit = {},
         /** the user's sandbox/codespace client when AI calls should run through its terminal; null (or a throw) means call the provider directly */
-        val terminal: (suspend () -> CloudClient?)? = null,
+        val terminal: (suspend () -> TerminalLink?)? = null,
     )
 
     private fun switchable(e: LlmError) = e.dead || e.code == 0 || e.code in setOf(401, 403, 408, 429) || e.code in 500..599

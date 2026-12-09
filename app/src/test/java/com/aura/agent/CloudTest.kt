@@ -163,6 +163,7 @@ class CloudTest {
 
     @Test fun with_the_terminal_option_on_the_provider_call_runs_as_curl_in_the_sandbox_not_from_the_phone() {
         val sse = "data: {\"choices\":[{\"delta\":{\"content\":\"Hello via terminal\"}}]}\n\ndata: [DONE]\n\n"
+        val execBodies = CopyOnWriteArrayList<String>()
         val s = MockWebServer()
         s.dispatcher = object : Dispatcher() {
             override fun dispatch(r: RecordedRequest): MockResponse {
@@ -174,6 +175,7 @@ class CloudTest {
                     p == "/cs/exec_start" -> json("{\"job_id\":\"j1\"}")
                     p.startsWith("/cs/exec_poll") -> json(org.json.JSONObject().put("done", true).put("exit", 0).put("offset", 1).put("output", sse + "\n__AURA_HTTP__200 text/event-stream").toString())
                     p == "/cs/exec_delete" -> json("{\"ok\":true}")
+                    p == "/cs/exec" -> { execBodies += r.body.readUtf8(); json("{\"exit\":0,\"stdout\":\"\",\"stderr\":\"\"}") }
                     p.startsWith("/v1/chat/completions") -> sseText("Direct answer")
                     else -> json("{}", 404)
                 }
@@ -189,6 +191,7 @@ class CloudTest {
         assertTrue("curl ran as a job", log.contains("POST /cs/exec_start"))
         assertTrue("the job was deleted once read", log.contains("POST /cs/exec_delete"))
         assertTrue("the phone never called the provider itself", log.none { it.contains("/v1/chat/completions") })
+        assertTrue("when the task ended its folder was deleted from the terminal", execBodies.any { it.contains("rm -rf /tmp/aura-run-") })
         app.extras.setViaTerminal(false)
     }
 

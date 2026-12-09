@@ -286,7 +286,7 @@ object Llm {
         think: com.aura.agent.agent.ThinkMode? = null,
         onThinking: (String) -> Unit = {},
         onThinkSig: (String) -> Unit = {},
-        terminal: (suspend () -> CloudClient?)? = null,
+        terminal: (suspend () -> TerminalLink?)? = null,
     ): List<ToolCall> = withContext(Dispatchers.IO) {
         ModelGuard.reason(p, model)?.let { throw LlmError(ModelGuard.warning(p, model, it), 400) }
         var fmt = learnedWire[wireKey(p)]?.takeIf { it == WireBodies.CHAT || it == WireBodies.RESPONSES } ?: WireBodies.detect(p)
@@ -371,24 +371,34 @@ object Llm {
 
     /**
      * Makes the provider call with curl inside the user's sandbox/codespace and hands back the answer as a normal response.
-     * The request (with its key) goes in two temporary files there, curl runs as a detached job that survives a dropped phone
-     * connection, and both files and the job are deleted as soon as the answer has been read.
+     * When the task starts the key config is pulled into a private folder there once; every call then sends only its own request,
+     * and the whole folder is deleted when the task ends (CloudSession.stop; a sweep also removes stale ones after 2 hours).
+     * curl runs as a detached job that survives a dropped phone connection and the job is forgotten once its answer is read.
      */
-    private suspend fun viaTerminal(c: CloudClient, req: Request): okhttp3.Response {
+    private suspend fun viaTerminal(l: TerminalLink, req: Request): okhttp3.Response {
+        val c = l.client
         val id = java.util.UUID.randomUUID().toString().take(12)
-        val cfg = "/tmp/aura-$id.cfg"; val data = "/tmp/aura-$id.json"
         val body = okio.Buffer().also { req.body?.writeTo(it) }.readByteArray()
         val config = buildString {
             append("url = ").append(curlQuote(req.url.toString())).append('\n')
             for ((n, v) in req.headers) append("header = ").append(curlQuote("$n: $v")).append('\n')
         }
-        c.upload(data, body); c.upload(cfg, config.toByteArray())
+        val cfgName = if (l.keep) "h-" + java.security.MessageDigest.getInstance("SHA-256").digest(config.toByteArray()).take(6).joinToString("") { "%02x".format(it) } + ".cfg" else "h-$id.cfg"
+        val cfg = "${l.dir}/$cfgName"; val data = "${l.dir}/b-$id.json"
+        if (!l.keep || l.pulled.add(cfgName)) {
+            try { c.upload(cfg, config.toByteArray()) } catch (e: Exception) { l.pulled.remove(cfgName); throw e }
+        }
+        c.upload(data, body)
         val mark = "__AURA_HTTP__"
-        val cmd = "trap 'rm -f $cfg $data' EXIT; curl -sS --max-time 900 -X POST -K $cfg --data-binary @$data -w '\\n$mark%{http_code} %{content_type}'"
-        val r = try { c.execStream(cmd, 960, null, emptyMap()) {} } finally { /* the trap already removed both files */ }
-        val out = r.stdout
+        val gone = if (l.keep) data else "$data $cfg"
+        val sweep = "find /tmp -maxdepth 1 -name 'aura-run-*' -mmin +120 -exec rm -rf {} + 2>/dev/null"
+        val cmd = "$sweep; trap 'rm -f $gone' EXIT; curl -sS --max-time 900 -X POST -K $cfg --data-binary @$data -w '\\n$mark%{http_code} %{content_type}'"
+        val out = c.execStream(cmd, 960, null, emptyMap()) {}.stdout
         val at = out.lastIndexOf(mark)
-        if (at < 0) throw IOException("The terminal could not reach the provider: " + out.take(300).trim())
+        if (at < 0) {
+            l.pulled.remove(cfgName)   // the config may have been swept away: pull it in again on the retry
+            throw IOException("The terminal could not reach the provider: " + out.take(300).trim())
+        }
         val tail = out.substring(at + mark.length).trim()
         val code = tail.substringBefore(' ').toIntOrNull() ?: throw IOException("The terminal got no HTTP answer from the provider")
         val ct = tail.substringAfter(' ', "application/json").ifBlank { "application/json" }
