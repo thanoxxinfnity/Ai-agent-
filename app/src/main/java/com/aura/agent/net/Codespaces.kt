@@ -48,9 +48,12 @@ class CloudClient(private val base: String, private val pat: String, private val
                 val t = r.body?.string().orEmpty()
                 when {
                     r.isSuccessful && t.contains("ok") -> null
-                    r.code == 401 || r.code == 403 -> "the login was refused (HTTP ${r.code}): the sandbox username/password in Settings are missing or wrong, or the tunnel has its own login (for example ngrok --basic-auth) that does not match"
+                    r.code == 401 || r.code == 403 -> "the login was refused (HTTP ${r.code}): the sandbox username/password in Settings are missing or wrong (the username is case-sensitive: type it exactly as on the tunnel), or the tunnel has its own login (for example ngrok --basic-auth) that does not match"
                     "ERR_NGROK" in t || r.code in setOf(502, 503, 504) -> "the tunnel is up but nothing answers behind it (HTTP ${r.code}): exec_server.py is not running on your machine, or it listens on another port"
-                    r.code == 404 -> "this address is not the Aura exec server (HTTP 404): check the tunnel URL"
+                    r.code == 404 -> {
+                        val other = r.header("Server").orEmpty().takeIf { it.isNotBlank() }
+                        "this address is not the Aura exec server (HTTP 404${other?.let { ", it is answering as $it" }.orEmpty()}): the tunnel points at another program. Run exec_server.py (the one inside the Aura app files) and point the tunnel at its port (8787 unless AURA_PORT is set)"
+                    }
                     else -> "unexpected answer (HTTP ${r.code}): ${t.take(120).trim()}"
                 }
             }
