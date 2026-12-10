@@ -69,7 +69,7 @@ class SettingsSmokeTest : UiBase() {
         settingsList().performScrollToNode(hasText("GitHub Codespace Token (PAT)")); rule.waitForIdle()
         assertTrue("title", text("GitHub Codespace Token (PAT)"))
         settingsList().performScrollToNode(hasText("Save and verify")); rule.waitForIdle()
-        assertTrue("hint", text("Personal Access Tokens (Classic)") && text("`codespace` aur `repo`"))
+        assertTrue("hint", text("Personal Access Tokens (Classic)") && text("`codespace` and `repo`"))
         assertTrue("button", text("Save and verify"))
     }
 }
