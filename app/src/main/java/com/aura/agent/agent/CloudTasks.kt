@@ -27,8 +27,23 @@ class CloudTasks(private val app: App) {
     /** tests replace these */
     @Volatile var online: () -> Boolean = { isOnline(app) }
     @Volatile var schedule: () -> Unit = { scheduleWake(app) }
+    /** after a task is handed to the cloud: an expedited check plus a periodic one, so the answer arrives with the app closed */
+    @Volatile var kick: () -> Unit = { scheduleWake(app, expedited = true) }
 
     fun enabled() = app.extras.gatewayUrl.value.isNotBlank()
+
+    /**
+     * The gateway's login: one written into its address (https://user:pass@host), else the sandbox login when the gateway is the
+     * user's own Aura sandbox (same host), so the sandbox address can simply be used as the gateway address too.
+     */
+    internal fun login(base: String = app.extras.gatewayUrl.value): Pair<String, String>? {
+        Gateway.login(base)?.let { return it }
+        val gwHost = Gateway.normalize(base)?.let { runCatching { java.net.URI(it).host }.getOrNull() } ?: return null
+        val sb = app.extras.sandboxUrl.value.trim()
+        val sbHost = runCatching { java.net.URI(sb).host }.getOrNull()
+        val user = app.extras.sandboxUser.value
+        return if (sbHost != null && sbHost.equals(gwHost, ignoreCase = true) && user.isNotBlank()) user to app.extras.sandboxPass.value else null
+    }
 
     suspend fun pending(chatId: String): MessageEntity? = dao.messagesOnce(chatId).lastOrNull { it.role == "switch" && it.toolName == "gateway" }
 
@@ -50,8 +65,13 @@ class CloudTasks(private val app: App) {
         val base = app.extras.gatewayUrl.value
         try {
             val body = buildBody(row.chatId) ?: return fail(row, "Pick a model in Settings first: the gateway needs a provider to run your message.")
-            val id = Gateway.submit(base, body)
+            val auth = login(base)
+            // the user's own sandbox gets the gateway installed or updated from the copy inside the app (once per app run)
+            Gateway.ensureInstalled(base, auth) { setStatus(row, it) }
+            val id = Gateway.submit(base, body, auth)
+            // the task id is saved at once: from here the cloud runs the task to the end whatever happens to the phone
             setStatus(row, PROCESSING, id)
+            kick()
         } catch (e: GatewayException) {
             if (e.network) { setStatus(row, WAITING); schedule() } else fail(row, e.message ?: "The gateway refused the task.")
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -65,9 +85,11 @@ class CloudTasks(private val app: App) {
         val (p, model) = app.store.current() ?: return null
         val chat = dao.messagesOnce(chatId).filter { !it.compacted && it.content.isNotBlank() && ((it.role == "user" || it.role == "assistant") && it.toolCalls == null || (it.role == "note" && (it.toolName == CALL || it.toolName == RESULT || it.toolName == CONTINUE))) }
             .takeLast(40).map { (if (it.toolName == CALL) "assistant" else if (it.toolName == RESULT || it.toolName == CONTINUE) "user" else it.role) to it.content }
-        val system = "You are Aura, a helpful assistant inside an Android app. Answer in the language the user writes in. Write any web search query as short English keywords. " +
-            "You can use the web: to search, reply with ONLY one JSON line {\"tool\":\"web_search\",\"query\":\"short English keywords\"}; to read a web page or GitHub link, reply with ONLY {\"tool\":\"browse_page\",\"url\":\"https://...\"}. " +
-            "The app runs it and sends the result back as the next message; then continue, and answer in plain text when you have enough. Never claim you cannot open links before trying this." +
+        val system = "You are Aura, a helpful assistant inside an Android app. Your work runs on a cloud server, so take the steps you need and finish the task completely; the user reads the final answer later. " +
+            "Answer in the language the user writes in. Write any web search query as short English keywords. " +
+            "You can use the web with the tools web_search and fetch_url when they are offered. Without tool support: to search, reply with ONLY one JSON line {\"tool\":\"web_search\",\"query\":\"short English keywords\"}; to read a web page or GitHub link, reply with ONLY {\"tool\":\"browse_page\",\"url\":\"https://...\"}. " +
+            "The result comes back as the next message; then continue, and answer in plain text when you have enough. Never claim you cannot open links before trying this. " +
+            "Write complete, working code with no placeholders or TODOs. Put code, a document or a web page longer than 12 lines inside <artifact title=\"short title\" type=\"code|html|markdown|svg\" language=\"...\">...</artifact> and keep the explanation outside it." +
             app.store.thinkMode.value.let { m -> if (m.thinks) " " + m.prompt + " " + ThinkMode.TAG_PROMPT else " " + m.prompt }
         // the search and browser addresses come from the three Settings fields, nothing is built in
         return Gateway.body(listOf("system" to system) + chat, p, model, app.extras.searchUrl.value.trim(), app.extras.cloudMcpUrl.value.trim())
@@ -90,11 +112,12 @@ class CloudTasks(private val app: App) {
         if (base.isBlank()) { fail(row, "The Cloud Agent Gateway address was removed, so the answer cannot be fetched."); return true }
         if (!online()) { if (row.content != PROCESSING) setStatus(row, PROCESSING); return false }
         return try {
-            val t = Gateway.fetch(base, id)
+            val auth = login(base)
+            val t = Gateway.fetch(base, id, auth)
             when {
-                t.status == "completed" && runTools(row, t.result.orEmpty()) -> false
-                t.status == "completed" -> { deliver(row, t.result.orEmpty().ifBlank { "(The cloud returned an empty answer.)" }, error = false, extra = t.thinking); true }
-                t.failed -> { deliver(row, t.error?.takeIf { it.isNotBlank() } ?: "The cloud could not finish this task.", error = true); true }
+                t.status == "completed" && runTools(row, t.chatText()) -> { Gateway.delete(base, id, auth); false }
+                t.status == "completed" -> { deliver(row, t.chatText().ifBlank { "(The cloud returned an empty answer.)" }, error = false, extra = t.thinking); Gateway.delete(base, id, auth); true }
+                t.failed -> { deliver(row, t.error?.takeIf { it.isNotBlank() } ?: "The cloud could not finish this task.", error = true); Gateway.delete(base, id, auth); true }
                 else -> { if (row.content != PROCESSING) setStatus(row, PROCESSING); false }
             }
         } catch (e: GatewayException) {
@@ -262,13 +285,26 @@ class CloudTasks(private val app: App) {
          * is off and the 2s foreground poll has stopped. A short, constant backoff keeps background checks frequent regardless of
          * how long the task runs, so the answer (or notification) shows up soon after the gateway actually finishes.
          */
-        fun scheduleWake(ctx: Context) {
+        fun scheduleWake(ctx: Context, expedited: Boolean = false) {
             runCatching {
-                val req = OneTimeWorkRequestBuilder<GatewayWorker>().setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build())
-                    .setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.SECONDS).build()
-                WorkManager.getInstance(ctx).enqueueUniqueWork("aura-gateway", ExistingWorkPolicy.KEEP, req)
+                val online = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+                val b = OneTimeWorkRequestBuilder<GatewayWorker>().setConstraints(online).setBackoffCriteria(BackoffPolicy.LINEAR, 15, TimeUnit.SECONDS)
+                // expedited: runs as soon as there is a network, even in Doze; without quota it simply runs as normal work
+                if (expedited) b.setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                val wm = WorkManager.getInstance(ctx)
+                wm.enqueueUniqueWork(ONE_TIME, if (expedited) ExistingWorkPolicy.REPLACE else ExistingWorkPolicy.KEEP, b.build())
+                // and a periodic check every 15 minutes (the shortest Android allows) while anything waits, in case the phone
+                // kills the one-time chain; it removes itself once nothing is pending
+                val periodic = PeriodicWorkRequestBuilder<GatewayWorker>(15, TimeUnit.MINUTES).setConstraints(online).addTag(PERIODIC_TAG).build()
+                wm.enqueueUniquePeriodicWork(PERIODIC, ExistingPeriodicWorkPolicy.KEEP, periodic)
             }
         }
+
+        fun stopPeriodic(ctx: Context) { runCatching { WorkManager.getInstance(ctx).cancelUniqueWork(PERIODIC) } }
+
+        const val ONE_TIME = "aura-gateway"
+        const val PERIODIC = "aura-gateway-periodic"
+        const val PERIODIC_TAG = "aura-gateway-periodic-tag"
     }
 }
 
@@ -279,7 +315,17 @@ class GatewayWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ct
             // a message that still could not be sent (the network dropped again) is tried again later with WorkManager's own back-off;
             // an answer that is simply not ready yet is fetched when the app is opened
             val a = app.cloud.resumeAll(); val b = app.window.resumeAll()
-            if (a || b) Result.retry() else Result.success()
+            when {
+                a || b -> if (tags.contains(CloudTasks.PERIODIC_TAG)) Result.success() else Result.retry()   // the periodic one simply runs again later
+                else -> { CloudTasks.stopPeriodic(app); Result.success() }
+            }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { Result.retry() }
+    }
+
+    /** Android 11 and older run expedited work as a short foreground job, which needs a notification. */
+    override suspend fun getForegroundInfo(): ForegroundInfo {
+        val n = NotificationCompat.Builder(applicationContext, App.CH_ASK).setSmallIcon(R.drawable.ic_sparkle)
+            .setContentTitle("Fetching your cloud answer").setPriority(NotificationCompat.PRIORITY_LOW).setSilent(true).build()
+        return ForegroundInfo(7_002, n)
     }
 }

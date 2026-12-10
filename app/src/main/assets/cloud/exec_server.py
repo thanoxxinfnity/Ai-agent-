@@ -3,9 +3,9 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "7"
+VERSION = "8"
 
-import base64, hmac, json, os, subprocess, sys, threading, time, urllib.error, urllib.request
+import base64, hmac, json, os, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -453,6 +453,98 @@ def _agent_start(data):
     return tid
 
 
+
+# ---------- Cloud Gateway: /api/tasks is passed to aura_gateway.js (Node) on this machine ----------
+# The gateway runs each chat task to the end on its own, so the phone can close the app or lose its network. It listens only on
+# 127.0.0.1; this server's login protects it. It is started on demand and keeps running when this server restarts.
+GATEWAY_PORT = int(os.environ.get("AURA_GATEWAY_PORT") or 8790)
+GATEWAY_LOCK = threading.Lock()
+GATEWAY_PID = os.path.expanduser("~/.aura-gateway.pid")
+_LOCAL = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def _gateway_script():
+    for p in (os.environ.get("AURA_GATEWAY_JS"), os.path.expanduser("~/aura_gateway.js"),
+              os.path.join(os.path.dirname(os.path.abspath(__file__)), "aura_gateway.js")):
+        if p and os.path.isfile(p):
+            return p
+    return None
+
+
+def _gateway_call(method, path, body=None, timeout=30):
+    req = urllib.request.Request("http://127.0.0.1:%d%s" % (GATEWAY_PORT, path), data=body if method in ("POST", "PUT") else None,
+                                 method=method, headers={"Content-Type": "application/json"})
+    try:
+        with _LOCAL.open(req, timeout=timeout) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+def _gateway_up():
+    try:
+        return _gateway_call("GET", "/api/health", timeout=3)[0] == 200
+    except Exception:
+        return False
+
+
+def _gateway_stop():
+    try:
+        with open(GATEWAY_PID) as f:
+            os.kill(int(f.read().strip()), signal.SIGTERM)
+    except Exception:
+        pass
+    for _ in range(30):
+        if not _gateway_up():
+            return
+        time.sleep(0.2)
+
+
+def _gateway_start():
+    """Starts the gateway when it is not answering. Returns None when it runs, otherwise the reason it cannot."""
+    if _gateway_up():
+        return None
+    js = _gateway_script()
+    if not js:
+        return "the Cloud Gateway is not installed on this sandbox (aura_gateway.js is missing); the Aura app installs it on its next request"
+    node = shutil.which("node") or shutil.which("nodejs")
+    if not node:
+        return "Node.js is not installed on this sandbox; install it (for example: apt-get install -y nodejs) so the Cloud Gateway can run"
+    env = dict(os.environ, AURA_GATEWAY_PORT=str(GATEWAY_PORT), AURA_GATEWAY_HOST="127.0.0.1")
+    with open(os.path.expanduser("~/aura-gateway.log"), "ab") as log:
+        p = subprocess.Popen([node, js], stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env, start_new_session=True,
+                             cwd=os.path.expanduser("~"))
+    with open(GATEWAY_PID, "w") as f:
+        f.write(str(p.pid))
+    for _ in range(50):
+        if _gateway_up():
+            return None
+        if p.poll() is not None:
+            break
+        time.sleep(0.2)
+    try:
+        with open(os.path.expanduser("~/aura-gateway.log"), "rb") as f:
+            f.seek(max(0, os.path.getsize(f.name) - 600))
+            last = f.read().decode("utf-8", "replace").strip()
+    except Exception:
+        last = ""
+    return "the Cloud Gateway did not start" + (": " + last[-400:] if last else "")
+
+
+def _gateway_proxy(method, path, body):
+    try:
+        return _gateway_call(method, path, body)
+    except Exception:
+        with GATEWAY_LOCK:
+            why = _gateway_start()
+        if why:
+            return 502, json.dumps({"ok": False, "error": why, "install": _gateway_script() is None}).encode()
+        try:
+            return _gateway_call(method, path, body)
+        except Exception as e:
+            return 502, json.dumps({"ok": False, "error": "the Cloud Gateway did not answer: %s" % e}).encode()
+
+
 class H(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -507,6 +599,9 @@ class H(BaseHTTPRequestHandler):
         try:
             if u.path == "/health":
                 return self._send(200, {"ok": True, "version": VERSION})
+            if u.path == "/api/health" or u.path.startswith("/api/tasks"):
+                code, out = _gateway_proxy("GET", u.path, None)
+                return self._send(code, out)
             if u.path == "/file":
                 p = self._path(q)
                 if not os.path.isfile(p):
@@ -554,6 +649,16 @@ class H(BaseHTTPRequestHandler):
         except Exception as e:
             self._send(500, {"error": str(e)})
 
+    def do_DELETE(self):
+        self._body()
+        if not self._authorized():
+            return self._reject()
+        u = urlparse(self.path)
+        if u.path.startswith("/api/tasks/"):
+            code, out = _gateway_proxy("DELETE", u.path, None)
+            return self._send(code, out)
+        self._send(404, {"error": "not found"})
+
     def _chunk(self, obj):
         b = (json.dumps(obj) + "\n").encode()
         self.wfile.write(b"%x\r\n" % len(b) + b + b"\r\n")
@@ -593,6 +698,14 @@ class H(BaseHTTPRequestHandler):
             return self._reject()
         u = urlparse(self.path)
         try:
+            if u.path.startswith("/api/tasks"):
+                code, out = _gateway_proxy("POST", u.path, body)
+                return self._send(code, out)
+            if u.path == "/gateway/restart":
+                with GATEWAY_LOCK:
+                    _gateway_stop()
+                    why = _gateway_start()
+                return self._send(502 if why else 200, {"ok": not why, "error": why})
             data = json.loads(body or b"{}")
             if u.path == "/agent/start":
                 return self._send(200, {"task": _agent_start(data)})

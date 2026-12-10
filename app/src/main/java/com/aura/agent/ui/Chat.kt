@@ -134,6 +134,8 @@ fun ChatHost(vm: MainVM) {
     val chats by vm.chats.collectAsState()
     val currentId by vm.currentId.collectAsState()
     val messages by vm.messages.collectAsState()
+    // opening a chat asks the cloud at once for any answer it finished while the app was closed or offline
+    LaunchedEffect(currentId) { if (currentId != null) runCatching { vm.cloudPoll() } }
     val running by vm.running.collectAsState()
     val providers by vm.store.providers.collectAsState()
     val activeProvider by vm.store.activeProvider.collectAsState()

@@ -1,0 +1,369 @@
+#!/usr/bin/env node
+// Aura Cloud Gateway: runs the whole agent loop for a chat message on this server, so the phone can close the app or lose its
+// network and still get the finished answer later.
+//
+//   POST   /api/tasks        {messages, provider:{baseUrl, apiKey, model, headers}, system?, searchUrl?, mcpUrl?, autoContinue?, maxContinues?}
+//                           -> {ok:true, taskId}
+//   GET    /api/tasks/:id    -> {ok:true, task:{id, status: running|completed|failed, result, answer, thinking, artifacts, error, steps, ...}}
+//   DELETE /api/tasks/:id    -> {ok:true}   (the phone calls this once the result is saved)
+//   GET    /api/health       -> {ok:true, version, tasks}
+//
+// No dependencies (Node 18+). Tasks are kept as small JSON files in AURA_GATEWAY_DIR (default ~/aura-gateway-tasks) without the API
+// key, and finished ones are deleted after 24 hours. Set AURA_GATEWAY_TOKEN to require "Authorization: Bearer <token>".
+'use strict';
+const http = require('http');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const crypto = require('crypto');
+
+const VERSION = '1';
+const PORT = parseInt(process.env.AURA_GATEWAY_PORT || '8790', 10);
+const HOST = process.env.AURA_GATEWAY_HOST || '127.0.0.1';
+const TOKEN = process.env.AURA_GATEWAY_TOKEN || '';
+const DIR = process.env.AURA_GATEWAY_DIR || path.join(os.homedir(), 'aura-gateway-tasks');
+const TTL_MS = (parseFloat(process.env.AURA_GATEWAY_TTL_HOURS || '24') || 24) * 3600 * 1000;
+const MAX_STEPS = 16;          // model turns per task (tool rounds and continuations together)
+const MAX_CONTINUES_CAP = 4;   // automatic "continue" after an answer cut off by the length limit
+const MAX_BODY = 8 * 1024 * 1024;
+const CALL_TIMEOUT_MS = 10 * 60 * 1000;
+const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 Aura';
+
+fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
+
+const tasks = new Map();   // id -> task (with the provider key only in memory, never on disk)
+
+function save(t) {
+  const { provider, messages, system, cancelled, ...rest } = t;
+  const file = path.join(DIR, t.id + '.json');
+  fs.writeFile(file + '.tmp', JSON.stringify(rest), { mode: 0o600 }, (e) => { if (!e) fs.rename(file + '.tmp', file, () => {}); });
+}
+
+function publicView(t) {
+  const { provider, messages, system, cancelled, ...rest } = t;
+  return rest;
+}
+
+function load() {
+  for (const f of fs.readdirSync(DIR)) {
+    if (!f.endsWith('.json')) continue;
+    try {
+      const t = JSON.parse(fs.readFileSync(path.join(DIR, f), 'utf8'));
+      // a task that was still running when the server stopped cannot go on: its key was never written to disk
+      if (t.status === 'running') { t.status = 'failed'; t.error = 'The gateway restarted while this task was running. Send the message again.'; t.finishedAt = Date.now(); save(t); }
+      tasks.set(t.id, t);
+    } catch (_) { /* a half-written file is ignored */ }
+  }
+}
+
+function cleanup() {
+  const now = Date.now();
+  for (const [id, t] of tasks) {
+    const age = now - (t.finishedAt || t.createdAt || now);
+    if ((t.status !== 'running' && age > TTL_MS) || (t.status === 'running' && now - t.createdAt > TTL_MS)) {
+      tasks.delete(id);
+      fs.unlink(path.join(DIR, id + '.json'), () => {});
+    }
+  }
+}
+
+// ---------- answer parsing ----------
+
+/** Splits reasoning written inside <think> tags from the answer. */
+function splitThink(text) {
+  let answer = '', think = '';
+  const re = /<(think|thinking)>([\s\S]*?)(<\/\1>|$)/gi;
+  let last = 0, m;
+  while ((m = re.exec(text)) !== null) { answer += text.slice(last, m.index); think += (think ? '\n\n' : '') + m[2].trim(); last = m.index + m[0].length; }
+  answer += text.slice(last);
+  return { answer: answer.trim(), think: think.trim() };
+}
+
+/** The <artifact title=".." type=".." language=".."> blocks of an answer, and the answer text without them. */
+function extractArtifacts(text) {
+  const artifacts = [];
+  const re = /<artifact\b([^>]*)>([\s\S]*?)<\/artifact>/gi;
+  const attr = (s, k) => { const m = new RegExp(k + '\\s*=\\s*("([^"]*)"|\'([^\']*)\')', 'i').exec(s); return m ? (m[2] !== undefined ? m[2] : m[3]) : ''; };
+  const rest = text.replace(re, (_, attrs, body) => {
+    let content = body.replace(/^\s*\n/, '').replace(/\n\s*$/, '');
+    const fence = /^```[\w-]*\n([\s\S]*?)\n?```\s*$/.exec(content.trim());
+    if (fence) content = fence[1];
+    artifacts.push({ title: attr(attrs, 'title') || 'Untitled', type: attr(attrs, 'type') || 'code', language: attr(attrs, 'language'), content });
+    return '';
+  });
+  return { artifacts, text: rest.replace(/\n{3,}/g, '\n\n').trim() };
+}
+
+// ---------- tools that run here ----------
+
+const TOOLS = [
+  { type: 'function', function: { name: 'web_search', description: 'Search the web. Returns titles, links and snippets.', parameters: { type: 'object', properties: { query: { type: 'string' } }, required: ['query'] } } },
+  { type: 'function', function: { name: 'fetch_url', description: 'Read a web page or file (http/https GET) as text.', parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } } },
+];
+
+function htmlToText(h) {
+  return h.replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr)>/gi, '\n').replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
+    .replace(/[ \t]+/g, ' ').replace(/\n\s*\n+/g, '\n\n').trim();
+}
+
+async function getText(url, ms = 25000) {
+  const r = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'text/html,application/json,text/plain,*/*' }, signal: AbortSignal.timeout(ms), redirect: 'follow' });
+  const body = await r.text();
+  return { status: r.status, type: r.headers.get('content-type') || '', body };
+}
+
+async function webSearch(query, searchUrl) {
+  if (searchUrl) {
+    const u = searchUrl.includes('{q}') ? searchUrl.replace('{q}', encodeURIComponent(query)) : searchUrl + (searchUrl.includes('?') ? '&' : '?') + 'q=' + encodeURIComponent(query);
+    const r = await getText(u);
+    try {
+      const j = JSON.parse(r.body);
+      const list = Array.isArray(j) ? j : (j.results || j.items || j.data || []);
+      return list.slice(0, 8).map((x) => `${x.title || ''}\n${x.url || x.link || ''}\n${x.snippet || x.description || x.content || ''}`).join('\n\n') || '(no results)';
+    } catch (_) { return r.body.slice(0, 6000); }
+  }
+  const r = await getText('https://html.duckduckgo.com/html/?q=' + encodeURIComponent(query));
+  const out = [];
+  const re = /class="result__a" href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g;
+  let m;
+  while ((m = re.exec(r.body)) && out.length < 8) {
+    let link = m[1];
+    const u = /uddg=([^&]+)/.exec(link); if (u) link = decodeURIComponent(u[1]);
+    out.push(`${htmlToText(m[2])}\n${link}\n${htmlToText(m[3])}`);
+  }
+  return out.join('\n\n') || '(no results: the search page may have blocked this server; try fetch_url on a site directly)';
+}
+
+async function fetchUrl(url) {
+  if (!/^https?:\/\//i.test(url)) return 'ERROR: only http and https addresses work';
+  const r = await getText(url);
+  const text = /html/i.test(r.type) ? htmlToText(r.body) : r.body;
+  return (r.status >= 400 ? `HTTP ${r.status}\n` : '') + text.slice(0, 12000);
+}
+
+async function runTool(name, args, task) {
+  try {
+    const a = typeof args === 'string' ? JSON.parse(args || '{}') : (args || {});
+    if (name === 'web_search') return await webSearch(String(a.query || a.q || ''), task.searchUrl);
+    if (name === 'fetch_url' || name === 'browse_page' || name === 'web_fetch') return await fetchUrl(String(a.url || ''));
+    return 'ERROR: unknown tool ' + name;
+  } catch (e) { return 'ERROR: ' + (e && e.message || e); }
+}
+
+/** A model without tool support may answer with only a JSON line like {"tool":"web_search","query":"..."}: treat it as a call. */
+function textToolCall(text) {
+  const t = text.trim();
+  if (!t.startsWith('{') || !t.endsWith('}') || t.length > 2000) return null;
+  try {
+    const o = JSON.parse(t);
+    const name = String(o.tool || o.name || '');
+    if (/search/i.test(name) && (o.query || o.q)) return { name: 'web_search', args: { query: o.query || o.q } };
+    if (o.url) return { name: 'fetch_url', args: { url: o.url } };
+  } catch (_) { /* not JSON */ }
+  return null;
+}
+
+// ---------- the model call (OpenAI chat completions, streamed) ----------
+
+async function callModel(task, msgs, withTools) {
+  const p = task.provider;
+  const url = p.baseUrl.replace(/\/+$/, '') + '/chat/completions';
+  const body = { model: p.model, messages: msgs, stream: true };
+  if (withTools) body.tools = TOOLS;
+  const headers = Object.assign({ 'Content-Type': 'application/json', Accept: 'text/event-stream', 'User-Agent': UA }, p.headers || {});
+  if (p.apiKey) headers.Authorization = 'Bearer ' + p.apiKey;
+  let lastErr = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    if (task.cancelled) throw new Error('Stopped.');
+    let r;
+    try { r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(CALL_TIMEOUT_MS) }); }
+    catch (e) { lastErr = 'could not reach the provider: ' + (e && e.message || e); await sleep(2000 * (attempt + 1)); continue; }
+    if (!r.ok) {
+      const t = (await r.text()).slice(0, 400);
+      // a provider without tool support: ask again without tools once
+      if ((r.status === 400 || r.status === 422) && withTools && /tool/i.test(t)) { delete body.tools; withTools = false; continue; }
+      lastErr = `the provider answered HTTP ${r.status}: ${t}`;
+      if (![408, 429, 500, 502, 503, 504].includes(r.status)) break;
+      const ra = parseInt(r.headers.get('retry-after') || '0', 10);
+      await sleep(Math.min(Math.max(ra * 1000, 3000 * (attempt + 1)), 60000));
+      continue;
+    }
+    return await readStream(r, task);
+  }
+  throw new Error(lastErr || 'the provider did not answer');
+}
+
+/** Reads an SSE (or plain JSON) answer: text, reasoning, tool calls and the finish reason. */
+async function readStream(r, task) {
+  const ctype = r.headers.get('content-type') || '';
+  const out = { content: '', reasoning: '', calls: [], finish: null };
+  const slots = new Map();
+  const take = (obj) => {
+    if (obj.error) throw new Error(obj.error.message || JSON.stringify(obj.error));
+    const ch = (obj.choices || [])[0]; if (!ch) return;
+    const d = ch.delta || ch.message || {};
+    if (d.reasoning_content || d.reasoning) out.reasoning += d.reasoning_content || d.reasoning;
+    if (d.content) { out.content += d.content; task.progress = out.content.length; }
+    for (const tc of d.tool_calls || []) {
+      const i = tc.index != null ? tc.index : slots.size;
+      const s = slots.get(i) || { id: '', name: '', args: '' };
+      if (tc.id) s.id = tc.id;
+      if (tc.function && tc.function.name) s.name += tc.function.name;
+      if (tc.function && tc.function.arguments) s.args += tc.function.arguments;
+      slots.set(i, s);
+    }
+    if (ch.finish_reason) out.finish = ch.finish_reason;
+  };
+  if (!/event-stream/i.test(ctype)) { take(JSON.parse(await r.text())); }
+  else {
+    const dec = new TextDecoder();
+    let buf = '';
+    for await (const chunk of r.body) {
+      if (task.cancelled) throw new Error('Stopped.');
+      buf += dec.decode(chunk, { stream: true });
+      let nl;
+      while ((nl = buf.indexOf('\n')) >= 0) {
+        const line = buf.slice(0, nl).trim(); buf = buf.slice(nl + 1);
+        if (!line.startsWith('data:')) continue;
+        const data = line.slice(5).trim();
+        if (!data || data === '[DONE]') continue;
+        try { take(JSON.parse(data)); } catch (e) { if (/^\{/.test(data) && e.message && !/JSON/.test(e.message)) throw e; }
+      }
+    }
+  }
+  out.calls = [...slots.values()].filter((s) => s.name).map((s, i) => ({ id: s.id || 'call_' + i, type: 'function', function: { name: s.name, arguments: s.args || '{}' } }));
+  return out;
+}
+
+const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
+
+// ---------- the agent loop ----------
+
+async function runTask(task) {
+  const msgs = (task.system ? [{ role: 'system', content: task.system }] : []).concat(task.messages);
+  let text = '', reasoning = '', continues = 0, tools = true;
+  try {
+    for (let step = 0; step < MAX_STEPS; step++) {
+      task.steps = step + 1; save(task);
+      const r = await callModel(task, msgs, tools);
+      if (r.reasoning) reasoning += (reasoning ? '\n\n' : '') + r.reasoning;
+      const textCall = r.calls.length === 0 ? textToolCall(r.content) : null;
+      if (r.calls.length || textCall) {
+        if (r.calls.length) {
+          msgs.push({ role: 'assistant', content: r.content || null, tool_calls: r.calls });
+          for (const c of r.calls) {
+            task.log.push({ tool: c.function.name, args: c.function.arguments.slice(0, 300) });
+            const res = await runTool(c.function.name, c.function.arguments, task);
+            msgs.push({ role: 'tool', tool_call_id: c.id, content: res.slice(0, 16000) });
+          }
+        } else {
+          task.log.push({ tool: textCall.name, args: JSON.stringify(textCall.args).slice(0, 300) });
+          const res = await runTool(textCall.name, textCall.args, task);
+          msgs.push({ role: 'assistant', content: r.content });
+          msgs.push({ role: 'user', content: `Result of ${textCall.name}:\n${res.slice(0, 16000)}\n\nContinue the task; answer in plain text when you have enough.` });
+        }
+        continue;
+      }
+      text += r.content;
+      // the answer was cut off by the output limit: ask the model to go on from the exact point, a few times at most
+      if (r.finish === 'length' && task.autoContinue && continues < task.maxContinues) {
+        continues++; task.continues = continues;
+        msgs.push({ role: 'assistant', content: r.content });
+        msgs.push({ role: 'user', content: 'Continue exactly where you stopped. Do not repeat anything you already wrote and do not start over.' });
+        tools = false;
+        continue;
+      }
+      break;
+    }
+    const split = splitThink(text);
+    const arts = extractArtifacts(split.answer);
+    task.result = split.answer || '(The model returned an empty answer.)';
+    task.answer = arts.text;
+    task.artifacts = arts.artifacts;
+    task.thinking = [reasoning.trim(), split.think].filter(Boolean).join('\n\n');
+    task.status = 'completed';
+  } catch (e) {
+    task.status = 'failed';
+    task.error = String(e && e.message || e).slice(0, 600);
+  } finally {
+    task.finishedAt = Date.now();
+    delete task.provider;     // the key is forgotten the moment the task ends
+    delete task.messages;
+    delete task.system;
+    save(task);
+  }
+}
+
+// ---------- HTTP ----------
+
+function send(res, code, obj) {
+  const b = JSON.stringify(obj);
+  res.writeHead(code, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(b), 'Cache-Control': 'no-store' });
+  res.end(b);
+}
+
+function readJson(req) {
+  return new Promise((resolve, reject) => {
+    let n = 0; const parts = [];
+    req.on('data', (c) => { n += c.length; if (n > MAX_BODY) { reject(new Error('request too large')); req.destroy(); } else parts.push(c); });
+    req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(parts).toString('utf8') || '{}')); } catch (e) { reject(new Error('the body is not JSON')); } });
+    req.on('error', reject);
+  });
+}
+
+function authorized(req) {
+  if (!TOKEN) return true;
+  const h = req.headers.authorization || '';
+  const given = Buffer.from(h.startsWith('Bearer ') ? h.slice(7) : '');
+  const want = Buffer.from(TOKEN);
+  return given.length === want.length && crypto.timingSafeEqual(given, want);
+}
+
+const server = http.createServer(async (req, res) => {
+  try {
+    const u = new URL(req.url, 'http://x');
+    if (u.pathname === '/api/health') return send(res, 200, { ok: true, version: VERSION, tasks: tasks.size, running: [...tasks.values()].filter((t) => t.status === 'running').length });
+    if (!authorized(req)) return send(res, 401, { ok: false, error: 'unauthorized' });
+    const m = /^\/api\/tasks\/([\w-]+)$/.exec(u.pathname);
+    if (u.pathname === '/api/tasks' && req.method === 'POST') {
+      const b = await readJson(req);
+      const p = b.provider || {};
+      if (!Array.isArray(b.messages) || !b.messages.length) return send(res, 400, { ok: false, error: 'messages are required' });
+      if (!/^https?:\/\//.test(p.baseUrl || '') || !p.model) return send(res, 400, { ok: false, error: 'provider.baseUrl and provider.model are required' });
+      // the phone may send its system prompt as the first message or as "system"
+      const messages = b.messages.filter((x) => x && typeof x.content === 'string' && ['user', 'assistant', 'system'].includes(x.role));
+      let system = typeof b.system === 'string' ? b.system : '';
+      if (!system && messages[0] && messages[0].role === 'system') system = messages.shift().content;
+      const id = 't' + Date.now().toString(36) + crypto.randomBytes(5).toString('hex');
+      const task = {
+        id, status: 'running', createdAt: Date.now(), finishedAt: null, steps: 0, continues: 0, progress: 0, log: [],
+        result: null, answer: null, thinking: null, artifacts: [], error: null,
+        autoContinue: b.autoContinue !== false, maxContinues: Math.min(Math.max(parseInt(b.maxContinues || 4, 10) || 4, 0), MAX_CONTINUES_CAP),
+        searchUrl: typeof b.searchUrl === 'string' ? b.searchUrl : '',
+        provider: { baseUrl: p.baseUrl, apiKey: p.apiKey || '', model: p.model, headers: p.headers || {} },
+        system, messages: messages.filter((x) => x.role !== 'system'),
+      };
+      tasks.set(id, task); save(task);
+      runTask(task);   // runs on its own; the answer is read later with GET
+      return send(res, 200, { ok: true, taskId: id });
+    }
+    if (m && req.method === 'GET') {
+      const t = tasks.get(m[1]);
+      return t ? send(res, 200, { ok: true, task: publicView(t) }) : send(res, 404, { ok: false, error: 'no such task' });
+    }
+    if (m && req.method === 'DELETE') {
+      const t = tasks.get(m[1]);
+      if (t) { t.cancelled = true; tasks.delete(m[1]); fs.unlink(path.join(DIR, m[1] + '.json'), () => {}); }
+      return send(res, 200, { ok: true });
+    }
+    send(res, 404, { ok: false, error: 'not found' });
+  } catch (e) {
+    send(res, 400, { ok: false, error: String(e && e.message || e) });
+  }
+});
+
+load();
+cleanup();
+setInterval(cleanup, 10 * 60 * 1000).unref();
+server.listen(PORT, HOST, () => console.log(`Aura gateway v${VERSION} on http://${HOST}:${PORT} (tasks in ${DIR})`));
