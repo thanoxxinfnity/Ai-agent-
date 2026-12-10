@@ -68,7 +68,7 @@ class SandboxWindow(private val app: App) {
         val chat = dao.messagesOnce(chatId).filter { !it.compacted && it.content.isNotBlank() && (it.role == "user" || it.role == "assistant") && it.toolCalls == null }.takeLast(40)
         return buildJsonObject {
             put("spec", spec)
-            put("system", SYSTEM)
+            put("system", app.runner.windowPrompt())
             putJsonArray("messages") { for (m in chat) add(buildJsonObject { put("role", m.role); put("content", m.content) }) }
         }
     }
@@ -155,8 +155,5 @@ class SandboxWindow(private val app: App) {
         const val SENDING = "Sending to your sandbox..."
         const val WAITING = "Waiting for signal..."
         const val WORKING = "Working in your sandbox..."
-        const val SYSTEM = "You are Aura, a capable AI agent running on the user's own sandbox machine, which is where all your work happens; the user only watches from their phone. " +
-            "You can use bash, read_file, write_file and fetch_url. Work step by step: look before you change anything, run what you build, read the real output and fix real errors. " +
-            "Finish the whole task, then answer briefly in the language the user writes in (Hinglish stays Hinglish). Never print or save secrets, and never run destructive commands without the user asking."
     }
 }

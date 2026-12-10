@@ -182,7 +182,7 @@ def child_env(data):
 AGENTS = {}
 AGENTS_LOCK = threading.Lock()
 AGENT_TTL_SEC = 6 * 3600
-AGENT_MAX_STEPS = 40
+AGENT_MAX_STEPS = 60
 AGENT_WORK = os.path.join(HOME, "aura-work")
 os.makedirs(AGENT_WORK, exist_ok=True)
 
@@ -198,6 +198,13 @@ AGENT_TOOLS = [
     _fn("read_file", "Read a text file from this machine.", {"path": {"type": "string"}}, ["path"]),
     _fn("write_file", "Write (replace) a text file on this machine; folders are created as needed.",
         {"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]),
+    _fn("edit_file", "Change a text file by replacing one exact piece of text with another (old_text must occur exactly once unless replace_all is true).",
+        {"path": {"type": "string"}, "old_text": {"type": "string"}, "new_text": {"type": "string"}, "replace_all": {"type": "boolean"}},
+        ["path", "old_text", "new_text"]),
+    _fn("list_dir", "List the files and folders in a directory (default: the work folder).", {"path": {"type": "string"}}, []),
+    _fn("search_files", "Search file contents under a folder with a regular expression; returns file:line: text. Optional glob filters file names (e.g. *.py).",
+        {"pattern": {"type": "string"}, "path": {"type": "string"}, "glob": {"type": "string"}}, ["pattern"]),
+    _fn("web_search", "Search the web and return result titles, addresses and snippets.", {"query": {"type": "string"}}, ["query"]),
     _fn("fetch_url", "Download a web page or file (http/https GET) and return its text.", {"url": {"type": "string"}}, ["url"]),
 ]
 
@@ -255,6 +262,62 @@ def _agent_tool(name, args_json, task):
             with open(path, "w") as f:
                 f.write(a.get("content") or "")
             return "Wrote %s (%d bytes)" % (path, len(a.get("content") or "")), False
+        if name == "edit_file":
+            path = os.path.abspath(os.path.expanduser(a["path"]))
+            with open(path, "r", errors="replace") as f:
+                text = f.read()
+            old, new = a.get("old_text") or "", a.get("new_text") or ""
+            n = text.count(old) if old else 0
+            if n == 0:
+                return "ERROR: old_text was not found in %s" % path, True
+            if n > 1 and not a.get("replace_all"):
+                return "ERROR: old_text occurs %d times; add more surrounding text or set replace_all" % n, True
+            with open(path, "w") as f:
+                f.write(text.replace(old, new))
+            return "Edited %s (%d replacement%s)" % (path, n if a.get("replace_all") else 1, "" if n == 1 else "s"), False
+        if name == "list_dir":
+            path = os.path.abspath(os.path.expanduser(a.get("path") or AGENT_WORK))
+            rows = []
+            for e in sorted(os.listdir(path))[:500]:
+                full = os.path.join(path, e)
+                rows.append(e + ("/" if os.path.isdir(full) else "  (%d bytes)" % os.path.getsize(full)))
+            return "\n".join(rows) or "(empty)", False
+        if name == "search_files":
+            import fnmatch, re
+            rx = re.compile(a["pattern"])
+            root = os.path.abspath(os.path.expanduser(a.get("path") or AGENT_WORK))
+            pat, hits = a.get("glob") or "*", []
+            for d, dirs, files in os.walk(root):
+                dirs[:] = [x for x in dirs if x not in (".git", "node_modules", "__pycache__")]
+                for fn in files:
+                    if not fnmatch.fnmatch(fn, pat):
+                        continue
+                    fp = os.path.join(d, fn)
+                    try:
+                        with open(fp, "r", errors="ignore") as f:
+                            for ln, line in enumerate(f, 1):
+                                if rx.search(line):
+                                    hits.append("%s:%d: %s" % (fp, ln, line.rstrip()[:200]))
+                                    if len(hits) >= 200:
+                                        return "\n".join(hits) + "\n[first 200 matches]", False
+                    except Exception:
+                        pass
+            return "\n".join(hits) or "(no matches)", False
+        if name == "web_search":
+            import re, html as _h, urllib.parse
+            q = urllib.parse.quote_plus(a["query"])
+            with urllib.request.urlopen(urllib.request.Request("https://html.duckduckgo.com/html/?q=" + q, headers={"User-Agent": "Mozilla/5.0 Aura"}), timeout=25) as r:
+                page = r.read(400000).decode("utf-8", "replace")
+            out = []
+            for m in re.finditer(r'class="result__a" href="([^"]+)"[^>]*>(.*?)</a>.*?class="result__snippet"[^>]*>(.*?)</a>', page, re.S):
+                link = m.group(1)
+                if "uddg=" in link:
+                    link = urllib.parse.unquote(link.split("uddg=")[1].split("&")[0])
+                strip = lambda t: _h.unescape(re.sub(r"<[^>]+>", "", t)).strip()
+                out.append("%s\n%s\n%s" % (strip(m.group(2)), link, strip(m.group(3))))
+                if len(out) >= 8:
+                    break
+            return "\n\n".join(out) or "(no results: the search page may have blocked this machine; try fetch_url on a site directly)", False
         if name == "fetch_url":
             url = a["url"]
             if not url.startswith(("http://", "https://")):

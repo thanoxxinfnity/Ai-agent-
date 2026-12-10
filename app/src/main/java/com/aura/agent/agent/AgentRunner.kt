@@ -587,6 +587,13 @@ class AgentRunner(private val app: App) {
         return if (all.isBlank()) "" else "\n\n" + all
     }
 
+    /** Window mode: the same instructions Aura always has, plus which tools exist when the sandbox itself runs the task. */
+    fun windowPrompt(): String = systemPrompt() + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
+        "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search and fetch_url. Any other tool named above " +
+        "(github_*, folder_*, android_*, mcp_*, memory, panels, api_request, cloud_exec, agent_browser and so on) is NOT available in this mode: do the same work with bash " +
+        "(git, curl, gh if installed, python, node) and never pretend to have called a tool you do not have. Work in ~/aura-work unless told otherwise. " +
+        "Secrets: never print or save a key; the sandbox has no access to the phone's key vault."
+
     private fun systemPrompt(repos: List<String> = emptyList(), mode: ThinkMode = ThinkMode.DEFAULT, memory: String = "", long: Boolean = false, notes: String = "", plan: Boolean = false): String {
         val skills = store.enabledSkills()
         val repo = repos.firstOrNull().orEmpty()
