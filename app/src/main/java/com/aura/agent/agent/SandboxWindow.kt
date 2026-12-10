@@ -102,7 +102,14 @@ class SandboxWindow(private val app: App) {
             val i = ev["i"]?.jsonPrimitive?.intOrNull ?: continue
             fun s(k: String) = ev[k]?.jsonPrimitive?.contentOrNull.orEmpty()
             when (s("t")) {
-                "text" -> dao.upsertMessage(MessageEntity("w-$id-$i", chatId, "assistant", s("d"), ++t))
+                "text" -> {
+                    // reasoning the model wrote inside think tags goes to the thinking row, the answer stays clean
+                    val ans = StringBuilder(); val th = StringBuilder()
+                    com.aura.agent.net.ThinkSplit({ ans.append(it) }, { th.append(it) }).also { it.feed(s("d")); it.finish() }
+                    val shown = ans.toString().trim()
+                    val thought = th.toString().trim().ifBlank { null }
+                    if (shown.isNotBlank() || thought != null) dao.upsertMessage(MessageEntity("w-$id-$i", chatId, "assistant", shown, ++t, thinking = thought))
+                }
                 "tool" -> {
                     val calls = buildJsonArray { add(buildJsonObject { put("id", s("id")); put("name", s("name")); put("args", s("args")) }) }.toString()
                     dao.upsertMessage(MessageEntity("w-$id-$i", chatId, "assistant", "", ++t, toolCalls = calls))

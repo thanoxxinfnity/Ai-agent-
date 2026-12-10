@@ -31,6 +31,11 @@ class ToolRegistryTest {
 class PromptQualityTest {
     private val sys get() = com.aura.agent.agent.AgentRunner.SYSTEM
 
+    @Test fun the_agent_plans_in_think_tags_self_heals_and_uses_artifacts() {
+        assertTrue(sys.contains("<think>") && sys.contains("Plan, Execute, Verify, Self-heal") && sys.contains("no placeholder code") && sys.contains("<artifact title="))
+        assertTrue("artifacts only for long content", sys.contains("longer than 12 lines"))
+    }
+
     @Test fun replies_are_concise_by_default_but_smart() {
         assertTrue(sys.contains("Answering: be smart and accurate") && sys.contains("Keep replies compact") && sys.contains("Hinglish stays Hinglish"))
         assertFalse("long answers are opt-in", sys.contains("thorough") || sys.contains("several developed paragraphs"))

@@ -25,7 +25,7 @@ class WindowTest {
         var n = 0
         val llm = MockWebServer()
         llm.dispatcher = object : Dispatcher() {
-            override fun dispatch(r: RecordedRequest): MockResponse = if (++n == 1) tool() else chat("All done")
+            override fun dispatch(r: RecordedRequest): MockResponse = if (++n == 1) tool() else chat("<think>check the output</think>All done")
         }
         llm.start()
         val script = File("src/main/assets/cloud/exec_server.py").absolutePath
@@ -55,7 +55,7 @@ class WindowTest {
             assertTrue("window finished", done)
             val msgs = dao.messagesOnce(id)
             assertTrue(msgs.any { it.role == "tool" && it.content.contains("hi-sandbox") })
-            assertTrue(msgs.any { it.role == "assistant" && it.content == "All done" })
+            assertTrue(msgs.any { it.role == "assistant" && it.content == "All done" && it.thinking == "check the output" })
             assertNull(app.window.pending(id))
             assertTrue("key reached sandbox", llm.takeRequest().getHeader("Authorization")!!.contains("k"))
             app.window.poll(id) // idempotent

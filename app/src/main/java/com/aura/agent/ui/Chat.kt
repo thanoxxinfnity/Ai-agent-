@@ -281,6 +281,8 @@ fun ChatHost(vm: MainVM) {
                     input = input.substring(0, mention.range.last + 1 - mention.groupValues[1].length) + sk.name + " "
                 }
             }
+            val slash = remember(input) { com.aura.agent.agent.SlashCommands.suggest(input) }
+            if (slash.isNotEmpty()) SlashPopup(slash) { p -> input = "/" + p.name + " " }
             val voiceErr by vm.voice.error.collectAsState()
             if (voiceErr.isNotBlank()) Text(voiceErr, color = A.danger, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp).clickable { vm.voice.error.value = "" })
             val dErr by vm.dictation.error.collectAsState()
@@ -457,24 +459,40 @@ private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, thin
     }
 }
 
-/** The model's reasoning: a collapsed card above the answer. While it thinks it shows a live "Thinking... Ns" timer; afterwards "Thought for Ns". Tap to read it. */
+/**
+ * The model's reasoning as one slim inline row: a 2dp muted cyan bar, a pulsing dot while it streams (a small spark when done),
+ * "Thinking" or "Thought for Ns" in small gray text and an arrow. Tap to open the muted reasoning text; it opens by itself while
+ * the model thinks (when the user has not closed it) and folds away as soon as the answer starts, so the chat stays clean.
+ */
 @Composable
 private fun ThinkingCard(text: String, startedAt: Long?, doneMs: Long, answering: Boolean) {
-    var open by rememberSaveable(startedAt, doneMs) { mutableStateOf(false) }
     val thinkingNow = startedAt != null && !answering && doneMs == 0L
+    var userChoice by rememberSaveable(startedAt, doneMs) { mutableStateOf<Boolean?>(null) }
+    val open = userChoice ?: false
+    LaunchedEffect(answering) { if (answering) userChoice = null }   // the answer started: fold the reasoning away
     var secs by remember { mutableStateOf(0L) }
     if (thinkingNow) LaunchedEffect(startedAt) { while (true) { secs = (System.currentTimeMillis() - startedAt!!) / 1000; kotlinx.coroutines.delay(500) } }
-    val label = if (thinkingNow) "Thinking... ${secs}s" else if (doneMs > 0 || secs > 0) "Thought for ${maxOf(1L, if (doneMs > 0) doneMs / 1000 else secs)}s" else "Thought process"
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, A.border, RoundedCornerShape(14.dp)).testTag("thinking-card")) {
-        Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (thinkingNow) CircularProgressIndicator(Modifier.size(14.dp), color = A.accent, strokeWidth = 2.dp) else AIcon(R.drawable.ic_brain, tint = A.dim, size = 16.dp)
-            Spacer(Modifier.width(10.dp))
-            Text(label, color = if (thinkingNow) A.accent else A.dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f).testTag("thinking-label"))
-            AIcon(R.drawable.ic_chevron_down, tint = A.dim, size = 14.dp, modifier = Modifier.rotate(if (open) 180f else 0f))
+    val label = if (thinkingNow) "Thinking" else if (doneMs > 0 || secs > 0) "Thought for ${maxOf(1L, if (doneMs > 0) doneMs / 1000 else secs)}s" else "Thought process"
+    val pulse = androidx.compose.animation.core.rememberInfiniteTransition(label = "think-pulse")
+    val alpha by pulse.animateFloat(0.25f, 1f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(700), androidx.compose.animation.core.RepeatMode.Reverse), label = "think-alpha")
+    val turn by androidx.compose.animation.core.animateFloatAsState(if (open) 180f else 0f, label = "think-arrow")
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(vertical = 2.dp).testTag("thinking-card")) {
+        Box(Modifier.width(2.dp).fillMaxHeight().clip(RoundedCornerShape(1.dp)).background(A.think.copy(alpha = 0.7f)))
+        Column(Modifier.weight(1f)) {
+            Row(Modifier.fillMaxWidth().clickable { userChoice = !open }.padding(start = 10.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (thinkingNow) Box(Modifier.size(6.dp).clip(CircleShape).background(A.think.copy(alpha = alpha)))
+                else AIcon(R.drawable.ic_sparkle, tint = A.think, size = 11.dp)
+                Spacer(Modifier.width(8.dp))
+                Text(label, color = A.dim, fontSize = 12.sp, modifier = Modifier.testTag("thinking-label"))
+                Spacer(Modifier.width(4.dp))
+                AIcon(R.drawable.ic_chevron_down, tint = A.dim.copy(alpha = 0.7f), size = 12.dp, modifier = Modifier.rotate(turn))
+            }
+            androidx.compose.animation.AnimatedVisibility(open) {
+                Text(text.ifBlank { "..." }, color = A.dim.copy(alpha = 0.85f), fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.fillMaxWidth().padding(start = 10.dp, end = 8.dp, bottom = 6.dp).heightIn(max = 320.dp).verticalScroll(rememberScrollState()).testTag("thinking-text"))
+            }
         }
-        if (open) Text(text.ifBlank { "..." }, color = A.dim, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.fillMaxWidth().padding(start = 14.dp, end = 14.dp, bottom = 12.dp).testTag("thinking-text"))
     }
-    Spacer(Modifier.height(6.dp))
+    Spacer(Modifier.height(4.dp))
 }
 
 /** The cloud is working on the answer (or waiting for the phone's network): one thin line with a small floating cloud, not an error. */
@@ -565,7 +583,7 @@ private fun UserBubble(text: String, attachments: List<Attachment>) {
 private fun AssistantText(text: String, showActions: Boolean, restoreCount: Int? = null, onRestore: () -> Unit = {}, msgId: String = "", voice: State<com.aura.agent.agent.VoiceState>? = null, onSpeak: () -> Unit = {}) {
     val clip = LocalClipboardManager.current
     Column(Modifier.fillMaxWidth()) {
-        SelectionContainer { Markdown(text) }
+        if (com.aura.agent.agent.ArtifactParse.has(text)) AnswerWithArtifacts(text) else SelectionContainer { Markdown(text) }
         if (showActions) Row(Modifier.padding(top = 4.dp).offset(x = (-8).dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(R.drawable.ic_copy, { clip.setText(AnnotatedString(text)) }, tint = A.dim, size = 36.dp)
             val vs = voice?.value
@@ -1249,6 +1267,20 @@ private fun ModelPicker(
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+
+/** Slash command suggestions shown while the message starts with "/": tap one to put it in the box. */
+@Composable
+private fun SlashPopup(list: List<com.aura.agent.agent.SlashCommands.Profile>, onPick: (com.aura.agent.agent.SlashCommands.Profile) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(14.dp)).background(A.surface).border(1.dp, A.border, RoundedCornerShape(14.dp)).testTag("slash-popup")) {
+        list.forEach { p ->
+            Row(Modifier.fillMaxWidth().clickable { onPick(p) }.padding(horizontal = 14.dp, vertical = 10.dp).testTag("slash-" + p.name), verticalAlignment = Alignment.CenterVertically) {
+                Text("/" + p.name, color = A.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(96.dp))
+                Text(p.hint, color = A.dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
     }

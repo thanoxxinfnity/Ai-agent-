@@ -87,6 +87,8 @@ object LlmRouter {
         val onThinkSig: (String) -> Unit = {},
         /** the user's sandbox/codespace client when AI calls should run through its terminal; null (or a throw) means call the provider directly */
         val terminal: (suspend () -> TerminalLink?)? = null,
+        /** Auto mode only: what kind of request the router saw (heavy work goes to the strongest model, quick ones to the fastest) */
+        val onRoute: (IntentRouter.Intent) -> Unit = {},
     )
 
     private fun switchable(e: LlmError) = e.dead || e.code == 0 || e.code in setOf(401, 403, 408, 429) || e.code in 500..599
@@ -127,6 +129,13 @@ object LlmRouter {
     ): List<ToolCall> {
         val auto = store.autoMode.value
         var cands = if (auto) store.candidates() else listOfNotNull(store.current())
+        // Auto mode: heavy coding and reasoning to the strongest model, quick questions to the fastest, by what the latest message asks
+        if (auto && cands.isNotEmpty()) {
+            val intent = IntentRouter.classify(msgs.lastOrNull { it.role == "user" }?.content.orEmpty())
+            val pool = cands.associate { (p, _) -> p to p.models.filter { ModelGuard.reason(p, it) == null } }
+            cands = IntentRouter.route(cands, pool, intent)
+            hooks.onRoute(intent)
+        }
         if (cands.isEmpty()) throw LlmError("No model selected. Open Settings, add a provider and pick a model.")
         if (!auto) cands[0].let { (p, m) -> ModelGuard.reason(p, m)?.let { throw LlmError(ModelGuard.warning(p, m, it), 400) } }
         // a chosen backup provider: the same switching as Auto mode, but only between the primary and its backup

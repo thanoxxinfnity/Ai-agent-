@@ -81,7 +81,13 @@ object ToolsPro {
         ToolDef(
             "delegate",
             "Split a research job into up to 6 focused questions and hand them to read-only worker sub-agents that run in parallel (2 or 3 at a time, depending on the phone). Each worker returns only a concise summary, and you receive one merged report: every worker's answer, the files several workers agree on, and which workers failed. Workers cannot change anything: you make the changes yourself afterwards. Give each worker one focused, independent question, for example 'find where login is implemented and list the functions involved'.",
-            schema(listOf("tasks"), "tasks" to buildJsonObject { put("type", "array"); putJsonObject("items") { put("type", "string") }; put("description", "One independent question per worker (up to 6)") }),
+            schema(listOf("tasks"), "tasks" to buildJsonObject { put("type", "array"); putJsonObject("items") { put("type", "string") }; put("description", "One independent question per worker (up to 6)") },
+                "background" to prop("boolean", "true: start the workers and return at once with a job id, so you can keep working (for example write code) while they research; collect the merged report later with delegate_collect")),
+        ),
+        ToolDef(
+            "delegate_collect",
+            "Wait for background research workers started with delegate(background=true) and get their merged report.",
+            schema(listOf("job"), "job" to prop("string", "The job id delegate returned")),
         ),
     )
 
@@ -130,9 +136,15 @@ object ToolsPro {
                 }
                 "delegate" -> {
                     val tasks = (a["tasks"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty()
+                    val run = ctx.subAgents
                     if (tasks.isEmpty()) "ERROR: tasks required"
-                    else ctx.subAgents?.invoke(tasks) ?: "ERROR: sub-agents are not available here"
+                    else if (run == null) "ERROR: sub-agents are not available here"
+                    else if (a["background"]?.jsonPrimitive?.booleanOrNull == true) {
+                        val job = BackgroundWork.start { run(tasks) }
+                        "Started ${tasks.size} research worker(s) in the background as job $job. Keep working on the rest of the task, then call delegate_collect with job \"$job\" to get their merged report."
+                    } else run(tasks)
                 }
+                "delegate_collect" -> BackgroundWork.collect(a.s("job") ?: return "ERROR: job required")
                 else -> "ERROR: unknown tool $name"
             }
         } catch (e: NoCodespaceToken) {

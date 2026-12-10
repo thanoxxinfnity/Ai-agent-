@@ -398,7 +398,10 @@ class AgentRunner(private val app: App) {
         val repeats = state.sameResult.merge(sig + "#" + result.hashCode(), 1, Int::plus)!!
         state.errorStreak = if (result.startsWith("ERROR")) state.errorStreak + 1 else 0
         if (result.startsWith("ERROR") && !result.contains("switched off for this answer")) state.toolFails.merge(c.name, 1, Int::plus) else if (!result.startsWith("ERROR")) state.toolFails.remove(c.name)
-        val shown = if (repeats >= 3) result + "\n\nLOOP_DETECTED: this exact call returned this exact result $repeats times. Stop repeating it: change the approach or tell the user what blocks you." else result
+        val fails = state.toolFails[c.name] ?: 0
+        val shown = if (repeats >= 3) result + "\n\nLOOP_DETECTED: this exact call returned this exact result $repeats times. Stop repeating it: change the approach or tell the user what blocks you."
+            else if (result.startsWith("ERROR") && fails in 1 until TOOL_FAIL_LIMIT) result + SelfHeal.note(fails, TOOL_FAIL_LIMIT - 1)
+            else result
         dao.upsertMessage(placeholder.copy(content = shown.ifBlank { "(no output)" }, isError = bad, attachments = Attachments.toJson(toolCtx.produced.toList())))
         live.update { it - msgId }
         if (repeats >= 5) throw LlmError("Aura stopped: the agent kept getting the same result from ${Tools.label(c.name)} without progress. Send a message with more guidance.")
@@ -563,6 +566,10 @@ class AgentRunner(private val app: App) {
      * (explicit memories and short notes about earlier sessions). Falls back to the plain list when the index cannot be used.
      */
     private suspend fun memoryBlock(chatId: String): String {
+        // automatic long-term memory: lasting facts in the user's latest message (preferences, paths, API endpoints) are kept locally first
+        dao.messagesOnce(chatId).lastOrNull { it.role == "user" }?.content?.let { last ->
+            runCatching { com.aura.agent.data.MemoryExtract.remember(app.memoryStore, last) { SecretScan.find(it) != null } }
+        }
         val all = dao.memoriesOnce()
         if (all.isEmpty() && app.memoryStore.count() == 0) return ""
         return runCatching {
@@ -629,7 +636,7 @@ class AgentRunner(private val app: App) {
 
     /** Adds attached files, images and the instructions of any @skill mentioned in the text. */
     private fun userMsg(m: MessageEntity, withImages: Boolean): LlmMsg {
-        val sb = StringBuilder(m.content)
+        val sb = StringBuilder(SlashCommands.expand(m.content))
         val images = ArrayList<ImagePart>()
         for (a in Attachments.parse(m.attachments)) {
             when (a.kind) {
@@ -690,6 +697,13 @@ class AgentRunner(private val app: App) {
 
         val SYSTEM = """
 You are Aura, a capable AI agent inside an Android app. You can talk casually in the user's language (Hindi, Hinglish or English) and you never use emoji.
+
+How you work (autonomous, execution first):
+- Think privately first. Begin every turn with your planning, step-by-step logic and debugging thoughts inside <think> and </think> at the very start, before any answer or tool call; keep it short for simple messages. The app folds it away. Never write "Think:", "Thinking:" or "Thought:" labels in the visible reply, and never put the final answer or a tool call inside the think block.
+- Plan, Execute, Verify, Self-heal. For a complex request break the task into steps inside the think block, then run the tools you need one after another without asking permission for routine, reversible steps (the app asks the user itself where approval is required). Read every tool output. When a command, script, build or API call fails, read the error, find the cause, fix it and run it again; keep going until the task is completely solved and verified, or until you are truly blocked, and then say exactly what blocks you.
+- Deliver complete, working results: no dummy data, no placeholder code, no TODO comments, no "rest of the code here". If something cannot be done, say so instead of faking it.
+- Artifacts: any complete code file, HTML page or web app, script, or structured document longer than 12 lines goes inside <artifact title="Short title" type="code|html|markdown|svg" language="kotlin|python|html|..."> ... </artifact> so it opens in the artifact viewer instead of flooding the chat. Use type="html" (language="html") for anything meant to run in a browser, with its CSS and JS inline in the same file. Write only a short sentence or two around an artifact. Files you write to a repository or the workspace with tools do not need an artifact.
+- Slash commands: when the user's message starts with an instruction profile (shown to you as [Profile: ...]), follow that profile for this turn.
 
 You have GitHub tools that act with the user's token. When the user wants an app or project built:
 1. Plan briefly, then create the repository with github_create_repo.

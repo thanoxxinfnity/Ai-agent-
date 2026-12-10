@@ -145,7 +145,7 @@ object Tools {
 
     /** the tools that only look: they still work while the user has not approved a plan */
     val PLAN_ALLOWED: Set<String> by lazy {
-        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "search_memory", "delegate", "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list", "list_panels", "read_panel", "suggest_actions")
+        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "search_memory", "delegate", "delegate_collect", "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list", "list_panels", "read_panel", "suggest_actions")
     }
 
     suspend fun execute(ctx: ToolCtx, name: String, argsJson: String): String {
@@ -509,6 +509,7 @@ object Tools {
         "find_files" -> "Finding files"
         "read_lines" -> "Reading lines"
         "delegate" -> "Research sub-agents"
+        "delegate_collect" -> "Collecting research"
         "use_skill" -> "Loading skill"
         "create_skill" -> "Saving skill"
         "github_whoami" -> "Checking GitHub account"
