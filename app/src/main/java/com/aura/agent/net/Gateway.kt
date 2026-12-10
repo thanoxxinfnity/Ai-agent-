@@ -12,6 +12,8 @@ class GatewayArtifact(val title: String, val type: String, val language: String,
 class GatewayTask(
     val id: String, rawStatus: String, val result: String?, val error: String?, val thinking: String? = null,
     val answer: String? = null, val artifacts: List<GatewayArtifact> = emptyList(),
+    /** what the cloud is doing right now ("Running: npm test"), when the gateway says */
+    val activity: String? = null,
 ) {
     /** gateways spell it "completed", "COMPLETED", "done", "succeeded"...: one of running, completed, failed */
     val status: String = when (rawStatus.trim().lowercase()) {
@@ -79,7 +81,7 @@ object Gateway {
     }
 
     /** The body the gateway expects. Only chat roles are sent; the provider key goes to this server for the task and is not stored by Aura anywhere new. */
-    fun body(messages: List<Pair<String, String>>, p: com.aura.agent.data.Provider, model: String, searchUrl: String, mcpUrl: String): JsonObject = buildJsonObject {
+    fun body(messages: List<Pair<String, String>>, p: com.aura.agent.data.Provider, model: String, searchUrl: String, mcpUrl: String, sandboxTools: Boolean = false): JsonObject = buildJsonObject {
         putJsonArray("messages") { messages.forEach { (r, c) -> add(buildJsonObject { put("role", r); put("content", c) }) } }
         putJsonObject("provider") {
             put("baseUrl", p.baseUrl); put("apiKey", p.apiKey); put("model", model)
@@ -91,6 +93,8 @@ object Gateway {
         // the output limit is continued up to 4 times, so long answers neither time out nor stop half way
         messages.firstOrNull { it.first == "system" }?.let { put("system", it.second) }
         put("stream", true); put("autoContinue", true); put("maxContinues", 4)
+        // the user's own sandbox: the cloud may also run commands and edit files there (bash, read/write/edit files)
+        if (sandboxTools) put("sandboxTools", true)
     }
 
     private suspend fun <T> guard(block: suspend () -> T): T = try { block() } catch (e: IOException) {
@@ -146,7 +150,7 @@ object Gateway {
                 val arts = (t["artifacts"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.map {
                     GatewayArtifact(s(it, "title").ifBlank { "Untitled" }, s(it, "type"), s(it, "language"), s(it, "content").ifBlank { s(it, "body") })
                 }
-                GatewayTask(s("id") ?: taskId, s("status") ?: "running", s("result"), s("error"), s("thinking") ?: s("reasoning") ?: s("think"), s("answer"), arts)
+                GatewayTask(s("id") ?: taskId, s("status") ?: "running", s("result"), s("error"), s("thinking") ?: s("reasoning") ?: s("think"), s("answer"), arts, s("activity"))
             }
         }
     }

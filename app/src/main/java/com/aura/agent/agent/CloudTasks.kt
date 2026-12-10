@@ -36,6 +36,13 @@ class CloudTasks(private val app: App) {
      * The gateway's login: one written into its address (https://user:pass@host), else the sandbox login when the gateway is the
      * user's own Aura sandbox (same host), so the sandbox address can simply be used as the gateway address too.
      */
+    /** true when the gateway address is the user's own Aura sandbox (same host as the sandbox address) */
+    internal fun isOwnSandbox(base: String = app.extras.gatewayUrl.value): Boolean {
+        val gwHost = Gateway.normalize(base)?.let { runCatching { java.net.URI(it).host }.getOrNull() } ?: return false
+        val sbHost = runCatching { java.net.URI(app.extras.sandboxUrl.value.trim()).host }.getOrNull() ?: return false
+        return sbHost.equals(gwHost, ignoreCase = true)
+    }
+
     internal fun login(base: String = app.extras.gatewayUrl.value): Pair<String, String>? {
         Gateway.login(base)?.let { return it }
         val gwHost = Gateway.normalize(base)?.let { runCatching { java.net.URI(it).host }.getOrNull() } ?: return null
@@ -92,7 +99,10 @@ class CloudTasks(private val app: App) {
             "Write complete, working code with no placeholders or TODOs. Put code, a document or a web page longer than 12 lines inside <artifact title=\"short title\" type=\"code|html|markdown|svg\" language=\"...\">...</artifact> and keep the explanation outside it." +
             app.store.thinkMode.value.let { m -> if (m.thinks) " " + m.prompt + " " + ThinkMode.TAG_PROMPT else " " + m.prompt }
         // the search and browser addresses come from the three Settings fields, nothing is built in
-        return Gateway.body(listOf("system" to system) + chat, p, model, app.extras.searchUrl.value.trim(), app.extras.cloudMcpUrl.value.trim())
+        val own = isOwnSandbox()
+        val sys = if (own) system + " You run on the user's own sandbox machine and can use bash, read_file, write_file, edit_file and list_dir there " +
+            "(work folder ~/aura-work): plan, write the code, run it, read errors and fix them until it works, then report what you did and the result." else system
+        return Gateway.body(listOf("system" to sys) + chat, p, model, app.extras.searchUrl.value.trim(), app.extras.cloudMcpUrl.value.trim(), sandboxTools = own)
     }
 
     /**
@@ -118,7 +128,11 @@ class CloudTasks(private val app: App) {
                 t.status == "completed" && runTools(row, t.chatText()) -> { Gateway.delete(base, id, auth); false }
                 t.status == "completed" -> { deliver(row, t.chatText().ifBlank { "(The cloud returned an empty answer.)" }, error = false, extra = t.thinking); Gateway.delete(base, id, auth); true }
                 t.failed -> { deliver(row, t.error?.takeIf { it.isNotBlank() } ?: "The cloud could not finish this task.", error = true); Gateway.delete(base, id, auth); true }
-                else -> { if (row.content != PROCESSING) setStatus(row, PROCESSING); false }
+                else -> {
+                    // show what the cloud is doing now ("Running: npm test"), or the plain waiting text
+                    val now = t.activity?.trim()?.takeIf { it.isNotBlank() && it != "Done" }?.let { "Cloud: ${it.take(90)}" } ?: PROCESSING
+                    if (row.content != now) setStatus(row, now); false
+                }
             }
         } catch (e: GatewayException) {
             if (e.network) { if (row.content != PROCESSING) setStatus(row, PROCESSING); false }

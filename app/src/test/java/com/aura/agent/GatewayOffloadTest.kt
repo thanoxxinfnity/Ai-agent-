@@ -122,6 +122,7 @@ class GatewayOffloadTest {
             assertTrue("the page was read on the server", llmBodies[1].contains("Kotlin 2.1 notes"))
             assertTrue("the cut answer was continued", llmBodies[2].contains("Continue exactly where you stopped"))
             assertTrue("the request asked for a stream", llmBodies[0].contains("\"stream\":true"))
+            assertTrue("on its own sandbox the cloud gets the coding tools", llmBodies[0].contains("\"name\":\"bash\"") && llmBodies[0].contains("\"name\":\"edit_file\""))
             // the gateway forgot the task once the answer was saved, and never wrote the key to disk
             val gone = okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder().url("$base/api/tasks/$taskId").header("Authorization", okhttp3.Credentials.basic("tejas", "pw")).build()).execute()
             assertEquals(404, gone.code); gone.close()

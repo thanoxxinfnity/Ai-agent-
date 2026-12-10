@@ -16,8 +16,9 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
+const { spawn } = require('child_process');
 
-const VERSION = '1';
+const VERSION = '2';
 const PORT = parseInt(process.env.AURA_GATEWAY_PORT || '8790', 10);
 const HOST = process.env.AURA_GATEWAY_HOST || '127.0.0.1';
 const TOKEN = process.env.AURA_GATEWAY_TOKEN || '';
@@ -27,6 +28,8 @@ const MAX_STEPS = 16;          // model turns per task (tool rounds and continua
 const MAX_CONTINUES_CAP = 4;   // automatic "continue" after an answer cut off by the length limit
 const MAX_BODY = 8 * 1024 * 1024;
 const CALL_TIMEOUT_MS = 10 * 60 * 1000;
+const WORK = process.env.AURA_WORK_DIR || path.join(os.homedir(), 'aura-work');
+const curlHosts = new Set();   // providers whose Cloudflare refuses Node's own HTTP client (403 error code 1010): asked through curl
 const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 Aura';
 
 fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
@@ -101,6 +104,44 @@ const TOOLS = [
   { type: 'function', function: { name: 'fetch_url', description: 'Read a web page or file (http/https GET) as text.', parameters: { type: 'object', properties: { url: { type: 'string' } }, required: ['url'] } } },
 ];
 
+// coding tools on this machine, offered only when the phone asks for them (the gateway is the user's own sandbox)
+const SANDBOX_TOOLS = [
+  { type: 'function', function: { name: 'bash', description: 'Run a shell command on this machine (bash, starting in the work folder ~/aura-work). Returns output and exit code.', parameters: { type: 'object', properties: { command: { type: 'string' }, timeout_seconds: { type: 'integer' } }, required: ['command'] } } },
+  { type: 'function', function: { name: 'read_file', description: 'Read a text file on this machine.', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: ['path'] } } },
+  { type: 'function', function: { name: 'write_file', description: 'Write (replace) a text file on this machine; folders are created as needed.', parameters: { type: 'object', properties: { path: { type: 'string' }, content: { type: 'string' } }, required: ['path', 'content'] } } },
+  { type: 'function', function: { name: 'edit_file', description: 'Replace one exact piece of text in a file (old_text must occur exactly once unless replace_all is true).', parameters: { type: 'object', properties: { path: { type: 'string' }, old_text: { type: 'string' }, new_text: { type: 'string' }, replace_all: { type: 'boolean' } }, required: ['path', 'old_text', 'new_text'] } } },
+  { type: 'function', function: { name: 'list_dir', description: 'List files and folders in a directory (default: the work folder).', parameters: { type: 'object', properties: { path: { type: 'string' } }, required: [] } } },
+];
+
+const tail = (t, n = 12000) => (t.length > n ? '[...cut...]\n' + t.slice(-n) : t);
+const resolvePath = (p) => { p = String(p || '.'); if (p.startsWith('~')) p = path.join(os.homedir(), p.slice(1)); return path.resolve(WORK, p); };
+
+function bash(command, seconds, task) {
+  return new Promise((resolve) => {
+    fs.mkdirSync(WORK, { recursive: true });
+    const child = spawn('bash', ['-lc', command], { cwd: WORK, env: Object.assign({}, process.env, { AURA_GATEWAY_TOKEN: '' }), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    let out = '';
+    const add = (b) => { out += b.toString('utf8'); if (out.length > 200000) out = out.slice(-100000); };
+    child.stdout.on('data', add); child.stderr.on('data', add);
+    const kill = () => { try { process.kill(-child.pid, 'SIGKILL'); } catch (_) { /* gone */ } };
+    const timer = setTimeout(() => { out += '\n[timed out]'; kill(); }, Math.min(Math.max(seconds || 300, 5), 1800) * 1000);
+    const watch = setInterval(() => { if (task.cancelled) kill(); }, 1000);
+    for (const x of [child.stdout, child.stderr]) x.on('error', () => {});
+    child.on('close', (code) => { clearTimeout(timer); clearInterval(watch); resolve(tail(out) + `\n[exit ${code == null ? 'killed' : code}]`); });
+    child.on('error', (e) => { clearTimeout(timer); clearInterval(watch); resolve('ERROR: ' + e.message); });
+  });
+}
+
+function editFile(a) {
+  const p = resolvePath(a.path);
+  const text = fs.readFileSync(p, 'utf8');
+  const n = text.split(a.old_text).length - 1;
+  if (!a.old_text || n === 0) return 'ERROR: old_text was not found in ' + p + '. Read the file and copy the text exactly.';
+  if (n > 1 && !a.replace_all) return `ERROR: old_text occurs ${n} times in ${p}; add more surrounding text or set replace_all.`;
+  fs.writeFileSync(p, a.replace_all ? text.split(a.old_text).join(a.new_text) : text.replace(a.old_text, () => a.new_text));
+  return `Edited ${p} (${a.replace_all ? n : 1} change${n > 1 && a.replace_all ? 's' : ''}).`;
+}
+
 function htmlToText(h) {
   return h.replace(/<(script|style|noscript)[\s\S]*?<\/\1>/gi, ' ').replace(/<br\s*\/?>|<\/(p|div|li|h\d|tr)>/gi, '\n').replace(/<[^>]+>/g, ' ')
     .replace(/&nbsp;/g, ' ').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'")
@@ -142,11 +183,35 @@ async function fetchUrl(url) {
   return (r.status >= 400 ? `HTTP ${r.status}\n` : '') + text.slice(0, 12000);
 }
 
+function activityOf(name, a) {
+  const s = (x) => String(x || '').replace(/\s+/g, ' ').slice(0, 70);
+  switch (name) {
+    case 'web_search': return 'Searching: ' + s(a.query || a.q);
+    case 'fetch_url': case 'browse_page': case 'web_fetch': return 'Reading: ' + s(a.url);
+    case 'bash': return 'Running: ' + s(a.command);
+    case 'read_file': return 'Reading file: ' + s(a.path);
+    case 'write_file': return 'Writing: ' + s(a.path);
+    case 'edit_file': return 'Editing: ' + s(a.path);
+    case 'list_dir': return 'Looking in: ' + s(a.path || '~/aura-work');
+    default: return 'Using ' + name;
+  }
+}
+
 async function runTool(name, args, task) {
   try {
+    let parsed = {};
+    try { parsed = typeof args === 'string' ? JSON.parse(args || '{}') : (args || {}); } catch (_) { /* reported below */ }
+    task.activity = activityOf(name, parsed); save(task);
     const a = typeof args === 'string' ? JSON.parse(args || '{}') : (args || {});
     if (name === 'web_search') return await webSearch(String(a.query || a.q || ''), task.searchUrl);
     if (name === 'fetch_url' || name === 'browse_page' || name === 'web_fetch') return await fetchUrl(String(a.url || ''));
+    if (task.sandboxTools) {
+      if (name === 'bash') return await bash(String(a.command || ''), a.timeout_seconds, task);
+      if (name === 'read_file') { const p = resolvePath(a.path); return tail(fs.readFileSync(p, 'utf8'), 60000); }
+      if (name === 'write_file') { const p = resolvePath(a.path); fs.mkdirSync(path.dirname(p), { recursive: true }); fs.writeFileSync(p, String(a.content ?? '')); return `Wrote ${p} (${Buffer.byteLength(String(a.content ?? ''))} bytes).`; }
+      if (name === 'edit_file') return editFile(a);
+      if (name === 'list_dir') { const p = resolvePath(a.path || '.'); return fs.readdirSync(p, { withFileTypes: true }).slice(0, 500).map((d) => d.name + (d.isDirectory() ? '/' : '')).join('\n') || '(empty)'; }
+    }
     return 'ERROR: unknown tool ' + name;
   } catch (e) { return 'ERROR: ' + (e && e.message || e); }
 }
@@ -170,17 +235,20 @@ async function callModel(task, msgs, withTools) {
   const p = task.provider;
   const url = p.baseUrl.replace(/\/+$/, '') + '/chat/completions';
   const body = { model: p.model, messages: msgs, stream: true };
-  if (withTools) body.tools = TOOLS;
+  if (withTools) body.tools = task.sandboxTools ? TOOLS.concat(SANDBOX_TOOLS) : TOOLS;
   const headers = Object.assign({ 'Content-Type': 'application/json', Accept: 'text/event-stream', 'User-Agent': UA }, p.headers || {});
   if (p.apiKey) headers.Authorization = 'Bearer ' + p.apiKey;
   let lastErr = null;
   for (let attempt = 0; attempt < 4; attempt++) {
     if (task.cancelled) throw new Error('Stopped.');
     let r;
-    try { r = await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(CALL_TIMEOUT_MS) }); }
+    const host = new URL(url).host;
+    try { r = curlHosts.has(host) ? await curlPost(url, headers, JSON.stringify(body)) : await fetch(url, { method: 'POST', headers, body: JSON.stringify(body), signal: AbortSignal.timeout(CALL_TIMEOUT_MS) }); }
     catch (e) { lastErr = 'could not reach the provider: ' + (e && e.message || e); await sleep(2000 * (attempt + 1)); continue; }
     if (!r.ok) {
       const t = (await r.text()).slice(0, 400);
+      // Cloudflare refused this client's signature: the same request through curl usually passes
+      if (r.status === 403 && /1010|1020|cloudflare/i.test(t) && !curlHosts.has(host) && await hasCurl()) { curlHosts.add(host); continue; }
       // a provider without tool support: ask again without tools once
       if ((r.status === 400 || r.status === 422) && withTools && /tool/i.test(t)) { delete body.tools; withTools = false; continue; }
       lastErr = `the provider answered HTTP ${r.status}: ${t}`;
@@ -192,6 +260,62 @@ async function callModel(task, msgs, withTools) {
     return await readStream(r, task);
   }
   throw new Error(lastErr || 'the provider did not answer');
+}
+
+let curlOk = null;
+function hasCurl() {
+  if (curlOk !== null) return Promise.resolve(curlOk);
+  return new Promise((res) => { const c = spawn('curl', ['--version'], { stdio: 'ignore' }); c.on('error', () => res(curlOk = false)); c.on('close', (code) => res(curlOk = code === 0)); });
+}
+
+/** POST through curl and return a fetch-like Response with a streaming body. The key goes in a private config file (mode 600,
+ * deleted when curl ends), never on the command line where other users of the machine could read it. */
+function curlPost(url, headers, body) {
+  return new Promise((resolve, reject) => {
+    const q = (v) => '"' + String(v).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/[\r\n]/g, ' ') + '"';
+    const cfg = ['url = ' + q(url), 'request = "POST"', 'data-binary = ' + q('@-')];
+    for (const [k, v] of Object.entries(headers)) cfg.push('header = ' + q(k + ': ' + v));
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'aura-gw-'));
+    const file = path.join(dir, 'cfg');
+    fs.writeFileSync(file, cfg.join('\n') + '\n', { mode: 0o600 });
+    const wipe = () => fs.rm(dir, { recursive: true, force: true }, () => {});
+    const child = spawn('curl', ['-sS', '-N', '-i', '--max-time', String(CALL_TIMEOUT_MS / 1000), '-K', file], { stdio: ['pipe', 'pipe', 'pipe'] });
+    for (const x of child.stdio) if (x) x.on('error', () => {});   // curl closing a pipe early is not a gateway error
+    child.stdin.end(body);
+    child.on('close', wipe);
+    let head = Buffer.alloc(0), done = false, err = '';
+    child.stderr.on('data', (b) => { err += b; });
+    child.on('error', (e) => { wipe(); if (!done) { done = true; reject(e); } });
+    child.on('close', () => { if (!done) { done = true; reject(new Error('curl: ' + (err.trim() || 'no answer'))); } });
+    const onData = (chunk) => {
+      head = Buffer.concat([head, chunk]);
+      // skip "100 Continue" and proxy "Connection established" blocks; stop at the real status
+      for (;;) {
+        const end = head.indexOf('\r\n\r\n');
+        if (end < 0) return;
+        const block = head.slice(0, end).toString('latin1');
+        const m = /^HTTP\/[\d.]+ (\d{3})/.exec(block);
+        if (m && (m[1] === '100' || (m[1] === '200' && /connection established/i.test(block)))) { head = head.slice(end + 4); continue; }
+        child.stdout.off('data', onData);
+        const status = m ? parseInt(m[1], 10) : 502;
+        const hs = new Headers();
+        for (const line of block.split('\r\n').slice(1)) { const i = line.indexOf(':'); if (i > 0) { try { hs.append(line.slice(0, i).trim(), line.slice(i + 1).trim()); } catch (_) { /* odd header */ } } }
+        const rest = head.slice(end + 4);
+        const stream = new ReadableStream({
+          start(ctrl) {
+            if (rest.length) ctrl.enqueue(new Uint8Array(rest));
+            child.stdout.on('data', (b) => ctrl.enqueue(new Uint8Array(b)));
+            child.stdout.on('end', () => { try { ctrl.close(); } catch (_) { /* closed */ } });
+          },
+          cancel() { child.kill(); },
+        });
+        done = true;
+        resolve(new Response(stream, { status, headers: hs }));
+        return;
+      }
+    };
+    child.stdout.on('data', onData);
+  });
 }
 
 /** Reads an SSE (or plain JSON) answer: text, reasoning, tool calls and the finish reason. */
@@ -245,7 +369,7 @@ async function runTask(task) {
   let text = '', reasoning = '', continues = 0, tools = true;
   try {
     for (let step = 0; step < MAX_STEPS; step++) {
-      task.steps = step + 1; save(task);
+      task.steps = step + 1; task.activity = step === 0 ? 'Thinking' : 'Working (step ' + (step + 1) + ')'; save(task);
       const r = await callModel(task, msgs, tools);
       if (r.reasoning) reasoning += (reasoning ? '\n\n' : '') + r.reasoning;
       const textCall = r.calls.length === 0 ? textToolCall(r.content) : null;
@@ -282,7 +406,7 @@ async function runTask(task) {
     task.answer = arts.text;
     task.artifacts = arts.artifacts;
     task.thinking = [reasoning.trim(), split.think].filter(Boolean).join('\n\n');
-    task.status = 'completed';
+    task.status = 'completed'; task.activity = 'Done';
   } catch (e) {
     task.status = 'failed';
     task.error = String(e && e.message || e).slice(0, 600);
@@ -341,6 +465,7 @@ const server = http.createServer(async (req, res) => {
         result: null, answer: null, thinking: null, artifacts: [], error: null,
         autoContinue: b.autoContinue !== false, maxContinues: Math.min(Math.max(parseInt(b.maxContinues || 4, 10) || 4, 0), MAX_CONTINUES_CAP),
         searchUrl: typeof b.searchUrl === 'string' ? b.searchUrl : '',
+        sandboxTools: b.sandboxTools === true, activity: 'Starting',
         provider: { baseUrl: p.baseUrl, apiKey: p.apiKey || '', model: p.model, headers: p.headers || {} },
         system, messages: messages.filter((x) => x.role !== 'system'),
       };
@@ -362,6 +487,10 @@ const server = http.createServer(async (req, res) => {
     send(res, 400, { ok: false, error: String(e && e.message || e) });
   }
 });
+
+// one bad request or tool must never take the whole gateway (and every other running task) down
+process.on('uncaughtException', (e) => console.error('[aura-gateway] uncaught:', e && e.stack || e));
+process.on('unhandledRejection', (e) => console.error('[aura-gateway] unhandled:', e && e.stack || e));
 
 load();
 cleanup();
