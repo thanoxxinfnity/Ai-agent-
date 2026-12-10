@@ -406,8 +406,12 @@ class ProTest {
         val s = MockWebServer()
         val pat = "ghp_supersecret_token_value"
         val half = pat.length / 2
-        s.enqueue(MockResponse().setHeader("Content-Type", "application/x-ndjson").setBody(
-            "{\"o\":\"start\\n\"}\n{\"o\":\"token=${pat.take(half)}\"}\n{\"o\":\"${pat.drop(half)} end\\n\"}\n{\"exit\":2}\n"))
+        s.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody("{\"job_id\":\"j1\"}"))
+        s.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(
+            org.json.JSONObject().put("done", false).put("offset", 1).put("output", "start\ntoken=${pat.take(half)}").toString()))
+        s.enqueue(MockResponse().setHeader("Content-Type", "application/json").setBody(
+            org.json.JSONObject().put("done", true).put("exit", 2).put("offset", 2).put("output", "${pat.drop(half)} end\n").toString()))
+        s.enqueue(MockResponse().setBody("{\"ok\":true}"))
         s.start()
         val seen = ArrayList<String>()
         val c = CloudClient(s.url("/").toString(), pat)
@@ -424,7 +428,8 @@ class ProTest {
 
     @Test fun old_servers_fall_back_to_plain_exec() = runBlocking {
         val s = MockWebServer()
-        s.enqueue(MockResponse().setResponseCode(404))
+        s.enqueue(MockResponse().setResponseCode(404))   // no /exec_start
+        s.enqueue(MockResponse().setResponseCode(404))   // no /exec_stream
         s.enqueue(MockResponse().setBody("{\"exit\":0,\"stdout\":\"plain\\n\",\"stderr\":\"\"}"))
         s.start()
         val seen = ArrayList<String>()
