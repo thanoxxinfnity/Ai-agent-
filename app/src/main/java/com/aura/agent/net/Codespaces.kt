@@ -28,6 +28,20 @@ class ExecResult(val exit: Int, val stdout: String, val stderr: String) {
 /** Talks to the exec server inside a codespace through its private forwarded port, or a user's own tunnelled sandbox. GitHub authenticates
  * the PAT header for a codespace; a sandbox the user runs themselves can instead require a username and password (HTTP Basic). */
 class CloudClient(private val base: String, private val pat: String, private val basicAuth: Pair<String, String>? = null) {
+    companion object {
+        /** the exec_server.py shipped inside this app (set by App) */
+        @Volatile var bundledScript: (() -> String?)? = null
+        private val updateTried = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        fun resetUpdateTries() = updateTried.clear()
+        @Volatile var lastUpdateError: String? = null
+        private const val NEW_SCRIPT = "/tmp/aura-exec-new.py"
+        /** run by the old server itself: its own process is the parent of this shell, so its script, folder, interpreter and settings are known */
+        private const val RESTART = "P=\$PPID; S=\$(tr '\\0' '\\n' </proc/\$P/cmdline | grep -m1 '\\.py\$'); W=\$(readlink -f /proc/\$P/cwd); " +
+            "case \"\$S\" in /*) ;; *) S=\"\$W/\$S\";; esac; PY=\$(readlink -f /proc/\$P/exe); " +
+            "[ -n \"\$S\" ] && cp $NEW_SCRIPT \"\$S\" && rm -f $NEW_SCRIPT && " +
+            "{ setsid nohup sh -c \"sleep 2; kill \$P; sleep 1; cd '\$W'; exec '\$PY' '\$S'\" >/dev/null 2>&1 </dev/null & } && echo restarting"
+    }
+
     private fun req(path: String): Request.Builder {
         val b = Request.Builder().url(base.trimEnd('/') + path).header("X-Github-Token", pat)
         return basicAuth?.let { (u, p) -> b.header("Authorization", okhttp3.Credentials.basic(u, p)) } ?: b
@@ -39,6 +53,39 @@ class CloudClient(private val base: String, private val pat: String, private val
         runCatching {
             client(15).newCall(req("/health").get().build()).execute().use { it.isSuccessful && it.body?.string().orEmpty().contains("ok") }
         }.getOrDefault(false)
+    }
+
+    /** The version the exec server reports on /health, or null when it cannot be read. */
+    suspend fun serverVersion(): Int? = withContext(Dispatchers.IO) {
+        runCatching {
+            client(15).newCall(req("/health").get().build()).execute().use { r ->
+                if (!r.isSuccessful) null
+                else (AppJsonLenient.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject)?.get("version")?.jsonPrimitive?.contentOrNull?.toIntOrNull()
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * The user's own sandbox runs whatever exec_server.py they once copied there. When it is older than the one inside this app,
+     * the new one is put in its place and the server restarts itself (same file, folder, port and login settings), so a fix never
+     * waits for the user to update it by hand. Tried once per address per app run. True when the sandbox now runs the new version.
+     */
+    suspend fun updateServerIfOld(onStatus: suspend (String) -> Unit = {}): Boolean {
+        val script = bundledScript?.invoke() ?: run { lastUpdateError = "no bundled script"; return false }
+        val want = Regex("VERSION = \"(\\d+)\"").find(script)?.groupValues?.get(1)?.toIntOrNull() ?: run { lastUpdateError = "no version in bundled script"; return false }
+        val have = serverVersion() ?: run { lastUpdateError = "the sandbox does not report a version"; return false }
+        if (have >= want) { lastUpdateError = "up to date (have v$have, app has v$want)"; return false }
+        if (!updateTried.add(base)) { lastUpdateError = "already tried for $base"; return false }
+        onStatus("Updating the Aura server on your sandbox (v$have to v$want)...")
+        return try {
+            upload(NEW_SCRIPT, script.toByteArray())
+            // the old server is stopped a moment after it answers; if the answer itself is lost, the polling below still tells
+            val r = try { exec(RESTART, 30) } catch (e: java.io.IOException) { ExecResult(-1, "", e.toString()) }
+            var ok = false
+            for (i in 0 until 40) { kotlinx.coroutines.delay(750); if ((serverVersion() ?: 0) >= want) { ok = true; break } }
+            if (!ok) lastUpdateError = "restart did not come back as v$want (exit ${r.exit}: ${(r.stdout + r.stderr).take(300)}; now ${serverVersion()})"
+            ok
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (e: Exception) { lastUpdateError = e.toString(); false }
     }
 
     /** null when the exec server answers; otherwise a plain reason (wrong login, tunnel up but nothing behind it, wrong address, no network). */

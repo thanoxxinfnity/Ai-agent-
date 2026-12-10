@@ -50,6 +50,8 @@ class SandboxWindow(private val app: App) {
         if (!online()) { setStatus(row, WAITING); schedule(); return }
         val body = buildBody(row.chatId) ?: return fail(row, "Window mode needs a model from an OpenAI-style provider (one that answers /chat/completions). Pick one in Settings, or switch window mode off.")
         try {
+            // an older server on the sandbox is brought up to the app's version first, so new fixes reach it without the user doing anything
+            client().updateServerIfOld { setStatus(row, it) }
             val id = client().agentStart(body)
             setStatus(row, WORKING, id, "0")
         } catch (e: IOException) {

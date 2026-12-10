@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "6"
+VERSION = "7"
 
 import base64, hmac, json, os, subprocess, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -215,19 +215,89 @@ def _agent_event(task, ev):
         task["events"].append(ev)
 
 
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 Aura"
+
+
+class ProviderHTTPError(Exception):
+    def __init__(self, code, body):
+        Exception.__init__(self, "HTTP %d" % code)
+        self.code, self.body = code, body
+
+
+def _curlq(v):
+    return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
+
+
+def _post_json(url, headers, payload, timeout):
+    """POST JSON and return the parsed answer. curl is used when the machine has it: many providers sit behind Cloudflare,
+    which refuses Python's own HTTP signature with 403 "error code: 1010" but lets curl through. The key travels in a
+    private temporary config file (never on the command line, where other users could see it) that is deleted at once."""
+    import shutil, tempfile
+    data = json.dumps(payload).encode()
+    if shutil.which("curl"):
+        fd1, cfg = tempfile.mkstemp(prefix="aura-cfg-")
+        fd2, bodyf = tempfile.mkstemp(prefix="aura-body-")
+        try:
+            with os.fdopen(fd1, "w") as f:
+                f.write("url = %s\n" % _curlq(url))
+                for k, v in headers.items():
+                    f.write("header = %s\n" % _curlq("%s: %s" % (k, v)))
+            with os.fdopen(fd2, "wb") as f:
+                f.write(data)
+            r = subprocess.run(["curl", "-sS", "--max-time", str(timeout), "-X", "POST", "-K", cfg, "--data-binary", "@" + bodyf,
+                                "-w", "\n__AURA_HTTP__%{http_code}"], capture_output=True, timeout=timeout + 30)
+        finally:
+            for x in (cfg, bodyf):
+                try:
+                    os.unlink(x)
+                except OSError:
+                    pass
+        out = r.stdout.decode("utf-8", "replace")
+        at = out.rfind("__AURA_HTTP__")
+        if at < 0:
+            raise IOError("curl could not reach the provider: " + (r.stderr.decode("utf-8", "replace") or out)[:300].strip())
+        code = int(out[at + 13:].strip() or 0)
+        body = out[:at].rstrip("\n")
+        if code == 0:
+            raise IOError("curl could not reach the provider: " + r.stderr.decode("utf-8", "replace")[:300].strip())
+        if code >= 400:
+            raise ProviderHTTPError(code, body)
+        return json.loads(body)
+    req = urllib.request.Request(url, data=data, headers=dict({"User-Agent": UA}, **headers), method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            return json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        raise ProviderHTTPError(e.code, e.read().decode("utf-8", "replace"))
+
+
+def _explain(code, body):
+    b = body.lower()
+    if code == 403 and ("1010" in b or "cloudflare" in b or "1020" in b):
+        return ("the provider's Cloudflare firewall blocked this sandbox (HTTP %d: %s). Its address or software is not allowed by that "
+                "provider; install curl on the sandbox (apt-get install -y curl), or switch window mode off so the phone calls it." % (code, body.strip()[:120]))
+    if code == 401:
+        return "the provider rejected the API key (HTTP 401). Check the key in the app's provider settings."
+    return "the provider answered HTTP %d: %s" % (code, body.strip()[:300])
+
+
 def _llm_call(spec, system, messages):
     body = {"model": spec["model"], "tools": AGENT_TOOLS,
             "messages": ([{"role": "system", "content": system}] if system else []) + messages}
-    headers = {"Content-Type": "application/json"}
+    headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": UA}
     headers.update(spec.get("headers") or {})
     last = None
-    for attempt in range(4):
-        req = urllib.request.Request(spec["url"], data=json.dumps(body).encode(), headers=headers, method="POST")
+    dropped = set()
+    for attempt in range(5):
         try:
-            with urllib.request.urlopen(req, timeout=180) as r:
-                return json.loads(r.read())
-        except urllib.error.HTTPError as e:
-            last = "the provider answered HTTP %d: %s" % (e.code, e.read().decode("utf-8", "replace")[:300])
+            return _post_json(spec["url"], headers, {k: v for k, v in body.items() if k not in dropped}, 180)
+        except ProviderHTTPError as e:
+            last = _explain(e.code, e.body)
+            b = e.body.lower()
+            # a server that refuses one optional field by name gets the same request without it
+            if e.code in (400, 422) and "tools" not in dropped and "tools" in b and ("unknown" in b or "unsupported" in b or "unrecognized" in b or "not support" in b):
+                dropped.add("tools")
+                continue
             if e.code not in (408, 429, 500, 502, 503, 504):
                 break
         except Exception as e:
@@ -322,7 +392,7 @@ def _agent_tool(name, args_json, task):
             url = a["url"]
             if not url.startswith(("http://", "https://")):
                 return "ERROR: only http and https addresses work", True
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Aura"}), timeout=25) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=25) as r:
                 return tail(r.read(200000).decode("utf-8", "replace")), False
         return "ERROR: unknown tool " + name, True
     except Exception as e:

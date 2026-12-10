@@ -63,6 +63,7 @@ class CloudSession(
                 var tries = 0
                 while (why != null && tries < 3) { delay(pollMs.coerceAtMost(2000)); why = c.healthProblem(); tries++ }
                 if (why != null) throw LlmError("Your sandbox at $sandbox did not answer: $why.")
+                c.updateServerIfOld { progress(it) }
                 ownSandbox = true
                 name = "sandbox"
                 c

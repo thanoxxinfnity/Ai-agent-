@@ -42,6 +42,7 @@ class App : Application() {
 
     override fun onCreate() {
         super.onCreate()
+        com.aura.agent.net.CloudClient.bundledScript = { runCatching { assets.open("cloud/exec_server.py").bufferedReader().readText() }.getOrNull() }
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->
             runCatching {

@@ -62,3 +62,41 @@ class WindowTest {
         } finally { proc.destroy(); llm.shutdown() }
     } }
 }
+
+/** An older exec_server.py on the user's sandbox is replaced by the app's own and restarts itself with the same settings. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class SandboxSelfUpdateTest {
+    @Test fun an_old_server_is_updated_and_restarted_in_place() { runBlocking {
+        val real = File("src/main/assets/cloud/exec_server.py").readText()
+        val want = Regex("VERSION = \"(\\d+)\"").find(real)!!.groupValues[1].toInt()
+        val dir = java.nio.file.Files.createTempDirectory("aura-old").toFile()
+        val old = File(dir, "exec_server.py").apply { writeText(real.replaceFirst("VERSION = \"$want\"", "VERSION = \"${want - 1}\"")) }
+        val port = java.net.ServerSocket(0).use { it.localPort }
+        val pb = ProcessBuilder("python3", old.name).directory(dir).redirectErrorStream(true)
+        pb.environment()["AURA_PORT"] = port.toString()
+        val proc = pb.start()
+        val base = "http://127.0.0.1:$port"
+        try {
+            repeat(50) { if (runCatching { java.net.URL("$base/health").readText() }.isSuccess) return@repeat else Thread.sleep(100) }
+            ApplicationProvider.getApplicationContext<App>()
+            com.aura.agent.net.CloudClient.bundledScript = { real }
+            com.aura.agent.net.CloudClient.resetUpdateTries()
+            val c = com.aura.agent.net.CloudClient(base, "")
+            assertEquals(want - 1, c.serverVersion())
+            val notes = ArrayList<String>()
+            val updated = c.updateServerIfOld { notes += it }
+            assertTrue("updated: " + com.aura.agent.net.CloudClient.lastUpdateError, updated)
+            assertEquals(want, c.serverVersion())
+            assertTrue(notes.single().contains("v${want - 1} to v$want"))
+            assertEquals("the file on the sandbox is the new one", real, old.readText())
+            assertFalse("a fresh server is left alone", c.updateServerIfOld())
+        } finally {
+            proc.destroy()
+            runCatching { java.net.URL("$base/health").readText() }   // nothing
+            Runtime.getRuntime().exec(arrayOf("pkill", "-f", old.absolutePath)).waitFor()
+            Runtime.getRuntime().exec(arrayOf("sh", "-c", "pkill -f 'aura-old.*exec_server.py'")).waitFor()
+            dir.deleteRecursively()
+        }
+    } }
+}
