@@ -108,7 +108,8 @@ object Llm {
     /** Wire format learned at run time (chat vs responses), keyed by provider id + base url. Survives restarts through [onWireLearned]. */
     private val learnedWire = java.util.concurrent.ConcurrentHashMap<String, String>()
     var onWireLearned: (providerId: String, wire: String) -> Unit = { _, _ -> }
-    fun resetLearnedWire() = learnedWire.clear()
+    private val learnedDrops = java.util.concurrent.ConcurrentHashMap<String, MutableSet<String>>()
+    fun resetLearnedWire() { learnedWire.clear(); learnedDrops.clear() }
     private fun wireKey(p: Provider) = p.id + "|" + p.baseUrl.trimEnd('/')
 
     /** Does this error say the other API style is the one to use? (never triggered by auth or client restrictions) */
@@ -120,6 +121,40 @@ object Llm {
         } else {
             code == 404 || code == 405 || ("/chat/completions" in b && (code == 400 || code == 403))
         }
+    }
+
+    /** Which other request style the server's error asks for (never after auth, rate-limit, server errors or client restrictions); null = none left to try. */
+    internal fun nextWire(cur: String, tried: Set<String>, code: Int, body: String): String? {
+        val b = body.lowercase()
+        if ("client_not_allowed" in b || code == 401 || code == 429 || code in 500..599) return null
+        val hints = listOfNotNull(
+            WireBodies.ANTHROPIC.takeIf { "/v1/messages" in b || "anthropic-version" in b || "anthropic api" in b },
+            WireBodies.GEMINI.takeIf { "generatecontent" in b || "gemini api" in b },
+            WireBodies.RESPONSES.takeIf { "/v1/responses" in b || "responses api" in b || "use /responses" in b || "use the responses" in b || "chat_completions_disabled" in b },
+            WireBodies.CHAT.takeIf { "/chat/completions" in b && code in setOf(400, 403, 404, 405, 422) },
+        )
+        hints.firstOrNull { it !in tried && it != cur }?.let { return it }
+        if (cur == WireBodies.CHAT || cur == WireBodies.RESPONSES) {
+            val other = if (cur == WireBodies.CHAT) WireBodies.RESPONSES else WireBodies.CHAT
+            if (other !in tried && (code == 404 || code == 405)) return other
+        }
+        return null
+    }
+
+    /** Top-level request fields that must stay; everything else the server names as unknown can be left out. */
+    private val ESSENTIAL = setOf("model", "messages", "contents", "input", "max_tokens", "system", "system_instruction", "stream")
+
+    /** A server that rejects one field by name ("Unknown parameter: 'stream_options'", pydantic extra_forbidden, {"param":"x"}): the field to leave out, or null. */
+    internal fun offendingField(code: Int, body: String): String? {
+        if (code != 400 && code != 422) return null
+        val b = body.lowercase()
+        if (!("unknown" in b || "unrecognized" in b || "unsupported" in b || "unexpected" in b || "extra" in b || "not permitted" in b || "not allowed" in b || "invalid" in b)) return null
+        val cands = listOfNotNull(
+            Regex("\"loc\"\\s*:\\s*\\[\\s*\"body\"\\s*,\\s*\"([A-Za-z_][A-Za-z0-9_]*)\"").find(body)?.groupValues?.get(1),
+            Regex("\"param\"\\s*:\\s*\"([A-Za-z_][A-Za-z0-9_]*)\"").find(body)?.groupValues?.get(1),
+            Regex("(?:unknown|unrecognized|unsupported|unexpected|extra|invalid)[^'\"`\\n]{0,60}['\"`]([A-Za-z_][A-Za-z0-9_]*)['\"`]", RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1),
+        )
+        return cands.firstOrNull { it !in ESSENTIAL }
     }
 
     /** Names the user's own headers may not replace while a key is set: they carry the key, so the key cannot be redirected or dropped. */
@@ -289,10 +324,11 @@ object Llm {
         terminal: (suspend () -> TerminalLink?)? = null,
     ): List<ToolCall> = withContext(Dispatchers.IO) {
         ModelGuard.reason(p, model)?.let { throw LlmError(ModelGuard.warning(p, model, it), 400) }
-        var fmt = learnedWire[wireKey(p)]?.takeIf { it == WireBodies.CHAT || it == WireBodies.RESPONSES } ?: WireBodies.detect(p)
-        var responses = fmt == WireBodies.RESPONSES
-        val canFlip = fmt == WireBodies.CHAT || fmt == WireBodies.RESPONSES   // Anthropic and Gemini have no second style to fall back to
-        var flipped = false
+        var fmt = learnedWire[wireKey(p)] ?: WireBodies.detect(p)
+        val tried = mutableSetOf(fmt)        // request styles already asked for in this call: each is tried once, steered by what the server's errors say
+        var switched = false
+        val dropped = learnedDrops.getOrPut(wireKey(p)) { java.util.concurrent.ConcurrentHashMap.newKeySet() }   // fields this server refused before
+        var droppedNow = 0
         val effortKey = p.id + "|" + model
         var useEffort = effort != null && supportsEffort(p) && effortKey !in noEffort
         // Thinking mode: Claude and Gemini take a thinking budget, OpenAI-style hosts a reasoning effort; anything else is asked to reason inside <think> tags
@@ -303,12 +339,13 @@ object Llm {
             val native = useBudget || e != null
             val sys = if (level != null && !native) system + "\n\n" + com.aura.agent.agent.ThinkMode.TAG_PROMPT else system
             val budget = if (useBudget && level != null) level.budget else 0
-            val (body, url) = when (fmt) {
+            val (body0, url) = when (fmt) {
                 WireBodies.ANTHROPIC -> WireBodies.anthropic(model, sys, msgs, tools, budget) to WireBodies.anthropicUrl(p)
                 WireBodies.GEMINI -> WireBodies.gemini(sys, msgs, tools, budget) to WireBodies.geminiUrl(p, model)
-                else -> if (responses) responsesBody(model, sys, msgs, tools, e) to p.baseUrl.trimEnd('/') + "/responses"
-                        else chatBody(model, sys, msgs, tools, e) to p.baseUrl.trimEnd('/') + "/chat/completions"
+                WireBodies.RESPONSES -> responsesBody(model, sys, msgs, tools, e) to p.baseUrl.trimEnd('/') + "/responses"
+                else -> chatBody(model, sys, msgs, tools, e) to p.baseUrl.trimEnd('/') + "/chat/completions"
             }
+            val body = if (dropped.isEmpty()) body0 else JsonObject(body0.filterKeys { it !in dropped })
             return Request.Builder().url(url).post(body.toString().toRequestBody(Http.JSON)).header("Accept", "text/event-stream").auth(p, fmt).build()
         }
         var req = makeReq()
@@ -336,9 +373,15 @@ object Llm {
                             // this model or host does not take a reasoning level or thinking budget: remember it and ask again without
                             noEffort += effortKey; useEffort = false; useBudget = false; req = makeReq(); waitMs = 0
                             null
-                        } else if (canFlip && !flipped && wantsOtherWire(responses, code, errBody)) {
-                            // this server speaks the other API style: switch once and ask again right away
-                            flipped = true; responses = !responses; fmt = if (responses) WireBodies.RESPONSES else WireBodies.CHAT; req = makeReq(); waitMs = 0
+                        } else if (tried.size < 4 && nextWire(fmt, tried, code, errBody) != null) {
+                            // this server speaks another API style (the error says which): switch and ask again right away, each style once
+                            fmt = nextWire(fmt, tried, code, errBody)!!; tried += fmt; switched = true
+                            if (fmt == WireBodies.ANTHROPIC || fmt == WireBodies.GEMINI) useEffort = false
+                            req = makeReq(); waitMs = 0
+                            null
+                        } else if (droppedNow < 3 && offendingField(code, errBody)?.let { it !in dropped } == true) {
+                            // the server refuses one field by name: leave it out, remember that for this server and ask again
+                            dropped += offendingField(code, errBody)!!; droppedNow++; req = makeReq(); waitMs = 0
                             null
                         } else if (code in RETRYABLE && attempt < maxRetries) {
                             waitMs = if (hinted != null) hinted * 1000 else jitter(backoffBaseMs shl attempt)
@@ -348,7 +391,7 @@ object Llm {
                             throw LlmError("The model $model is no longer offered by ${p.name} (removed or renamed). Pick another model in Settings.", code, hinted, dead = true)
                         } else throw LlmError(friendly(code, errBody, req.url.toString()), code, hinted)
                     } else readResponse(resp, fmt, guarded, onUsage, onTokens, onThinking, onThinkSig).also {
-                        if (flipped) { val w = if (responses) "responses" else "chat"; learnedWire[wireKey(p)] = w; onWireLearned(p.id, w) }
+                        if (switched) { learnedWire[wireKey(p)] = fmt; onWireLearned(p.id, fmt) }
                     }
                 }
             } catch (e: IOException) {
