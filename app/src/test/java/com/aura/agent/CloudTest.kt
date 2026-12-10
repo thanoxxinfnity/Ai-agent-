@@ -171,7 +171,7 @@ class CloudTest {
                 val p = r.path.orEmpty()
                 return when {
                     p == "/cs/health" -> json("{\"ok\":true}")
-                    p.startsWith("/cs/file") -> json("{\"ok\":true}")
+                    p.startsWith("/cs/file") -> { execBodies += r.body.readUtf8(); json("{\"ok\":true}") }
                     p == "/cs/exec_start" -> json("{\"job_id\":\"j1\"}")
                     p.startsWith("/cs/exec_poll") -> json(org.json.JSONObject().put("done", true).put("exit", 0).put("offset", 1).put("output", sse + "\n__AURA_HTTP__200 text/event-stream").toString())
                     p == "/cs/exec_delete" -> json("{\"ok\":true}")
@@ -188,6 +188,7 @@ class CloudTest {
         val msgs = runChat(app)
         assertTrue(msgs.joinToString { it.content }, msgs.any { it.role == "assistant" && it.content.contains("Hello via terminal") })
         assertTrue("the request and key were sent to the sandbox as files", log.any { it.startsWith("PUT /cs/file") })
+        assertTrue("curl is told the body is JSON (without it providers answer 415)", execBodies.any { it.contains("Content-Type: application/json") })
         assertTrue("curl ran as a job", log.contains("POST /cs/exec_start"))
         assertTrue("the job was deleted once read", log.contains("POST /cs/exec_delete"))
         assertTrue("the phone never called the provider itself", log.none { it.contains("/v1/chat/completions") })

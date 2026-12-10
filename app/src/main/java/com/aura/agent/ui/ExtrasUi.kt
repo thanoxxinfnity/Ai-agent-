@@ -71,7 +71,7 @@ fun ToolRulesSection(vm: MainVM) {
     var text by remember(saved) { mutableStateOf(saved) }
     var note by remember { mutableStateOf("") }
     var bad by remember { mutableStateOf(false) }
-    Text("Apne rules, bina AI ke: har tool call se pehle check hote hain. action \"deny\" = call block ho jati hai aur AI ko wajah batayi jati hai; \"ask\" = guardrails off hon tab bhi aapse poochta hai. \"tool\" tool ke naam ka regex hai, \"match\" (optional) arguments par regex. Pehla matching rule jeetta hai. Example: [{\"tool\":\"cloud_exec\",\"match\":\"rm -rf|--force\",\"action\":\"deny\",\"reason\":\"destructive\"}]", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 8.dp, start = 2.dp))
+    Text("Your own rules, checked before every tool call without asking the AI. Action \"deny\" blocks the call and tells the AI why; \"ask\" asks you even when guardrails are off. \"tool\" is a regex for the tool name, \"match\" (optional) a regex for the arguments. The first matching rule wins. Example: [{\"tool\":\"cloud_exec\",\"match\":\"rm -rf|--force\",\"action\":\"deny\",\"reason\":\"destructive\"}]", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 8.dp, start = 2.dp))
     Field("Tool rules (JSON)", text, { text = it; note = "" }, placeholder = "[]", singleLine = false, minLines = 4, mono = true, tag = "tool-rules")
     if (note.isNotBlank()) Text(note, color = if (bad) A.danger else A.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp).testTag("tool-rules-note"))
     Spacer(Modifier.height(8.dp))
@@ -702,21 +702,21 @@ fun CloudServicesSection(vm: MainVM) {
         Field("Header for the search address, if it needs one (optional)", headers, { headers = it; note = "" }, placeholder = "Authorization: Bearer ...", secret = true, mono = true, tag = "search-headers")
         Field("Cloud Browser MCP URL", mcp, { mcp = it; note = "" }, placeholder = "https://your-browser-mcp.workers.dev/sse", mono = true, tag = "mcp-url")
         Text("The search service must answer JSON with a list of results (title, url, snippet). Use {q} where the words go, or leave it out and q= is added.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
-        Field("Apna Sandbox (tunnel URL)", sandbox, { sandbox = it; note = "" }, placeholder = "https://your-tunnel.example.com", mono = true, tag = "sandbox-url")
+        Field("Your sandbox (tunnel URL)", sandbox, { sandbox = it; note = "" }, placeholder = "https://your-tunnel.example.com", mono = true, tag = "sandbox-url")
         Field("Sandbox username (optional)", sandboxUser, { sandboxUser = it; note = "" }, placeholder = "username", mono = true, tag = "sandbox-user")
         Field("Sandbox password (optional)", sandboxPass, { sandboxPass = it; note = "" }, placeholder = "password", secret = true, mono = true, tag = "sandbox-pass")
-        Text("Agar aapke paas apna server/VPS hai: usme app/src/main/assets/cloud/exec_server.py chalao aur use ngrok/cloudflared se tunnel karke uska https address yahan daalo. Isse GitHub Codespace banane ki zaroorat nahi padegi, cloud_* tools seedha isi se kaam karenge. Username/password daalne par (AURA_USER/AURA_PASS env var exec server ko dene honge) koi aur tunnel URL guess karke use access nahi kar paayega. Dono is phone par encrypted rehte hain. Khali chhodne par Aura pehle jaisa GitHub Codespace use karega.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+        Text("If you have your own server or VPS: run app/src/main/assets/cloud/exec_server.py on it, open a tunnel with ngrok or cloudflared, and enter the https address here. No GitHub Codespace is needed then; the cloud_* tools use this sandbox directly. If the tunnel has a login (for example ngrok --basic-auth user:pass), enter the same username and password here (the username is case-sensitive); nobody who guesses the tunnel address can then use it. Both are stored encrypted on this phone. Left empty, Aura uses a GitHub Codespace as before.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
         CardRow {
             Column(Modifier.weight(1f)) {
-                Text("AI calls terminal se (Pull APIs on terminal)", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("On: AI provider ko phone nahi, aapke sandbox/codespace ka terminal (curl) call karta hai. Phone ka network ya hotspot beech mein jaye tab bhi kaam wahi chalta rehta hai, aur jawab milte hi temporary files aur job delete ho jate hain. Ye tab tak on rehta hai jab tak aap khud off na karo. Sandbox/codespace na mile to seedha phone se call hoti hai.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+                Text("AI calls through the terminal (Pull APIs on terminal)", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text("On: the AI provider is called by your sandbox or codespace terminal (curl), not by the phone. If the phone network or hotspot drops, the work keeps going, and the temporary files and job are deleted as soon as the answer is read. It stays on until you turn it off. If no sandbox or codespace can be reached, the phone calls the provider directly.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
             }
             AuraSwitch(viaTerminal, "via-terminal") { vm.extras.setViaTerminal(it) }
         }
         CardRow {
             Column(Modifier.weight(1f)) {
-                Text("Window mode: sandbox hi main server", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("On: poora kaam (AI + commands) aapke sandbox par chalta hai, phone sirf ek window hai. Message bhejte hi task sandbox mein shuru, kaam khatam hote hi key aur task wahan se delete. Signal kamzor ho to \"Waiting for signal\" ghoomta hai aur kaam sandbox par chalta rehta hai; signal aate hi jo hua dikh jata hai. Abhi sandbox ke tools: bash, read/write file, fetch_url; sirf OpenAI-style provider (chat/completions). Sandbox address upar daalna zaroori hai; GitHub/phone tools is mode mein nahi chalte.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+                Text("Window mode: the sandbox is the server", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text("On: the whole task (AI + commands) runs on your sandbox and the phone is only a window onto it. The task starts in the sandbox when you send, and the key and task are deleted there when the work ends. On a weak signal \"Waiting for signal\" spins while the sandbox keeps working, and everything shows once the signal returns. Sandbox tools for now: bash, read/write file, fetch_url; OpenAI-style providers only (chat/completions). A sandbox address above is required; GitHub and phone tools do not run in this mode.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
             }
             AuraSwitch(windowMode, "window-mode") { vm.extras.setWindowMode(it) }
         }

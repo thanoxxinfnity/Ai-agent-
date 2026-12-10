@@ -383,6 +383,8 @@ object Llm {
         val config = buildString {
             append("url = ").append(curlQuote(req.url.toString())).append('\n')
             for ((n, v) in req.headers) append("header = ").append(curlQuote("$n: $v")).append('\n')
+            // okhttp adds the body's Content-Type only when it sends; curl would otherwise say form-urlencoded and the provider answers 415
+            if (req.header("Content-Type") == null) append("header = ").append(curlQuote("Content-Type: " + (req.body?.contentType()?.toString() ?: "application/json"))).append('\n')
         }
         val cfgName = if (l.keep) "h-" + java.security.MessageDigest.getInstance("SHA-256").digest(config.toByteArray()).take(6).joinToString("") { "%02x".format(it) } + ".cfg" else "h-$id.cfg"
         val cfg = "${l.dir}/$cfgName"; val data = "${l.dir}/b-$id.json"

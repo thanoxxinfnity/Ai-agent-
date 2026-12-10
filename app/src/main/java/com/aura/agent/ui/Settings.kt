@@ -201,7 +201,7 @@ fun CodespaceToken(vm: MainVM) {
         val githubToken by vm.store.githubToken.collectAsState()
         if (githubToken.isNotBlank()) {
             Text(
-                "Aap pehle se GitHub se connect hain. Agar us token mein `codespace` permission bhi hai to wahi yahan bhi use kar sakte hain, naya token banaye bina.",
+                "You are already connected to GitHub. If that token also has the `codespace` permission you can use it here too, without creating a new one.",
                 color = A.dim, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(bottom = 10.dp),
             )
             PillButton("Use my GitHub sign-in token", {
@@ -217,7 +217,7 @@ fun CodespaceToken(vm: MainVM) {
         Field("Codespace token", input, { input = it; error = "" }, placeholder = "ghp_...", secret = true, mono = true)
         Spacer(Modifier.height(10.dp))
         Text(
-            "GitHub Settings -> Developer Settings -> Personal Access Tokens (Classic) mein jaakar sirf `codespace` aur `repo` permission wala token banayein aur yahan paste karein.",
+            "Go to GitHub Settings -> Developer Settings -> Personal Access Tokens (Classic), create a token with only the `codespace` and `repo` permissions, and paste it here.",
             color = A.dim, fontSize = 13.sp, lineHeight = 19.sp,
         )
         Spacer(Modifier.height(12.dp))
