@@ -8,6 +8,8 @@ package com.aura.agent.agent
 object Persist {
     const val CONTINUE = "[auto-continue] You stopped after announcing the next step instead of doing it. Do it now with your tools, do not describe it again, and keep going until the whole task is finished. Only write the final summary when everything is done. If you really need an answer from the user, ask one short question."
     const val MAX_CONTINUES = 3
+    const val FAKED = "[auto-continue] You wrote a tool result yourself, but no tool ran: results only come back from real tool calls. Call the tool now (a real function call, not text) and wait for its result. Never write results, outputs or errors for a tool you did not call."
+    const val NO_ANSWER = "[auto-continue] Your last reply had only reasoning and no answer for the user. Now either call the tool you need or write the answer itself (plain text, no think tags)."
 
     private val intent = Regex("""\b(let me|let's|i'll|i will|i am going to|i'm going to|now i|next,? i|first,? i|going to (check|read|look|run|create|update|fix|open|search|write|build))\b|\b(ab main|ab hum|main ab|dekhta hoon|dekhta hu|karta hoon|karta hu|karunga|karungi|chalata hoon|dekhte hain|check karta|pehle main|phir main)\b""")
     private val action = Regex("""\b(create|write|read|open|check|look|run|build|make|fix|update|search|add|install|edit|start|set up|implement|dekh|bana|likh|khol|chala|kar)""")

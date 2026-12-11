@@ -36,7 +36,7 @@ class SandboxWindow(private val app: App) {
 
     suspend fun pending(chatId: String): MessageEntity? = dao.messagesOnce(chatId).lastOrNull { it.role == "switch" && it.toolName == WINDOW }
 
-    private fun client(): CloudClient =
+    fun client(): CloudClient =
         CloudClient(app.extras.sandboxUrl.value, "", app.extras.sandboxUser.value.takeIf { it.isNotBlank() }?.let { it to app.extras.sandboxPass.value })
 
     /** status rows the user stopped: a poll that was already on its way must not bring them back */
@@ -100,10 +100,18 @@ class SandboxWindow(private val app: App) {
     private suspend fun buildBody(chatId: String, resume: Boolean): JsonObject? {
         val (p, model) = app.store.current() ?: return null
         val spec = Llm.windowSpec(p, model) ?: return null
+        val ghToken = app.store.githubToken.value
         return buildJsonObject {
             put("spec", spec)
-            put("system", app.runner.windowPrompt())
+            put("system", app.runner.windowPrompt(github = ghToken.isNotBlank()))
             put("messages", history(dao.messagesOnce(chatId), resume))
+            put("chat", chatId)
+            // the sandbox is the user's own machine: with GitHub connected, git push and the build tools work there too.
+            // The token stays in that task's memory only and is hidden from every output.
+            if (ghToken.isNotBlank()) putJsonObject("github") { put("token", ghToken); put("user", app.store.githubUser.value) }
+            putJsonArray("skills") {
+                for (sk in app.store.enabledSkills()) add(buildJsonObject { put("name", sk.name); put("description", sk.description); put("content", sk.instructions.take(30_000)) })
+            }
         }
     }
 
@@ -181,16 +189,31 @@ class SandboxWindow(private val app: App) {
      * Stop: the chat stops waiting at once, whatever the network does; the sandbox is then told to stop the task (it ends the model
      * request or command it is running right away) and to forget it. Queued messages stay in the chat as normal messages.
      */
-    suspend fun cancel(chatId: String) {
+    suspend fun cancel(chatId: String, quiet: Boolean = false) {
         val row = pending(chatId) ?: return
         stopped += row.id
         dao.deleteMessage(row.id)
         for (m in dao.messagesOnce(chatId)) if (m.role == "user" && (m.toolName == QUEUED || m.toolName == GIVEN)) dao.upsertMessage(m.copy(toolName = null))
-        dao.upsertMessage(MessageEntity(Ids.id(), chatId, "assistant", "Stopped.", Ids.now(), isError = true))
+        if (!quiet) dao.upsertMessage(MessageEntity(Ids.id(), chatId, "assistant", "Stopped.", Ids.now(), isError = true))
         row.toolCallId?.let { id ->
             runCatching { kotlinx.coroutines.withTimeout(20_000) { client().agentCancel(id) } }
             runCatching { kotlinx.coroutines.withTimeout(20_000) { client().agentDelete(id) } }
         }
+    }
+
+    /** "Send now": the running task is stopped (its finished steps stay in the chat) and a new one starts with the waiting messages */
+    suspend fun sendNow(chatId: String) {
+        if (pending(chatId) == null) return
+        cancel(chatId, quiet = true)
+        submit(chatId)
+    }
+
+    /** a waiting message the sandbox has not been given yet goes back out (removed, or back to the input to edit); null when it was already read */
+    suspend fun unqueue(messageId: String): MessageEntity? {
+        val m = dao.message(messageId) ?: return null
+        if (m.toolName != QUEUED) return null
+        dao.deleteMessage(m.id)
+        return m
     }
 
     private suspend fun fail(row: MessageEntity, text: String) {

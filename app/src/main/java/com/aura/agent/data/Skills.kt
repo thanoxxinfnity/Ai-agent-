@@ -15,29 +15,97 @@ data class Skill(
     val builtin: Boolean = false,
 )
 
+/** The GitHub Actions workflow that builds an installable APK for any plain Gradle Android project (no wrapper needed). */
+object ApkCi {
+    val WORKFLOW = """
+name: Android APK
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: apk-${'$'}{{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Build APK
+        run: |
+          if [ -f gradlew ] && [ -f gradle/wrapper/gradle-wrapper.jar ]; then
+            chmod +x gradlew && ./gradlew assembleDebug --stacktrace --no-daemon
+          else
+            gradle assembleDebug --stacktrace --no-daemon
+          fi
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          find . -path '*/build/outputs/apk/*' -name '*.apk' -exec cp {} out/ \;
+          ls -la out
+          ls out/*.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: apk
+          path: out/*.apk
+      - name: Publish release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: build-${'$'}{{ github.run_number }}
+          name: Build ${'$'}{{ github.run_number }}
+          files: out/*.apk
+          prerelease: true
+""".trimIndent()
+}
+
 object Skills {
     val builtin = listOf(
         Skill(
             "android-app-builder", "android-app-builder",
-            "Build a complete Android app (Kotlin + Jetpack Compose), push it to GitHub and produce an APK with Actions.",
+            "Build a complete Android app (Kotlin + Jetpack Compose), push it to GitHub and produce an installable APK with Actions.",
             """
 1. Ask at most one clarifying question, otherwise decide: app name, package id, screens, data storage.
-2. Project layout: settings.gradle.kts, build.gradle.kts (AGP 8.5.2, Kotlin 1.9.24, compose compiler 1.5.14), gradle.properties (android.useAndroidX=true), app/build.gradle.kts (compileSdk 34, minSdk 26, Compose BOM 2024.06.00), AndroidManifest.xml, res/values themes and strings, a launcher icon (adaptive vector), and Kotlin sources.
+2. Project layout (versions that are known to build together): settings.gradle.kts (pluginManagement and dependencyResolutionManagement with google(), mavenCentral(), gradlePluginPortal(); include(":app")), build.gradle.kts (AGP 8.5.2, Kotlin 1.9.24 - Compose compiler extension 1.5.14), gradle.properties (android.useAndroidX=true, org.gradle.jvmargs=-Xmx3g), app/build.gradle.kts (namespace set, compileSdk 34, minSdk 24, targetSdk 34, Java and jvmTarget 17, Compose BOM 2024.06.00), app/src/main/AndroidManifest.xml (launcher activity with android:exported="true"), res/values (strings, themes), a vector launcher icon, and the Kotlin sources.
 3. Use Material 3, one ViewModel per screen, state hoisting, LazyColumn with stable keys, no heavy work on the main thread. Never use emoji.
-4. Sign release builds with a keystore committed in the repo (or build assembleDebug) so the APK installs.
-5. Workflow .github/workflows/build.yml: checkout, setup-java temurin 17, gradle/actions/setup-gradle with gradle-version 8.7, run `gradle assembleRelease --no-daemon`, upload-artifact, then softprops/action-gh-release with files app/build/outputs/apk/release/*.apk and permissions contents: write.
-6. Push everything in one github_write_files call, then github_wait_run. On failure read github_run_logs, fix, push again, repeat.
-7. Reply with repo URL and APK link from github_latest_release.
+4. Do NOT add gradlew or the gradle/wrapper folder: the workflow installs Gradle itself (a wrapper without its gradle-wrapper.jar is the most common reason a build never passes).
+5. Build assembleDebug: it installs on any phone. assembleRelease without a signing config makes an unsigned APK that will NOT install.
+6. Add the workflow from the android-apk-ci skill (use_skill android-apk-ci), exactly as written.
+7. Push everything, then follow android-apk-ci: wait for the run, read the logs on failure, fix, push, repeat until it is green.
+8. Reply with the repo URL and the direct APK link from the release. Never say it works before the run passed.
 """.trimIndent(), true,
         ),
         Skill(
-            "build-fixer", "build-fixer",
-            "Diagnose and fix a failing GitHub Actions or Gradle build.",
+            "android-apk-ci", "android-apk-ci",
+            "Make GitHub Actions build an Android APK and keep fixing until the run passes, then hand over the download link.",
             """
-1. Call github_list_runs, pick the newest failed run, then github_run_logs.
-2. Find the FIRST real error (not the summary line). Typical causes: missing import, wrong plugin or Kotlin/Compose version pairing, missing resource, Java version, missing permission in the workflow (contents: write), gradle version mismatch.
-3. Read the affected files with github_read_file, change only what is needed, push with github_write_files and a clear commit message.
-4. Run github_run_workflow if the workflow is not push-triggered, then github_wait_run. Repeat until green or after 5 attempts, then explain the blocker.
+Goal: every push builds the APK on GitHub and publishes it as a release the user can download. Do not stop at the first red run.
+
+1. Check the project builds with plain Gradle on Linux: settings.gradle(.kts) with google() + mavenCentral() repositories and include(":app"); android.useAndroidX=true in gradle.properties; namespace in app/build.gradle(.kts); JDK 17 settings; AndroidManifest with an exported launcher activity. Matching versions: AGP 8.5.2 + Gradle 8.7 + Kotlin 1.9.24 (Compose compiler 1.5.14), or Kotlin 2.0.x with the org.jetbrains.kotlin.plugin.compose plugin instead of kotlinCompilerExtensionVersion.
+2. If gradlew exists but gradle/wrapper/gradle-wrapper.jar does not, delete gradlew (the workflow below then uses its own Gradle).
+3. Write .github/workflows/android.yml with exactly this (it builds on every branch and on demand):
+```yaml
+${ApkCi.WORKFLOW}
+```
+4. Push. Then wait for the run (github_wait_run; on the phone without it, check github_list_runs every minute or so). A build takes 4-10 minutes.
+5. If it failed: github_run_logs, find the FIRST real error (lines with "What went wrong", "e: ", "error:", "FAILURE", "Could not resolve"), fix the cause in the code, push, and wait again. Repeat up to 6 rounds. Common fixes:
+   - "Could not find com.android.tools.build" / plugin not found: add google() to pluginManagement repositories.
+   - "Namespace not specified": add namespace = "<package>" in android { }.
+   - "This version of the Compose Compiler requires Kotlin": pair Kotlin 1.9.24 with kotlinCompilerExtensionVersion 1.5.14.
+   - "AndroidX dependencies ... android.useAndroidX": add it to gradle.properties.
+   - "Unresolved reference": a missing import or a typo; read that file and fix it.
+   - "Permission denied ./gradlew" or "GradleWrapperMain": remove gradlew (step 2).
+   - "Resource not accessible by integration" on the release step: the workflow needs permissions: contents: write (already in the template).
+   - "No APK found": the build did not run assembleDebug; check the module name.
+6. When the run is green, get the release (github_latest_release) and give the user the release page and the direct .apk link. Never say it works before the run passed.
 """.trimIndent(), true,
         ),
         Skill(

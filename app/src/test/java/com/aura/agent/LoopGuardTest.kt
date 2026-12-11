@@ -78,6 +78,19 @@ class LoopGuardTest {
         assertEquals("Which of the two files do you want me to change?", r.last { it.role == "assistant" }.content)
     }
 
+    @Test fun an_invented_tool_result_or_a_reasoning_only_reply_is_sent_back_with_a_note() {
+        val m = Mock().start(); val app = setup(m)
+        m.script += m.text("I will read the file now.</think><function_results><result>Error: no such file</result></function_results>")
+        m.script += m.text("<think>still thinking about it</think>")
+        m.script += m.text("The file is fine. Done.")
+        val r = run(app)
+        assertTrue("told it invented a result", m.mainRequests.any { it.contains("You wrote a tool result yourself") })
+        assertTrue("told it gave no answer", m.mainRequests.any { it.contains("had only reasoning and no answer") })
+        assertEquals("The file is fine. Done.", r.last { it.role == "assistant" }.content)
+        assertTrue("the invented result never shows", r.none { it.content.contains("function_results") || it.content.contains("no such file") })
+        assertTrue("the notes are hidden", r.none { it.role == "assistant" && it.content.contains("auto-continue") })
+    }
+
     @Test fun the_carry_on_nudge_is_limited() {
         val m = Mock().start(); val app = setup(m)
         repeat(10) { m.script += m.text("Let me check that next:") }

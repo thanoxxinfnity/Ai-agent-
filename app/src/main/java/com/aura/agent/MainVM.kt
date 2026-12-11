@@ -54,6 +54,45 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
 
     /** shrinks the chat now: older steps are folded into a summary (the same as the automatic one) */
     /** writes a Work summary entry for this chat now; [done] gets whether it worked */
+    // ---- waiting messages (typed while the AI works), shown in the message box like a queue ----
+    /** [key] is "q:<index>" for the phone's own queue or the message id in sandbox/cloud mode; [removable] = not read by the AI yet */
+    data class QueueItem(val key: String, val text: String, val removable: Boolean)
+
+    /** "Send now": stop the current step and start again with the waiting messages first */
+    fun sendQueuedNow() {
+        val id = currentId.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            when {
+                runner.isActive(id) -> { runner.sendQueuedNow(id); AgentService.start(app) }
+                a.window.pending(id) != null -> a.window.sendNow(id)
+                a.cloud.pending(id) != null -> { a.cloud.cancel(id); a.cloud.submit(id) }
+            }
+        }
+    }
+
+    /** removes a waiting message; with [edit] its text goes back into the message box */
+    fun unqueue(key: String, edit: Boolean) {
+        val id = currentId.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val text = if (key.startsWith("q:")) runner.unqueue(id, key.removePrefix("q:").toIntOrNull() ?: -1)?.text
+                else a.window.unqueue(key)?.content
+            if (edit && text != null) prefill.value = text
+        }
+    }
+
+    // ---- background jobs the sandbox agent left running in this chat ("2 running tasks") ----
+    val bgJobs = MutableStateFlow<List<com.aura.agent.net.BgJob>>(emptyList())
+    suspend fun refreshBgJobs(): Boolean {
+        val id = currentId.value
+        if (id == null || !a.window.enabled()) { bgJobs.value = emptyList(); return false }
+        val list = runCatching { a.window.client().bgList(id) }.getOrNull() ?: return bgJobs.value.any { it.running }
+        if (currentId.value == id) bgJobs.value = list
+        return list.any { it.running }
+    }
+    fun stopBgJob(jobId: String) = viewModelScope.launch(Dispatchers.IO) { runCatching { a.window.client().bgStop(jobId) }; refreshBgJobs() }
+    val scheduled get() = a.extras.scheduled
+    fun cancelScheduled(checkId: String) = a.extras.removeScheduled(checkId)
+
     fun summarizeNow(done: (Boolean) -> Unit) { val id = currentId.value ?: return done(false); viewModelScope.launch(Dispatchers.IO) { val ok = runCatching { runner.writeWorkSummary(id) }.getOrDefault(false); withContext(Dispatchers.Main) { done(ok) } } }
 
     fun compactNow() { val id = currentId.value ?: return; viewModelScope.launch(Dispatchers.IO) { runCatching { runner.maybeCompact(id, force = true) } } }

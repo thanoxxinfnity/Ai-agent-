@@ -838,23 +838,45 @@ class ThinkSplit(private val answer: (String) -> Unit, private val think: (Strin
         /** the text with its think tags and what is inside them removed */
         fun strip(s: String): String = whole(s).first.ifBlank { s }
 
+        private val TAG = Regex("<(/?)(think|thinking)>", RegexOption.IGNORE_CASE)
+        /** a tool result the model wrote itself (no tool ran): it is invented, so it never reaches the answer */
+        private val FAKE_RESULT = Regex("<(function_results|tool_results?|tool_response)>", RegexOption.IGNORE_CASE)
+        private val FAKE_BLOCK = Regex("<(function_results|function_calls|tool_results?|tool_response)>[\\s\\S]*?(</\\1>|$)", RegexOption.IGNORE_CASE)
+        private val FAKE_TAG = Regex("</?(function_results|function_calls|tool_results?|tool_response|result|output)>", RegexOption.IGNORE_CASE)
+
+        /** true when the text has a tool result the model made up (it wrote the result instead of calling the tool) */
+        fun faked(s: String): Boolean = FAKE_RESULT.findAll(s).any { !inCode(s, it.range.first, it.range.last + 1) }
+
+        /** a tag written inside `code` or a ``` block is text the model is showing, not a real tag */
+        private fun inCode(s: String, from: Int, to: Int): Boolean {
+            if (from > 0 && s[from - 1] == '`' && to < s.length && s[to] == '`') return true
+            var n = 0; var i = s.indexOf("```")
+            while (i in 0 until from) { n++; i = s.indexOf("```", i + 3) }
+            return n % 2 == 1
+        }
+
         /**
-         * A whole message split into (answer, reasoning or null). Unlike streaming, it also understands a closing tag that has no
+         * A whole message split into (answer, reasoning or null). Unlike streaming, it also understands closing tags that have no
          * opening one: the model opened its reasoning in an earlier step (or the provider put the opening tag in the prompt), so
-         * everything before that closing tag is reasoning too. A stray tag never reaches the answer.
+         * everything before such a closing tag is reasoning too, however many of them there are. A tool result the model wrote
+         * itself is cut from the answer, and a stray tag never reaches it.
          */
         fun whole(s: String): Pair<String, String?> {
-            if (OPEN.none { s.contains(it) } && CLOSE.none { s.contains(it) }) return s to null
-            var text = s
-            val th = StringBuilder()
-            val close = CLOSE.mapNotNull { t -> text.indexOf(t).takeIf { it >= 0 }?.let { it to t.length } }.minByOrNull { it.first }
-            val open = OPEN.mapNotNull { t -> text.indexOf(t).takeIf { it >= 0 } }.minOrNull()
-            if (close != null && (open == null || close.first < open)) { th.append(text.substring(0, close.first).trim()); text = text.substring(close.first + close.second) }
-            val ans = StringBuilder(); val inner = StringBuilder()
-            ThinkSplit({ ans.append(it) }, { inner.append(it) }).also { it.feed(text); it.finish() }
-            if (inner.isNotBlank()) { if (th.isNotEmpty()) th.append("\n\n"); th.append(inner.toString().trim()) }
-            val answer = (OPEN + CLOSE).fold(ans.toString()) { acc, t -> acc.replace(t, "") }.trim()
-            return answer to th.toString().trim().ifBlank { null }
+            val tags = TAG.findAll(s).filter { !inCode(s, it.range.first, it.range.last + 1) }.toList()
+            if (tags.isEmpty() && !faked(s)) return s to null
+            val ans = StringBuilder(); val th = ArrayList<String>(); var inside = false; var last = 0
+            for (m in tags) {
+                val seg = s.substring(last, m.range.first); last = m.range.last + 1
+                if (inside) th += seg else ans.append(seg)
+                if (m.groupValues[1] == "/") { if (inside) inside = false else { th += ans.toString(); ans.clear() } }
+                else inside = true
+            }
+            s.substring(last).let { if (inside) th += it else ans.append(it) }
+            var answer = ans.toString()
+            FAKE_RESULT.findAll(answer).firstOrNull { !inCode(answer, it.range.first, it.range.last + 1) }?.let { answer = answer.substring(0, it.range.first) }
+            answer = FAKE_BLOCK.replace(answer) { if (inCode(answer, it.range.first, it.range.first + 1)) it.value else "" }
+            val thought = th.joinToString("\n\n") { FAKE_TAG.replace(FAKE_BLOCK.replace(it, ""), "").trim() }.replace(Regex("\n{3,}"), "\n\n").trim()
+            return answer.trim() to thought.ifBlank { null }
         }
     }
 }

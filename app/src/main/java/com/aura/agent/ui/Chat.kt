@@ -302,8 +302,37 @@ fun ChatHost(vm: MainVM) {
             val notice by vm.notice.collectAsState()
             if (notice.isNotBlank()) Text(notice, color = A.accent, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp).clickable { vm.notice.value = "" }.testTag("notice"))
             if (attachMsg.isNotBlank()) Text(attachMsg, color = A.danger, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp).clickable { vm.attachMsg.value = "" })
+            // messages typed while the AI works wait in the message box (like a queue): send now, edit or remove them
+            val queuedNow by vm.runner.queued.collectAsState()
+            val queueItems = remember(messages, queuedNow, currentId) {
+                queuedNow[currentId].orEmpty().mapIndexed { i, t -> MainVM.QueueItem("q:$i", t, true) } +
+                    messages.filter { it.role == "user" && (it.toolName == com.aura.agent.agent.SandboxWindow.QUEUED || it.toolName == com.aura.agent.agent.SandboxWindow.GIVEN) }
+                        .map { MainVM.QueueItem(it.id, it.content, it.toolName == com.aura.agent.agent.SandboxWindow.QUEUED) }
+            }
+            // commands the sandbox agent left running in this chat, and the wake-ups it asked for: "2 running tasks"
+            val bgJobs by vm.bgJobs.collectAsState()
+            val scheduled by vm.scheduled.collectAsState()
+            val mySchedules = remember(scheduled, currentId) { scheduled.filter { it.chatId == currentId } }
+            LaunchedEffect(currentId, remoteBusy) {
+                vm.bgJobs.value = emptyList()
+                while (currentId != null) {
+                    val any = vm.refreshBgJobs()
+                    kotlinx.coroutines.delay(if (any || remoteBusy) 4_000 else 30_000)
+                }
+            }
+            val runningCount = bgJobs.count { it.running } + mySchedules.size
+            var tasksSheet by remember { mutableStateOf(false) }
+            if (runningCount > 0 || (tasksSheet && bgJobs.isNotEmpty())) {
+                Text(
+                    if (runningCount == 1) "1 running task" else "$runningCount running tasks",
+                    color = A.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.padding(start = 22.dp, top = 2.dp, bottom = 2.dp).clip(RoundedCornerShape(8.dp)).clickable { tasksSheet = true }.padding(horizontal = 4.dp, vertical = 4.dp).testTag("running-tasks"),
+                )
+            }
+            if (tasksSheet) RunningTasksSheet(bgJobs, mySchedules, onStop = { vm.stopBgJob(it) }, onCancelCheck = { vm.cancelScheduled(it) }) { tasksSheet = false }
             Composer(
                 value = input, onValue = { input = it }, running = running || remoteBusy, modelLabel = modelLabel,
+                queued = queueItems, onQueueSendNow = { vm.sendQueuedNow() }, onQueueRemove = { vm.unqueue(it, edit = false) }, onQueueEdit = { vm.unqueue(it, edit = true) },
                 attachments = pending, onRemoveAttachment = vm::removePending,
                 onPickImages = { pickImages.launch("image/*") }, onPickFiles = { pickFiles.launch("*/*") },
                 mode = thinkMode, onMode = { vm.store.setThinkMode(it) }, plan = planOn, onPlan = { vm.setPlan(it) },
@@ -347,7 +376,6 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
     val voiceState = vm.voice.state.collectAsState()
     val running by vm.running.collectAsState()
     val planOn by vm.planOn.collectAsState()
-    val queuedNow by vm.runner.queued.collectAsState()
     val status by vm.runner.status.collectAsState()
     val reversed = remember(messages) { messages.asReversed() }
     val state = rememberLazyListState()
@@ -397,7 +425,9 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
     }
     // a long run of finished tool steps folds into one card, so the chat reads as a conversation instead of a wall of cards
     val liveIds = liveState.value.keys
-    val rowsReversed = remember(messages, liveIds) { ChatRow.build(messages, liveIds).asReversed() }
+    val rowsReversed = remember(messages, liveIds) {
+        ChatRow.build(messages.filterNot { it.role == "user" && (it.toolName == com.aura.agent.agent.SandboxWindow.QUEUED || it.toolName == com.aura.agent.agent.SandboxWindow.GIVEN) }, liveIds).asReversed()
+    }
     Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = state, reverseLayout = true, modifier = Modifier.fillMaxSize().testTag("messages"),
@@ -408,14 +438,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
             val headline = remember(thinkLiveState.value) { thinkLiveState.value.values.lastOrNull()?.text?.let { com.aura.agent.agent.LiveStatus.headline(it) }.orEmpty() }
             Thinking(if (status == "Thinking" && headline.isNotBlank()) headline else status)
         }
-        // messages typed while the agent works: shown at once, read by the agent at the next safe point
-        val waiting = queuedNow[vm.currentId.value].orEmpty()
-        if (waiting.isNotEmpty()) item(key = "queued") {
-            Column(Modifier.fillMaxWidth().alpha(0.65f).testTag("queued"), horizontalAlignment = Alignment.End) {
-                waiting.forEach { UserBubble(it, emptyList()) }
-                Text("Queued: the AI reads it after the current step", color = A.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp, end = 6.dp))
-            }
-        }
+        // messages typed while the agent works wait in the message box (QueueStrip), not in the chat, until the AI reads them
         // plan mode: the plan is on screen and nothing has been changed: offer to start the work
         if (planOn && !running && messages.lastOrNull()?.let { it.role == "assistant" && !it.isError && it.content.isNotBlank() } == true) item(key = "plan-approve") {
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -917,6 +940,7 @@ private fun Composer(
     mode: com.aura.agent.agent.ThinkMode, onMode: (com.aura.agent.agent.ThinkMode) -> Unit, plan: Boolean = false, onPlan: (Boolean) -> Unit = {},
     onModel: () -> Unit, onSend: () -> Unit, onStop: () -> Unit,
     micState: com.aura.agent.agent.DictationState = com.aura.agent.agent.DictationState.Idle, partial: String = "", onMic: () -> Unit = {},
+    queued: List<MainVM.QueueItem> = emptyList(), onQueueSendNow: () -> Unit = {}, onQueueRemove: (String) -> Unit = {}, onQueueEdit: (String) -> Unit = {},
 ) {
     var modeMenu by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(26.dp)
@@ -926,6 +950,7 @@ private fun Composer(
             Modifier.fillMaxWidth().clip(shape).background(A.surface).border(1.dp, A.border, shape)
                 .padding(start = 18.dp, end = 10.dp, top = 14.dp, bottom = 8.dp)
         ) {
+            if (queued.isNotEmpty()) QueueStrip(queued, onQueueSendNow, onQueueRemove, onQueueEdit)
             if (attachments.isNotEmpty()) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     attachments.forEach { AttachmentChip(it) { onRemoveAttachment(it) } }
@@ -1373,6 +1398,80 @@ private fun SlashPopup(list: List<com.aura.agent.agent.SlashCommands.Profile>, o
             Row(Modifier.fillMaxWidth().clickable { onPick(p) }.padding(horizontal = 14.dp, vertical = 10.dp).testTag("slash-" + p.name), verticalAlignment = Alignment.CenterVertically) {
                 Text("/" + p.name, color = A.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(96.dp))
                 Text(p.hint, color = A.dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+    }
+}
+
+
+/** Messages typed while the AI works, in the message box like Claude: the AI reads them at its next step; "send now" stops the current step for them. */
+@Composable
+private fun QueueStrip(items: List<MainVM.QueueItem>, onSendNow: () -> Unit, onRemove: (String) -> Unit, onEdit: (String) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).testTag("queue-strip"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        items.forEachIndexed { i, q ->
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.bg).border(1.dp, A.border, RoundedCornerShape(14.dp))
+                    .clickable(enabled = q.removable) { onEdit(q.key) }.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp).testTag("queued"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(q.text, color = A.text.copy(alpha = 0.78f), fontSize = 14.sp, lineHeight = 19.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(if (q.removable) "Queued: read after the current step. Tap to edit" else "Given to the AI: it reads it after the current step",
+                        color = A.dim, fontSize = 11.sp, lineHeight = 14.sp)
+                }
+                if (q.removable) Box(Modifier.size(30.dp).clip(CircleShape).clickable { onRemove(q.key) }.testTag("queue-remove"), contentAlignment = Alignment.Center) {
+                    AIcon(R.drawable.ic_close, tint = A.dim, size = 14.dp)
+                }
+                if (i == items.lastIndex) Box(
+                    Modifier.padding(start = 4.dp).size(32.dp).clip(CircleShape).border(1.dp, A.border, CircleShape).clickable(onClick = onSendNow).testTag("queue-send-now"),
+                    contentAlignment = Alignment.Center,
+                ) { AIcon(R.drawable.ic_chevron_right, tint = A.text, size = 16.dp) }
+            }
+        }
+    }
+}
+
+/** What keeps running in this chat: commands the sandbox agent left running (with their last lines and Stop) and the checks it scheduled. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun RunningTasksSheet(jobs: List<com.aura.agent.net.BgJob>, checks: List<com.aura.agent.data.ScheduledCheck>, onStop: (String) -> Unit, onCancelCheck: (String) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = A.surface) {
+        var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+        LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); now = System.currentTimeMillis() } }
+        fun ago(ms: Long): String { val s = ((now - ms) / 1000).coerceAtLeast(0); return if (s < 60) "${s}s" else if (s < 3600) "${s / 60}m" else "${s / 3600}h ${s % 3600 / 60}m" }
+        LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 24.dp).testTag("running-sheet"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            item { Text("Running tasks", color = A.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 2.dp)) }
+            if (jobs.isEmpty() && checks.isEmpty()) item { Text("Nothing is running in this chat.", color = A.dim, fontSize = 14.sp) }
+            items(jobs.sortedByDescending { it.running }, key = { "j" + it.id }) { j ->
+                Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.dp, A.border, RoundedCornerShape(16.dp)).padding(12.dp).testTag("bg-job")) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(8.dp).clip(CircleShape).background(if (j.running) A.accent else if (j.exit == 0) A.dim else A.danger))
+                        Spacer(Modifier.width(8.dp))
+                        Text(j.cmd, color = A.text, fontSize = 13.sp, fontFamily = FontFamily.Monospace, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        if (j.running) PillButton("Stop", { onStop(j.id) }, modifier = Modifier.testTag("bg-stop"))
+                    }
+                    Text(
+                        if (j.running) "Running for ${ago(j.started)}" else "Ended with exit ${j.exit ?: "?"}" + (if (j.ended > 0) ", ${ago(j.ended)} ago" else ""),
+                        color = A.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp, start = 16.dp),
+                    )
+                    val lines = remember(j.tail) { j.tail.trimEnd().lines().takeLast(8).joinToString("\n") }
+                    if (lines.isNotBlank()) Text(
+                        lines, color = A.text.copy(alpha = 0.8f), fontSize = 11.sp, lineHeight = 15.sp, fontFamily = FontFamily.Monospace,
+                        modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(A.bg).padding(10.dp),
+                    )
+                }
+            }
+            items(checks, key = { "c" + it.id }) { c ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.dp, A.border, RoundedCornerShape(16.dp)).padding(12.dp).testTag("sched-check"), verticalAlignment = Alignment.CenterVertically) {
+                    AIcon(R.drawable.ic_clock, tint = A.accent, size = 16.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        val mins = ((c.atMillis - now) / 60_000).coerceAtLeast(0)
+                        Text("Check in ${if (mins < 1) "under a minute" else "$mins min"}" + (if (c.repeatMin > 0) ", then every ${c.repeatMin} min" else ""), color = A.text, fontSize = 13.sp)
+                        Text(c.note, color = A.dim, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                    PillButton("Cancel", { onCancelCheck(c.id) })
+                }
             }
         }
     }

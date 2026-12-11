@@ -18,6 +18,18 @@ class TaskGone : Exception("the sandbox does not know this task (it probably res
 /** [live] = what the sandbox's agent is doing right now ("Running npm test", "Planning the layout"); [unread] = messages it got too late to read */
 class AgentPoll(val events: List<JsonObject>, val done: Boolean, val next: Int, val live: String = "", val unread: List<String> = emptyList())
 
+/** A command the agent left running on the sandbox (a dev server, a watcher, a long build). [tail] = its last lines, secrets hidden. */
+data class BgJob(val id: String, val cmd: String, val running: Boolean, val exit: Int?, val started: Long, val ended: Long, val tail: String) {
+    companion object {
+        fun of(o: JsonObject?): BgJob? {
+            o ?: return null
+            fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            return BgJob(s("id").ifBlank { return null }, s("cmd"), (o["running"] as? JsonPrimitive)?.booleanOrNull == true,
+                (o["exit"] as? JsonPrimitive)?.intOrNull, (o["started"] as? JsonPrimitive)?.longOrNull ?: 0L, (o["ended"] as? JsonPrimitive)?.longOrNull ?: 0L, s("tail"))
+        }
+    }
+}
+
 class ExecResult(val exit: Int, val stdout: String, val stderr: String) {
     fun render(): String = buildString {
         if (stdout.isNotBlank()) append(stdout.trimEnd()).append('\n')
@@ -144,6 +156,20 @@ class CloudClient(private val base: String, private val pat: String, private val
             AgentPoll((o["events"] as? JsonArray).orEmpty().map { it.jsonObject }, o["done"]?.jsonPrimitive?.booleanOrNull == true, o["next"]?.jsonPrimitive?.intOrNull ?: after,
                 o["live"]?.jsonPrimitive?.contentOrNull.orEmpty(), (o["unread"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull })
         }
+    }
+
+    /** The background jobs the agent started in this chat (dev servers, long builds): running or recently finished. Empty on an older server. */
+    suspend fun bgList(chat: String): List<BgJob> = withContext(Dispatchers.IO) {
+        val enc = java.net.URLEncoder.encode(chat, "UTF-8")
+        client(15).newCall(req("/bg/list?chat=$enc").get().build()).execute().use { r ->
+            if (!r.isSuccessful) return@use emptyList()
+            ((AppJsonLenient.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject)?.get("jobs") as? JsonArray).orEmpty().mapNotNull { BgJob.of(it as? JsonObject) }
+        }
+    }
+
+    suspend fun bgStop(id: String): Boolean = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("id", id) }.toString().toRequestBody(Http.JSON)
+        client(20).newCall(req("/bg/stop").post(body).build()).execute().use { it.isSuccessful }
     }
 
     /** Hands a message to a running task, which reads it after its current step. False when the task already ended. */

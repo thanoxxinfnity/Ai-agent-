@@ -18,7 +18,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '6';
+const VERSION = '7';
 const PORT = parseInt(process.env.AURA_GATEWAY_PORT || '8790', 10);
 const HOST = process.env.AURA_GATEWAY_HOST || '127.0.0.1';
 const TOKEN = process.env.AURA_GATEWAY_TOKEN || '';
@@ -73,16 +73,44 @@ function cleanup() {
 // ---------- answer parsing ----------
 
 /** Splits reasoning written inside <think> tags from the answer. */
+/** A tag inside `code` or a ``` block is text the model is showing, not a real tag. */
+function inCode(text, from, to) {
+  if (from > 0 && text[from - 1] === '`' && text[to] === '`') return true;
+  let n = 0, i = text.indexOf('```');
+  while (i >= 0 && i < from) { n++; i = text.indexOf('```', i + 3); }
+  return n % 2 === 1;
+}
+
+const FAKE_RESULT = /<(function_results|tool_results?|tool_response)>/i;
+const FAKE_BLOCK = /<(function_results|function_calls|tool_results?|tool_response)>[\s\S]*?(<\/\1>|$)/gi;
+
+/** True when the model wrote a tool result itself (no tool ran). */
+function fakedResult(text) {
+  const re = new RegExp(FAKE_RESULT.source, 'gi'); let m;
+  while ((m = re.exec(text)) !== null) if (!inCode(text, m.index, m.index + m[0].length)) return true;
+  return false;
+}
+
 function splitThink(text) {
-  let answer = '', think = '';
-  // a closing tag with no opening one: the reasoning began in an earlier step (or in the prompt), so what comes before it is reasoning
-  const close = /<\/(think|thinking)>/i.exec(text), open = /<(think|thinking)>/i.exec(text);
-  if (close && (!open || close.index < open.index)) { think = text.slice(0, close.index).trim(); text = text.slice(close.index + close[0].length); }
-  const re = /<(think|thinking)>([\s\S]*?)(<\/\1>|$)/gi;
-  let last = 0, m;
-  while ((m = re.exec(text)) !== null) { answer += text.slice(last, m.index); think += (think ? '\n\n' : '') + m[2].trim(); last = m.index + m[0].length; }
-  answer += text.slice(last);
-  return { answer: answer.replace(/<\/?(think|thinking)>/gi, '').trim(), think: think.trim() };
+  // closing tags with no opening one: the reasoning began in an earlier step (or in the prompt), so everything before such a tag is
+  // reasoning, however many there are; a tool result the model wrote itself never reaches the answer
+  const re = /<(\/?)(think|thinking)>/gi;
+  let answer = '', inside = false, last = 0, m;
+  const th = [];
+  while ((m = re.exec(text)) !== null) {
+    if (inCode(text, m.index, m.index + m[0].length)) continue;
+    const seg = text.slice(last, m.index); last = m.index + m[0].length;
+    if (inside) th.push(seg); else answer += seg;
+    if (m[1]) { if (inside) inside = false; else { th.push(answer); answer = ''; } }
+    else inside = true;
+  }
+  if (inside) th.push(text.slice(last)); else answer += text.slice(last);
+  const fr = new RegExp(FAKE_RESULT.source, 'gi'); let f;
+  while ((f = fr.exec(answer)) !== null) if (!inCode(answer, f.index, f.index + f[0].length)) { answer = answer.slice(0, f.index); break; }
+  answer = answer.replace(FAKE_BLOCK, '');
+  const think = th.map(x => x.replace(FAKE_BLOCK, '').replace(/<\/?(function_results|function_calls|tool_results?|tool_response|result|output)>/gi, '').trim())
+    .filter(Boolean).join('\n\n');
+  return { answer: answer.trim(), think: think.trim() };
 }
 
 /** The <artifact title=".." type=".." language=".."> blocks of an answer, and the answer text without them. */
@@ -551,7 +579,7 @@ const sleep = (ms) => new Promise((res) => setTimeout(res, ms));
 
 async function runTask(task) {
   const msgs = (task.system ? [{ role: 'system', content: task.system }] : []).concat(task.messages);
-  let text = '', reasoning = '', continues = 0, tools = true;
+  let text = '', reasoning = '', continues = 0, tools = true, nudges = 0;
   try {
     for (let step = 0; step < MAX_STEPS; step++) {
       task.steps = step + 1; task.activity = step === 0 ? 'Thinking' : 'Working (step ' + (step + 1) + ')'; save(task);
@@ -572,6 +600,18 @@ async function runTask(task) {
           msgs.push({ role: 'assistant', content: r.content });
           msgs.push({ role: 'user', content: `Result of ${textCall.name}:\n${res.slice(0, 16000)}\n\nContinue the task; answer in plain text when you have enough.` });
         }
+        continue;
+      }
+      // it wrote a tool result itself (no tool ran), or only reasoning and no answer: say what went wrong, twice at most
+      const sp = splitThink(r.content || '');
+      const faked = fakedResult(r.content || '');
+      if (nudges < 2 && r.finish !== 'length' && (faked || (!sp.answer && (sp.think || r.reasoning)))) {
+        nudges++;
+        if (sp.think) reasoning += (reasoning ? '\n\n' : '') + sp.think;
+        msgs.push({ role: 'assistant', content: sp.answer || '(no answer yet)' });
+        msgs.push({ role: 'user', content: faked
+          ? 'You wrote a tool result yourself, but no tool ran: results only come back from real tool calls. Call the tool now (a real function call) or answer with what you really know. Never write results for a tool you did not call.'
+          : 'Your last reply had only reasoning and no answer. Write the answer for the user now (plain text, no think tags).' });
         continue;
       }
       text += r.content;
@@ -689,5 +729,5 @@ if (require.main === module) {
   server.listen(PORT, HOST, () => console.log(`Aura gateway v${VERSION} on http://${HOST}:${PORT} (tasks in ${DIR})`));
 } else {
   // loaded by the tests: the parts that need no server
-  module.exports = { VERSION, parseDdg, parseBing, parseRss, realLink, excerpt, searchAll, webSearch, research, readPage, textToolCall };
+  module.exports = { VERSION, splitThink, fakedResult, parseDdg, parseBing, parseRss, realLink, excerpt, searchAll, webSearch, research, readPage, textToolCall };
 }

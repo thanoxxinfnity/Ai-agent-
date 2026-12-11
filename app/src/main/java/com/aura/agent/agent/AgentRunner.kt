@@ -33,6 +33,24 @@ class AgentRunner(private val app: App) {
         queue.getOrPut(chatId) { java.util.concurrent.CopyOnWriteArrayList() } += Queued(text, attachments)
         queued.update { it + (chatId to queue[chatId]!!.map { q -> q.text }) }
     }
+    /** takes one waiting message back out of the queue (the user removed it, or pulled it back to edit) */
+    fun unqueue(chatId: String, index: Int): Queued? {
+        val q = queue[chatId] ?: return null
+        val item = q.getOrNull(index) ?: return null
+        q.remove(item)
+        queued.update { m -> if (q.isEmpty()) m - chatId else m + (chatId to q.map { it.text }) }
+        return item
+    }
+
+    /** "Send now": the current step is stopped at once and a new run starts that reads the waiting messages first */
+    suspend fun sendQueuedNow(chatId: String) {
+        if (queue[chatId].isNullOrEmpty()) return
+        val j = jobs[chatId]
+        stop(chatId)
+        j?.join()
+        start(chatId)
+    }
+
     /** puts the queued messages into the chat (as user messages) and returns how many there were */
     private suspend fun drainQueue(chatId: String): Int {
         val q = queue[chatId] ?: return 0
@@ -160,6 +178,13 @@ class AgentRunner(private val app: App) {
                         continue
                     }
                     if (queue[chatId].orEmpty().isNotEmpty()) continue   // a message arrived while the answer was being written: answer it too
+                    // it wrote a tool result itself, or only reasoning and no answer: tell it what went wrong, a few times at most
+                    val stall = stalled.remove(chatId)
+                    if (stall != null && state.continues < Persist.MAX_CONTINUES) {
+                        state.continues++
+                        dao.upsertMessage(MessageEntity(Ids.id(), chatId, "note", stall, Ids.now()))
+                        continue
+                    }
                     // the model stopped in the middle ("Let me read it now:") instead of finishing: tell it to carry on, a few times at most
                     if (!app.extras.planOn(chatId) && state.continues < Persist.MAX_CONTINUES) {
                         val now = dao.messagesOnce(chatId)
@@ -470,14 +495,22 @@ class AgentRunner(private val app: App) {
         val recovered = if (streamed.isEmpty()) Persist.textCalls(sb.toString(), known) else null
         val calls = recovered ?: streamed
         // a closing think tag with no opening one (the reasoning began in an earlier step) moves what came before it into the reasoning
-        val (text, tagThought) = if (recovered != null) "" to null else com.aura.agent.net.ThinkSplit.whole(sb.toString()).let { (a, t) -> if (t == null) sb.toString() to null else a to t }
+        // (and a tool result the model wrote itself, with no tool run, is cut out: the runner then tells it to call the tool for real)
+        val (text, tagThought) = if (recovered != null) "" to null else com.aura.agent.net.ThinkSplit.whole(sb.toString())
+        if (recovered == null && calls.isEmpty()) {
+            when {
+                com.aura.agent.net.ThinkSplit.faked(sb.toString()) -> stalled[chatId] = Persist.FAKED
+                text.isBlank() && (tagThought != null || tsb.isNotBlank()) -> stalled[chatId] = Persist.NO_ANSWER
+                else -> stalled.remove(chatId)
+            }
+        } else stalled.remove(chatId)
         val thought = listOfNotNull(tsb.toString().trim().ifBlank { null }, tagThought).joinToString("\n\n")
         val thinkMs = if (tStart > 0L) ((if (tEnd > 0L) tEnd else System.currentTimeMillis()) - tStart) else 0L
         val row = placeholder.copy(
             content = text, toolCalls = if (calls.isEmpty()) null else callsJson(calls),
             thinking = thought.ifBlank { null }, thinkMs = thinkMs, thinkSig = sig.toString().ifBlank { null },
         )
-        if (text.isBlank() && calls.isEmpty()) {
+        if (text.isBlank() && calls.isEmpty() && thought.isBlank()) {
             dao.deleteMessage(id); live.update { it - id }; liveThink.update { it - id }
             throw LlmError("The model returned an empty response.")
         }
@@ -489,6 +522,9 @@ class AgentRunner(private val app: App) {
     // ------------------------------------------------------------ context compaction
 
     private fun contextChars(active: List<MessageEntity>) = ContextMeter.chars(active, SYSTEM.length)
+
+    /** why the last step of a chat ended without a real answer (an invented tool result, or reasoning only), for the hidden nudge */
+    private val stalled = ConcurrentHashMap<String, String>()
 
     /** When the history reaches ~75% of the context window, older turns are folded into one summary message. */
     private val lastCompact = ConcurrentHashMap<String, Long>()
@@ -604,10 +640,16 @@ class AgentRunner(private val app: App) {
     }
 
     /** Window mode: the same instructions Aura always has, plus which tools exist when the sandbox itself runs the task. */
-    fun windowPrompt(): String = systemPrompt() + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
-        "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search, research and fetch_url. For current facts, news, prices or versions call research (free live search across the web, news, Wikipedia and developer sites that also reads the best pages). Any other tool named above " +
-        "(github_*, folder_*, android_*, mcp_*, memory, panels, api_request, cloud_exec, agent_browser and so on) is NOT available in this mode: do the same work with bash " +
-        "(git, curl, gh if installed, python, node) and never pretend to have called a tool you do not have. Work in ~/aura-work unless told otherwise. " +
+    fun windowPrompt(github: Boolean = false): String = systemPrompt() + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
+        "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check and use_skill" +
+        (if (github) ", plus github_list_runs, github_wait_run, github_run_logs, github_latest_release, github_run_workflow and github_api" else "") + ". " +
+        "For current facts, news, prices or versions call research (free live search across the web, news, Wikipedia and developer sites that also reads the best pages). " +
+        "Anything that keeps running or takes long (a dev server, a watcher, a long build) goes to bash with background true; then job_output reads it and can wait for a line like 'ready', and job_stop ends it. " +
+        "To come back later to something slow (a deploy, a site that should come up), call schedule_check and end your turn; you are woken with your note. " +
+        (if (github) "GitHub is connected: git clone/push and gh work in bash with no setup (never put a token in a URL or a file). To build an Android APK on GitHub Actions call use_skill android-apk-ci and follow it: push, github_wait_run with the commit sha, on failure fix from the logs and push again until the run is green, then give the APK link from github_latest_release. "
+         else "GitHub is not connected in the app, so pushing and Actions are not available here; say so if the user asks for them. ") +
+        "Any other tool named above (folder_*, android_*, mcp_*, memory, panels, api_request, cloud_exec, agent_browser and so on) is NOT available in this mode: do the same work with bash " +
+        "(git, curl, python, node) and never pretend to have called a tool you do not have. Never write a tool result yourself: results only come from real tool calls. Work in ~/aura-work unless told otherwise. " +
         "Secrets: never print or save a key; the sandbox has no access to the phone's key vault."
 
     private fun systemPrompt(repos: List<String> = emptyList(), mode: ThinkMode = ThinkMode.DEFAULT, memory: String = "", long: Boolean = false, notes: String = "", plan: Boolean = false): String {

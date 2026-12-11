@@ -61,8 +61,10 @@ class SandboxLookShot : UiBase() {
         // the sandbox: still working, and says what it is doing
         val sandbox = okhttp3.mockwebserver.MockWebServer().apply {
             dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
-                override fun dispatch(r: okhttp3.mockwebserver.RecordedRequest) = okhttp3.mockwebserver.MockResponse()
-                    .setBody("{\"events\":[],\"done\":false,\"next\":3,\"live\":\"Designing the tab bar layout\"}")
+                override fun dispatch(r: okhttp3.mockwebserver.RecordedRequest) = okhttp3.mockwebserver.MockResponse().setBody(
+                    if (r.path!!.startsWith("/bg/list")) "{\"jobs\":[{\"id\":\"bg1\",\"cmd\":\"npm run dev -- --port 5173\",\"running\":true,\"exit\":null,\"started\":${System.currentTimeMillis() - 95_000},\"ended\":0,\"tail\":\"VITE v5.4 ready in 412 ms\\n  Local: http://localhost:5173/\"}," +
+                        "{\"id\":\"bg2\",\"cmd\":\"tail -f logs/server.log\",\"running\":true,\"exit\":null,\"started\":${System.currentTimeMillis() - 30_000},\"ended\":0,\"tail\":\"GET / 200 3ms\"}]}"
+                    else "{\"events\":[],\"done\":false,\"next\":3,\"live\":\"Designing the tab bar layout\"}")
             }
             start()
         }
@@ -84,12 +86,19 @@ class SandboxLookShot : UiBase() {
         settle(); Thread.sleep(500); settle()
         assertTrue(rule.onRoot(useUnmergedTree = true).printToString(), rule.onAllNodesWithTag("live-work").fetchSemanticsNodes().isNotEmpty())
         assertTrue(rule.onAllNodesWithText("Context compacted").fetchSemanticsNodes().isNotEmpty())
+        // the waiting message sits in the message box, not in the chat, and the jobs the agent left running are counted
+        assertTrue("queued message in the box", rule.onAllNodesWithTag("queue-strip", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue("2 running tasks", rule.onAllNodesWithText("2 running tasks").fetchSemanticsNodes().isNotEmpty())
         var bmp: android.graphics.Bitmap? = null
         rule.runOnUiThread {
             val v = rule.activity.window.decorView
             bmp = android.graphics.Bitmap.createBitmap(v.width, v.height, android.graphics.Bitmap.Config.ARGB_8888).also { v.draw(android.graphics.Canvas(it)) }
         }
         java.io.File("build/sandbox-look.png").outputStream().use { bmp!!.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        // the list of running tasks, with their last lines and Stop
+        rule.onNodeWithText("2 running tasks").performClick(); settle(); Thread.sleep(300); settle()
+        assertTrue("sheet", rule.onAllNodesWithTag("bg-job", useUnmergedTree = true).fetchSemanticsNodes().size == 2)
+        assertTrue("with Stop", rule.onAllNodesWithTag("bg-stop", useUnmergedTree = true).fetchSemanticsNodes().size == 2)
         sandbox.shutdown()
     }
 }

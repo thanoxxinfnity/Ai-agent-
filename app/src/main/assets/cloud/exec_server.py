@@ -3,9 +3,9 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "12"
+VERSION = "13"
 
-import base64, hmac, json, os, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.request
+import base64, hmac, json, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -193,8 +193,10 @@ def _fn(name, desc, props, req):
 
 
 AGENT_TOOLS = [
-    _fn("bash", "Run a shell command on this machine (a fresh bash each time, starting in the work folder). Returns the output and the exit code.",
-        {"command": {"type": "string"}, "timeout_seconds": {"type": "integer"}}, ["command"]),
+    _fn("bash", "Run a shell command on this machine (a fresh bash each time, starting in the work folder). Returns the output and the exit code. "
+        "For anything that keeps running or takes long (a dev server, a watcher, a long build or download) set background true: it returns a job "
+        "id at once and the job goes on; read it with job_output (which can wait for a line such as 'ready'), stop it with job_stop.",
+        {"command": {"type": "string"}, "timeout_seconds": {"type": "integer"}, "background": {"type": "boolean"}}, ["command"]),
     _fn("read_file", "Read a text file from this machine.", {"path": {"type": "string"}}, ["path"]),
     _fn("write_file", "Write (replace) a text file on this machine; folders are created as needed.",
         {"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]),
@@ -453,6 +455,20 @@ def _activity(name, a):
         return "Searching the web for " + short(a.get("query"), 45)
     if name == "fetch_url":
         return "Reading " + (urllib.parse.urlparse(str(a.get("url") or "")).netloc or "a web page")
+    if name == "job_output":
+        return ("Watching job " + str(a.get("id") or "")) if a.get("wait_seconds") else ("Reading job " + str(a.get("id") or ""))
+    if name == "job_stop":
+        return "Stopping job " + str(a.get("id") or "")
+    if name == "schedule_check":
+        return "Scheduling a check"
+    if name == "use_skill":
+        return "Loading the " + short(a.get("name"), 30) + " skill"
+    if name == "github_wait_run":
+        return "Waiting for the build"
+    if name == "github_run_logs":
+        return "Reading the build logs"
+    if name.startswith("github_"):
+        return "Checking GitHub"
     return "Running " + name
 
 
@@ -537,7 +553,7 @@ def _llm_call(spec, system, messages, task=None, tools=True):
     body = {"model": models[0], "stream": True,
             "messages": ([{"role": "system", "content": system}] if system else []) + messages}
     if tools:
-        body["tools"] = AGENT_TOOLS
+        body["tools"] = (task or {}).get("tools") or AGENT_TOOLS
     if openrouter and len(models) > 1:
         body["models"] = models   # OpenRouter switches to the next one by itself when the first is down or busy
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream, application/json", "User-Agent": UA}
@@ -589,13 +605,426 @@ def _llm_call(spec, system, messages, task=None, tools=True):
     raise RuntimeError(last or "the provider did not answer")
 
 
+# ---------- background jobs the agent starts (dev servers, long builds, log watchers) ----------
+# A job keeps running after the step (and the task) that started it; the agent reads its output later, waits for a line it
+# expects, or stops it. The phone lists a chat's jobs ("2 running tasks") and can stop them too.
+BG = {}
+BG_LOCK = threading.Lock()
+BG_MAX_BUF = 2_000_000
+BG_MAX_LIFE = 12 * 3600
+BG_MAX_RUNNING = 8
+_BG_SEQ = [0]
+
+
+def _bg_reader(j):
+    p = j["proc"]
+    code = None
+    try:
+        while True:
+            b = os.read(p.stdout.fileno(), 4096)
+            if not b:
+                break
+            with BG_LOCK:
+                j["buf"].extend(b)
+                over = len(j["buf"]) - BG_MAX_BUF
+                if over > 0:
+                    del j["buf"][:over]
+                    j["dropped"] += over
+        code = p.wait()
+    except Exception:
+        code = p.poll()
+    with BG_LOCK:
+        j["exit"] = -1 if code is None else code
+        j["done"] = True
+        j["ended"] = time.time()
+
+
+def _bg_start(cmd, env, chat, secrets):
+    with BG_LOCK:
+        now = time.time()
+        for k in list(BG):
+            if BG[k]["done"] and now - (BG[k]["ended"] or now) > 6 * 3600:
+                del BG[k]
+        if sum(1 for x in BG.values() if not x["done"]) >= BG_MAX_RUNNING:
+            raise ValueError("%d background jobs are already running; stop one first (job_stop)" % BG_MAX_RUNNING)
+        _BG_SEQ[0] += 1
+        jid = "bg%d" % _BG_SEQ[0]
+    p = subprocess.Popen(cmd, shell=True, executable="/bin/bash", cwd=AGENT_WORK, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                         stdin=subprocess.DEVNULL, env=env, start_new_session=True)
+    j = {"id": jid, "cmd": cmd, "chat": chat or "", "proc": p, "buf": bytearray(), "dropped": 0, "read": 0, "exit": None,
+         "done": False, "started": time.time(), "ended": None, "secrets": list(secrets or [])}
+    with BG_LOCK:
+        BG[jid] = j
+    threading.Thread(target=_bg_reader, args=(j,), daemon=True).start()
+    life = threading.Timer(BG_MAX_LIFE, lambda: _kill(p))
+    life.daemon = True
+    life.start()
+    return jid
+
+
+def _bg_text(j, since=0):
+    """The job's output from absolute offset `since` (older output beyond the buffer is gone), with secrets hidden."""
+    with BG_LOCK:
+        start = max(0, since - j["dropped"])
+        s = bytes(j["buf"][start:]).decode("utf-8", "replace")
+        total = j["dropped"] + len(j["buf"])
+    return _hide(s, j.get("secrets")), total
+
+
+def _bg_info(j, tail_chars=1500):
+    out, _ = _bg_text(j)
+    return {"id": j["id"], "cmd": _hide(j["cmd"], j.get("secrets"))[:300], "running": not j["done"], "exit": j["exit"],
+            "started": int(j["started"] * 1000), "ended": int((j["ended"] or 0) * 1000), "tail": out[-tail_chars:]}
+
+
+def _bg_stop(j):
+    _kill(j["proc"])
+    for _ in range(30):
+        if j["done"]:
+            break
+        time.sleep(0.1)
+
+
+def _hide(text, secrets):
+    for s in secrets or []:
+        if s and len(s) >= 8:
+            text = text.replace(s, "[hidden]")
+    return text
+
+
+def _task_secrets(task):
+    """Keys this task knows (the provider key from the request headers, the GitHub token): never shown in any output."""
+    out = []
+    for v in ((task.get("spec") or {}).get("headers") or {}).values():
+        v = str(v)
+        out.append(v)
+        if " " in v:
+            out.append(v.split(" ", 1)[1])
+    tok = (task.get("gh") or {}).get("token")
+    if tok:
+        out.append(tok)
+    return [s for s in out if len(s) >= 8]
+
+
+def _agent_env(task):
+    """The environment of the agent's commands. With GitHub connected in the app, git and gh work at once (git asks this
+    helper for the token, so it is never written into a URL, a file or the git config)."""
+    env = dict(os.environ)
+    gh = task.get("gh") or {}
+    tok = gh.get("token")
+    if tok:
+        env.update({"GH_TOKEN": tok, "GITHUB_TOKEN": tok, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "2",
+                    "GIT_CONFIG_KEY_0": "credential.https://github.com.helper", "GIT_CONFIG_VALUE_0": "",
+                    "GIT_CONFIG_KEY_1": "credential.https://github.com.helper",
+                    "GIT_CONFIG_VALUE_1": '!f() { test "$1" = get && echo username=x-access-token && echo "password=$GH_TOKEN"; }; f'})
+        user = gh.get("user") or ""
+        if user:
+            for k, v in (("GIT_AUTHOR_NAME", user), ("GIT_COMMITTER_NAME", user),
+                         ("GIT_AUTHOR_EMAIL", user + "@users.noreply.github.com"), ("GIT_COMMITTER_EMAIL", user + "@users.noreply.github.com")):
+                env.setdefault(k, v)
+    return env
+
+
+# ---------- GitHub (window mode): the token the app sent lives only in this task's memory ----------
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *a, **k):
+        return None
+
+
+_GH_PLAIN = urllib.request.build_opener(_NoRedirect)
+GH_API = os.environ.get("AURA_GITHUB_API", "https://api.github.com").rstrip("/")
+GH_POLL_SEC = int(os.environ.get("AURA_GH_POLL", "15"))
+
+
+def _gh(task, method, path, body=None, raw=False, timeout=40):
+    tok = (task.get("gh") or {}).get("token")
+    if not tok:
+        raise ValueError("GitHub is not connected in the app (Settings > GitHub), so the sandbox has no GitHub access here")
+    url = path if path.startswith(("https://", "http://")) else GH_API + path
+    req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), method=method,
+                                 headers={"Authorization": "Bearer " + tok, "Accept": "application/vnd.github+json",
+                                          "User-Agent": "Aura", "X-GitHub-Api-Version": "2022-11-28"})
+    if body is not None:
+        req.add_header("Content-Type", "application/json")
+    try:
+        r = _GH_PLAIN.open(req, timeout=timeout)
+        code, data = r.status, r.read(8_000_000)
+    except urllib.error.HTTPError as e:
+        if e.code in (301, 302, 303, 307, 308) and e.headers.get("Location"):
+            # logs live on a signed address: fetch it without the GitHub token
+            with urllib.request.urlopen(urllib.request.Request(e.headers["Location"], headers={"User-Agent": "Aura"}), timeout=timeout) as r2:
+                code, data = r2.status, r2.read(8_000_000)
+        else:
+            code, data = e.code, e.read(200000)
+    text = data.decode("utf-8", "replace")
+    if raw:
+        return code, text
+    try:
+        return code, json.loads(text) if text.strip() else {}
+    except ValueError:
+        return code, {"message": text[:2000]}
+
+
+def _gh_repo(task, repo):
+    repo = str(repo or "").strip().strip("/")
+    repo = re.sub(r"^https?://github\.com/", "", repo)
+    repo = repo[:-4] if repo.endswith(".git") else repo
+    if not repo:
+        raise ValueError("say which repository (owner/name)")
+    if "/" not in repo:
+        gh = task.setdefault("gh", {})
+        if not gh.get("user"):
+            code, me = _gh(task, "GET", "/user")
+            gh["user"] = (me or {}).get("login") or ""
+        repo = gh["user"] + "/" + repo
+    return repo
+
+
+def _run_line(r):
+    st = r.get("conclusion") or r.get("status") or "?"
+    return "%s | %s | %s | %s | %s | %s | %s" % (r.get("id"), r.get("name"), r.get("head_branch"), st, (r.get("head_sha") or "")[:7],
+                                               (r.get("created_at") or "").replace("T", " ").rstrip("Z"), r.get("html_url"))
+
+
+_LOG_TS = re.compile(r"^\d{4}-\d\d-\d\dT[\d:.]+Z ")
+_LOG_ERR = re.compile(r"What went wrong|error:|^e: |FAILURE|FAILED|Exception|Could not|not found|Unresolved reference|No such file|"
+                      r"Permission denied|exit code [1-9]|##\[error\]", re.I)
+
+
+def _gh_logs(task, repo, run_id):
+    code, jobs = _gh(task, "GET", "/repos/%s/actions/runs/%s/jobs?per_page=50" % (repo, run_id))
+    if code != 200:
+        return "ERROR: could not read the jobs of run %s (HTTP %d): %s" % (run_id, code, (jobs or {}).get("message", ""))
+    out = []
+    for jo in jobs.get("jobs") or []:
+        if jo.get("conclusion") in ("success", "skipped", None):
+            continue
+        bad = [s.get("name") for s in jo.get("steps") or [] if s.get("conclusion") == "failure"]
+        out.append("JOB %s: %s. Failed step(s): %s" % (jo.get("name"), jo.get("conclusion"), ", ".join(bad) or "?"))
+        c2, log = _gh(task, "GET", "/repos/%s/actions/jobs/%s/logs" % (repo, jo.get("id")), raw=True, timeout=60)
+        if c2 != 200:
+            out.append("(log not available: HTTP %d)" % c2)
+            continue
+        lines = [_LOG_TS.sub("", x) for x in log.splitlines()]
+        keep = set()
+        for i, line in enumerate(lines):
+            if _LOG_ERR.search(line):
+                keep.update(range(max(0, i - 2), min(len(lines), i + 4)))
+        picked = [lines[i] for i in sorted(keep)][:120]
+        if picked:
+            out.append("Error lines:\n" + "\n".join(picked))
+        out.append("Last lines:\n" + "\n".join(lines[-60:]))
+    if not out:
+        return "No failed job in run %s." % run_id
+    return tail("\n\n".join(out))[-14000:]
+
+
+def _gh_tool(task, name, a):
+    repo = _gh_repo(task, a.get("repo")) if name != "github_api" else None
+    if name == "github_api":
+        method = str(a.get("method") or "GET").upper()
+        path = "/" + str(a.get("path") or "").lstrip("/")
+        if method == "DELETE" and re.fullmatch(r"/repos/[^/]+/[^/]+/?", path):
+            return "ERROR: deleting a repository is not allowed from here; the user can do it on github.com", True
+        body = a.get("body")
+        if isinstance(body, str) and body.strip():
+            body = json.loads(body)
+        code, data = _gh(task, method, path, body if body not in ("", None) else None)
+        return ("HTTP %d\n" % code) + tail(json.dumps(data, indent=1)[:30000]), code >= 400
+    if name == "github_list_runs":
+        q = "?per_page=8" + ("&branch=" + urllib.parse.quote(a["branch"]) if a.get("branch") else "")
+        code, r = _gh(task, "GET", "/repos/%s/actions/runs%s" % (repo, q))
+        if code != 200:
+            return "ERROR: HTTP %d: %s" % (code, (r or {}).get("message", "")), True
+        runs = r.get("workflow_runs") or []
+        return ("id | workflow | branch | result | commit | started (UTC) | link\n" + "\n".join(_run_line(x) for x in runs)) if runs else \
+            "No workflow runs yet. Is there a file in .github/workflows, and was it pushed?", False
+    if name == "github_run_logs":
+        return _gh_logs(task, repo, int(a["run_id"])), False
+    if name == "github_wait_run":
+        limit = time.time() + 60 * max(1, min(int(a.get("max_minutes") or 15), 30))
+        run_id, sha = a.get("run_id"), str(a.get("sha") or "").strip()
+        first = time.time()
+        while not run_id:
+            q = "?per_page=10" + ("&branch=" + urllib.parse.quote(a["branch"]) if a.get("branch") else "")
+            code, r = _gh(task, "GET", "/repos/%s/actions/runs%s" % (repo, q))
+            runs = (r or {}).get("workflow_runs") or [] if code == 200 else []
+            if sha:
+                runs = [x for x in runs if (x.get("head_sha") or "").startswith(sha)]
+            if runs:
+                run_id = runs[0]["id"]
+                break
+            if time.time() - first > 120:
+                return "No run started within 2 minutes%s. Check that the workflow file is in .github/workflows on the pushed branch and has an `on: push` trigger." % (
+                    " for commit " + sha[:7] if sha else ""), True
+            task["live"] = "Waiting for the build to start"
+            for _ in range(10):
+                if task.get("cancel"):
+                    raise Cancelled()
+                time.sleep(1)
+        while True:
+            code, r = _gh(task, "GET", "/repos/%s/actions/runs/%s" % (repo, run_id))
+            if code != 200:
+                return "ERROR: HTTP %d: %s" % (code, (r or {}).get("message", "")), True
+            if r.get("status") == "completed":
+                res = "Run %s (%s) finished: %s\n%s" % (run_id, r.get("name"), r.get("conclusion"), r.get("html_url"))
+                if r.get("conclusion") not in ("success", "skipped", "neutral"):
+                    res += "\n\n" + _gh_logs(task, repo, run_id)
+                return res, r.get("conclusion") not in ("success", "skipped", "neutral")
+            if time.time() > limit:
+                return "Run %s is still %s. Call github_wait_run again with run_id %s to keep waiting.\n%s" % (
+                    run_id, r.get("status"), run_id, r.get("html_url")), False
+            mins = int((time.time() - first) / 60)
+            task["live"] = "Waiting for the build: %s (%s, %d min)" % (r.get("name") or "workflow", r.get("status"), mins)
+            for _ in range(GH_POLL_SEC):
+                if task.get("cancel"):
+                    raise Cancelled()
+                time.sleep(1)
+    if name == "github_latest_release":
+        code, rel = _gh(task, "GET", "/repos/%s/releases/tags/%s" % (repo, urllib.parse.quote(a["tag"])) if a.get("tag") else "/repos/%s/releases?per_page=1" % repo)
+        if isinstance(rel, list):
+            rel = rel[0] if rel else None
+        if code != 200 or not rel:
+            return "No release yet in %s. Let the build workflow finish first." % repo, True
+        assets = "\n".join("- %s (%d KB): %s" % (x.get("name"), (x.get("size") or 0) // 1024, x.get("browser_download_url")) for x in rel.get("assets") or [])
+        return "Release %s (%s)\nPage: %s\nFiles:\n%s" % (rel.get("tag_name"), rel.get("name"), rel.get("html_url"), assets or "(no files)"), False
+    if name == "github_run_workflow":
+        ref = a.get("ref")
+        if not ref:
+            code, info = _gh(task, "GET", "/repos/" + repo)
+            ref = (info or {}).get("default_branch") or "main"
+        code, r = _gh(task, "POST", "/repos/%s/actions/workflows/%s/dispatches" % (repo, a["workflow"]), {"ref": ref})
+        if code >= 300:
+            return "ERROR: HTTP %d: %s" % (code, (r or {}).get("message", "")), True
+        return "Started %s on %s. Wait for it with github_wait_run." % (a["workflow"], ref), False
+    return "ERROR: unknown tool " + name, True
+
+
+GH_TOOLS = [
+    _fn("github_list_runs", "List the newest GitHub Actions runs of a repository (id, workflow, branch, result, commit, link).",
+        {"repo": {"type": "string", "description": "owner/name or name"}, "branch": {"type": "string"}}, ["repo"]),
+    _fn("github_wait_run", "Wait until a GitHub Actions run finishes (up to max_minutes, default 15) and report the result; when it failed, the "
+        "failing steps and error lines are included. Right after a push, pass sha (git rev-parse HEAD) so the run of that commit is the one watched.",
+        {"repo": {"type": "string"}, "run_id": {"type": "integer"}, "sha": {"type": "string"}, "branch": {"type": "string"},
+         "max_minutes": {"type": "integer"}}, ["repo"]),
+    _fn("github_run_logs", "The failed jobs and steps of a GitHub Actions run, with the error lines and the end of each failed log. Use it to fix a build.",
+        {"repo": {"type": "string"}, "run_id": {"type": "integer"}}, ["repo", "run_id"]),
+    _fn("github_latest_release", "The newest release of a repository (or the one with tag) with direct download links of its files (for example the APK).",
+        {"repo": {"type": "string"}, "tag": {"type": "string"}}, ["repo"]),
+    _fn("github_run_workflow", "Start a workflow that has the workflow_dispatch trigger.",
+        {"repo": {"type": "string"}, "workflow": {"type": "string", "description": "file name, e.g. android.yml"}, "ref": {"type": "string"}},
+        ["repo", "workflow"]),
+    _fn("github_api", "Call the GitHub REST API as the user (create a repository: POST /user/repos {\"name\":..}; read anything else). "
+        "Returns the status and JSON. git push and gh also work in bash without any setup.",
+        {"method": {"type": "string"}, "path": {"type": "string", "description": "e.g. /repos/owner/name"}, "body": {"type": "object"}}, ["method", "path"]),
+]
+
+BG_TOOLS = [
+    _fn("job_output", "Read what a background job printed since you last looked. Optionally wait up to wait_seconds (max 600) until the job ends or "
+        "until a line matching the regular expression `until` appears (for example 'listening on|ready' for a server, or 'BUILD (SUCCESSFUL|FAILED)').",
+        {"id": {"type": "string"}, "wait_seconds": {"type": "integer"}, "until": {"type": "string"}}, ["id"]),
+    _fn("job_stop", "Stop a background job (and everything it started).", {"id": {"type": "string"}}, ["id"]),
+    _fn("job_list", "List the background jobs of this chat: running or finished, with their last lines.", {}, []),
+    _fn("schedule_check", "Ask to be woken up in this task after some minutes (1 to 720) with your note, to look again at something slow (a "
+        "deploy, a long job, a site that should come back) without the user typing continue. Then end your turn with a short message. "
+        "A message from the user wakes you earlier.",
+        {"minutes": {"type": "number"}, "note": {"type": "string", "description": "what to check and what to do next, for yourself"}},
+        ["minutes", "note"]),
+]
+
+SKILL_TOOL = _fn("use_skill", "Load the full instructions of one of the skills listed in the system prompt.", {"name": {"type": "string"}}, ["name"])
+
+
+def _task_tools(task):
+    tools = list(AGENT_TOOLS) + BG_TOOLS
+    if (task.get("gh") or {}).get("token"):
+        tools += GH_TOOLS
+    if task.get("skills"):
+        tools.append(SKILL_TOOL)
+    return tools
+
+
+def _extra_tool(name, a, task):
+    """Background jobs, wake-ups, skills and GitHub. Returns None for a tool that is not one of these."""
+    if name == "job_output":
+        j = BG.get(str(a.get("id") or ""))
+        if j is None or j["chat"] != task.get("chat", ""):
+            return "ERROR: no background job %s in this chat (job_list shows them)" % a.get("id"), True
+        wait = max(0, min(int(a.get("wait_seconds") or 0), 600))
+        rx = re.compile(a["until"]) if a.get("until") else None
+        end = time.time() + wait
+        since = j["read"]
+        hit = None
+        while True:
+            text, total = _bg_text(j, since)
+            if rx is not None:
+                m = rx.search(text)
+                if m:
+                    hit = m.group(0)
+                    break
+            if j["done"] or time.time() >= end:
+                break
+            if task.get("cancel"):
+                raise Cancelled()
+            time.sleep(1)
+        j["read"] = total
+        state = ("finished with exit %s" % j["exit"]) if j["done"] else "still running"
+        head = "Job %s is %s (%ds old)." % (j["id"], state, int(time.time() - j["started"]))
+        if rx is not None:
+            head += " The pattern was %s." % (("found: " + hit[:100]) if hit else "not seen yet")
+        return head + "\n" + (tail(text) if text.strip() else "(no new output)"), bool(j["done"] and j["exit"])
+    if name == "job_stop":
+        j = BG.get(str(a.get("id") or ""))
+        if j is None or j["chat"] != task.get("chat", ""):
+            return "ERROR: no background job %s in this chat" % a.get("id"), True
+        _bg_stop(j)
+        return "Stopped %s. Last lines:\n%s" % (j["id"], _bg_text(j)[0][-2000:]), False
+    if name == "job_list":
+        with BG_LOCK:
+            mine = [j for j in BG.values() if j["chat"] == task.get("chat", "")]
+        if not mine:
+            return "No background jobs in this chat.", False
+        return "\n\n".join("%s [%s] %s\n%s" % (i["id"], "running" if i["running"] else "exit %s" % i["exit"], i["cmd"][:120], i["tail"][-400:])
+                           for i in (_bg_info(j) for j in mine)), False
+    if name == "schedule_check":
+        mins = float(a.get("minutes") or 0)
+        if not 1 <= mins <= 720:
+            return "ERROR: minutes must be 1 to 720", True
+        if task.get("wakes", 0) >= 12:
+            return "ERROR: this task already used its 12 wake-ups; tell the user what is left instead", True
+        task["wake"] = {"at": time.time() + mins * 60, "note": str(a.get("note") or "")[:1000]}
+        return "Scheduled: you will be woken in %g minutes with your note. End your turn now with a short message for the user." % mins, False
+    if name == "use_skill":
+        want = str(a.get("name") or "").strip().lstrip("@").lower()
+        for s in task.get("skills") or []:
+            if str(s.get("name", "")).lower() == want:
+                return str(s.get("content") or "")[:30000], False
+        return "ERROR: no skill named %s. Skills: %s" % (want, ", ".join(s.get("name", "") for s in task.get("skills") or [])), True
+    if name.startswith("github_"):
+        return _gh_tool(task, name, a)
+    return None
+
+
 def _agent_tool(name, args_json, task):
     try:
         a = json.loads(args_json or "{}")
+        if not isinstance(a, dict):
+            a = {}
+        extra = _extra_tool(name, a, task)
+        if extra is not None:
+            return extra
+        if name == "bash" and a.get("background"):
+            jid = _bg_start(a["command"], _agent_env(task), task.get("chat"), _task_secrets(task))
+            time.sleep(2)
+            first, total = _bg_text(BG[jid])
+            BG[jid]["read"] = total
+            j = BG[jid]
+            state = ("It already ended with exit %s." % j["exit"]) if j["done"] else "It is running."
+            return "Started background job %s. %s First output:\n%s" % (jid, state, tail(first) if first.strip() else "(none yet)"), bool(j["done"] and j["exit"])
         if name == "bash":
             t = max(5, min(int(a.get("timeout_seconds") or 120), 900))
             p = subprocess.Popen(a["command"], shell=True, executable="/bin/bash", cwd=AGENT_WORK, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, env=dict(os.environ), text=True, errors="replace", start_new_session=True)
+                                 stderr=subprocess.STDOUT, env=_agent_env(task), text=True, errors="replace", start_new_session=True)
             task["proc"] = p
             try:
                 out, _ = p.communicate(timeout=t)
@@ -721,6 +1150,60 @@ def _drain_inbox(task, msgs):
     return bool(got)
 
 
+_THINK_TAG = re.compile(r"<(/?)(think|thinking)>", re.I)
+_FAKE_RESULT = re.compile(r"<(function_results|tool_results?|tool_response)>", re.I)
+_FAKE_BLOCK = re.compile(r"<(function_results|function_calls|tool_results?|tool_response)>[\s\S]*?(</\1>|$)", re.I)
+_FAKE_TAG = re.compile(r"</?(function_results|function_calls|tool_results?|tool_response|result|output)>", re.I)
+FAKED_NOTE = ("You wrote a tool result yourself, but no tool ran: results only come back from real tool calls. Call the tool now "
+              "(a real function call, not text) and wait for its result. Never write results, outputs or errors for a tool you did not call.")
+NO_ANSWER_NOTE = "Your last reply had only reasoning and no answer for the user. Now either call the tool you need or write the answer itself (plain text, no think tags)."
+
+
+def _in_code(text, start, end):
+    """A tag inside `code` or a ``` block is text the model is showing, not a real tag."""
+    if start > 0 and text[start - 1] == "`" and end < len(text) and text[end] == "`":
+        return True
+    return text.count("```", 0, start) % 2 == 1
+
+
+def _faked(text):
+    return any(not _in_code(text, m.start(), m.end()) for m in _FAKE_RESULT.finditer(text or ""))
+
+
+def _split_think(text):
+    """(answer, reasoning). Closing tags with no opening one mean the reasoning began earlier (an earlier step, or the prompt), so
+    everything before such a tag is reasoning, however many there are. A tool result the model wrote itself never reaches the answer."""
+    text = text or ""
+    ans, th, inside, last = "", [], False, 0
+    for m in _THINK_TAG.finditer(text):
+        if _in_code(text, m.start(), m.end()):
+            continue
+        seg, last = text[last:m.start()], m.end()
+        if inside:
+            th.append(seg)
+        else:
+            ans += seg
+        if m.group(1):
+            if inside:
+                inside = False
+            else:
+                th.append(ans)
+                ans = ""
+        else:
+            inside = True
+    if inside:
+        th.append(text[last:])
+    else:
+        ans += text[last:]
+    for f in _FAKE_RESULT.finditer(ans):
+        if not _in_code(ans, f.start(), f.end()):
+            ans = ans[:f.start()]
+            break
+    ans = _FAKE_BLOCK.sub("", ans)
+    think = "\n\n".join(x for x in (_FAKE_TAG.sub("", _FAKE_BLOCK.sub("", t)).strip() for t in th) if x)
+    return ans.strip(), think
+
+
 def _work_summary(task, msgs, tools_used):
     """One small extra request when a task did real work: a short log of what was done, shown in the app's Work summary page.
     It is built from a compact transcript (requests, steps, the answer), not the whole conversation, so it stays cheap."""
@@ -762,56 +1245,92 @@ def _agent_run(tid):
     finished = False
     try:
         topic = _topic(msgs)
-        for step in range(AGENT_MAX_STEPS):
-            if task["cancel"]:
-                raise Cancelled()
-            _drain_inbox(task, msgs)
-            task["live"] = ("Thinking about " + topic) if step == 0 and topic else (task.get("next_live") or "Thinking")
-            resp = _llm_call(spec, system, msgs, task)
-            m = (resp.get("choices") or [{}])[0].get("message") or {}
-            text, calls = m.get("content") or "", m.get("tool_calls") or []
-            msgs.append(dict({"role": "assistant", "content": text}, **({"tool_calls": calls} if calls else {})))
-            cut = not calls and (resp.get("choices") or [{}])[0].get("finish_reason") == "length" and task.get("continues", 0) < 4
-            if not cut and task.get("carry"):
-                text, task["carry"] = task["carry"] + text, ""
-            reasoning = m.get("reasoning_content") or ""
-            if (text.strip() or reasoning.strip()) and not cut:
-                # the model's own reasoning (sent apart from the answer by some providers) goes with the text it belongs to
-                ev = {"t": "text", "d": text}
-                if reasoning.strip():
-                    ev["think"] = reasoning.strip()[-8000:]
-                _agent_event(task, ev)
-            if cut:
-                # the answer was cut off by the output limit: let the model go on from where it stopped; the pieces are
-                # shown as one answer once it is complete
-                task["carry"] = task.get("carry", "") + text
-                task["continues"] = task.get("continues", 0) + 1
-                msgs.append({"role": "user", "content": "Continue exactly where you stopped. Do not repeat anything you already wrote."})
-                continue
-            if not calls:
-                if _drain_inbox(task, msgs):   # the user said something while the answer was being written: answer that too
-                    continue
-                finished = True
-                break
-            for c in calls:
-                fn = c.get("function") or {}
-                cid = c.get("id") or ("call%d" % step)
-                name = fn.get("name", "")
-                try:
-                    args = json.loads(fn.get("arguments") or "{}")
-                except ValueError:
-                    args = {}
-                task["live"] = _activity(name, args if isinstance(args, dict) else {})
-                _agent_event(task, {"t": "tool", "id": cid, "name": name, "args": fn.get("arguments") or "{}"})
-                out, err = _agent_tool(name, fn.get("arguments"), task)
-                tools_used += 1
-                _agent_event(task, {"t": "result", "id": cid, "d": out, "err": err})
-                msgs.append({"role": "tool", "tool_call_id": cid, "content": out})
+        task["tools"] = _task_tools(task)
+        while True:
+            finished = False
+            for step in range(AGENT_MAX_STEPS):
                 if task["cancel"]:
                     raise Cancelled()
-            task["next_live"] = "Looking at the result" if len(calls) == 1 else "Looking at the results"
-        if not finished:
-            _agent_event(task, {"t": "error", "d": "Stopped after %d steps without finishing. Send \"continue\" to go on." % AGENT_MAX_STEPS})
+                _drain_inbox(task, msgs)
+                task["live"] = ("Thinking about " + topic) if step == 0 and topic else (task.get("next_live") or "Thinking")
+                resp = _llm_call(spec, system, msgs, task)
+                m = (resp.get("choices") or [{}])[0].get("message") or {}
+                text, calls = m.get("content") or "", m.get("tool_calls") or []
+                msgs.append(dict({"role": "assistant", "content": text}, **({"tool_calls": calls} if calls else {})))
+                cut = not calls and (resp.get("choices") or [{}])[0].get("finish_reason") == "length" and task.get("continues", 0) < 4
+                if not calls and not cut and task.get("nudges", 0) < 3:
+                    # it wrote a tool result itself (no tool ran), or only reasoning and no answer: say what went wrong and go on
+                    answer, thought = _split_think(task.get("carry", "") + text)
+                    note = FAKED_NOTE if _faked(text) else (NO_ANSWER_NOTE if not answer and (thought or (m.get("reasoning_content") or "").strip()) else None)
+                    if note:
+                        task["nudges"] = task.get("nudges", 0) + 1
+                        task["carry"] = ""
+                        msgs[-1] = {"role": "assistant", "content": answer or "(no answer yet)"}
+                        msgs.append({"role": "user", "content": note})
+                        th = "\n\n".join(x for x in ((m.get("reasoning_content") or "").strip(), thought) if x)
+                        if answer or th:
+                            _agent_event(task, dict({"t": "text", "d": answer}, **({"think": th[-8000:]} if th else {})))
+                        continue
+                if not cut and task.get("carry"):
+                    text, task["carry"] = task["carry"] + text, ""
+                reasoning = m.get("reasoning_content") or ""
+                if (text.strip() or reasoning.strip()) and not cut:
+                    # the model's own reasoning (sent apart from the answer by some providers) goes with the text it belongs to
+                    ev = {"t": "text", "d": text}
+                    if reasoning.strip():
+                        ev["think"] = reasoning.strip()[-8000:]
+                    _agent_event(task, ev)
+                if cut:
+                    # the answer was cut off by the output limit: let the model go on from where it stopped; the pieces are
+                    # shown as one answer once it is complete
+                    task["carry"] = task.get("carry", "") + text
+                    task["continues"] = task.get("continues", 0) + 1
+                    msgs.append({"role": "user", "content": "Continue exactly where you stopped. Do not repeat anything you already wrote."})
+                    continue
+                if not calls:
+                    if _drain_inbox(task, msgs):   # the user said something while the answer was being written: answer that too
+                        continue
+                    finished = True
+                    break
+                for c in calls:
+                    fn = c.get("function") or {}
+                    cid = c.get("id") or ("call%d" % step)
+                    name = fn.get("name", "")
+                    try:
+                        args = json.loads(fn.get("arguments") or "{}")
+                    except ValueError:
+                        args = {}
+                    task["live"] = _activity(name, args if isinstance(args, dict) else {})
+                    _agent_event(task, {"t": "tool", "id": cid, "name": name, "args": fn.get("arguments") or "{}"})
+                    out, err = _agent_tool(name, fn.get("arguments"), task)
+                    out = _hide(out, _task_secrets(task))
+                    tools_used += 1
+                    _agent_event(task, {"t": "result", "id": cid, "d": out, "err": err})
+                    msgs.append({"role": "tool", "tool_call_id": cid, "content": out})
+                    if task["cancel"]:
+                        raise Cancelled()
+                task["next_live"] = "Looking at the result" if len(calls) == 1 else "Looking at the results"
+            if not finished:
+                _agent_event(task, {"t": "error", "d": "Stopped after %d steps without finishing. Send \"continue\" to go on." % AGENT_MAX_STEPS})
+                break
+            # the agent asked to look again later (schedule_check): wait here, then go on with its note; a message from the user wakes it early
+            w = task.pop("wake", None)
+            if not w or task.get("wakes", 0) >= 12:
+                break
+            task["wakes"] = task.get("wakes", 0) + 1
+            _agent_event(task, {"t": "wait", "at": int(w["at"] * 1000), "d": w["note"]})
+            while time.time() < w["at"]:
+                if task["cancel"]:
+                    raise Cancelled()
+                with AGENTS_LOCK:
+                    early = bool(task.get("inbox"))
+                if early:
+                    break
+                left = max(1, int((w["at"] - time.time() + 59) // 60))
+                task["live"] = "Next check in %d min: %s" % (left, w["note"][:60])
+                time.sleep(1)
+            msgs.append({"role": "user", "content": "[scheduled check] " + w["note"]})
+            task["next_live"] = "Checking again"
         _work_summary(task, msgs, tools_used)
     except Cancelled:
         _agent_event(task, {"t": "error", "d": "Stopped."})
@@ -821,6 +1340,9 @@ def _agent_run(tid):
         with AGENTS_LOCK:   # the key and the conversation are forgotten the moment the task ends
             task["spec"] = None
             task["messages"] = None
+            task["gh"] = None
+            task["skills"] = None
+            task["tools"] = None
             task["done"] = True
             task["live"] = ""
             task["finished_at"] = time.time()
@@ -837,8 +1359,11 @@ def _agent_start(data):
             t = AGENTS[k]
             if t["done"] and now - (t["finished_at"] or now) > AGENT_TTL_SEC:
                 del AGENTS[k]
+        gh = data.get("github") if isinstance(data.get("github"), dict) else {}
+        skills = [x for x in (data.get("skills") or []) if isinstance(x, dict) and x.get("name")][:40]
         AGENTS[tid] = {"events": [], "done": False, "cancel": False, "proc": None, "finished_at": None, "spec": spec, "inbox": [], "live": "Starting",
-                       "system": data.get("system") or "", "messages": data.get("messages") or []}
+                       "system": data.get("system") or "", "messages": data.get("messages") or [], "chat": str(data.get("chat") or ""),
+                       "gh": {"token": str(gh.get("token") or ""), "user": str(gh.get("user") or "")}, "skills": skills}
     threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()
     return tid
 
@@ -1011,6 +1536,11 @@ class H(BaseHTTPRequestHandler):
                         return self._send(404, {"error": "unknown task (the server may have restarted)"})
                     return self._send(200, {"events": t["events"][after:], "done": t["done"], "next": len(t["events"]),
                                             "live": t.get("live") or "", "unread": list(t.get("inbox") or []) if t["done"] else []})
+            if u.path == "/bg/list":
+                chat = (q.get("chat") or [""])[0]
+                with BG_LOCK:
+                    jobs = [j for j in BG.values() if not chat or j["chat"] == chat]
+                return self._send(200, {"jobs": [_bg_info(j) for j in sorted(jobs, key=lambda j: j["started"])]})
             if u.path == "/exec_poll":
                 job_id = (q.get("job") or [""])[0]
                 offset = int((q.get("offset") or ["0"])[0])
@@ -1122,6 +1652,12 @@ class H(BaseHTTPRequestHandler):
                     if t is not None and u.path == "/agent/delete":
                         AGENTS.pop(str(data.get("task")), None)
                 return self._send(200, {"ok": True})
+            if u.path == "/bg/stop":
+                j = BG.get(str(data.get("id") or ""))
+                if j is None:
+                    return self._send(404, {"error": "unknown job"})
+                _bg_stop(j)
+                return self._send(200, {"ok": True, "job": _bg_info(j)})
             if u.path == "/exec_delete":
                 with JOBS_LOCK:
                     JOBS.pop(str(data.get("job") or ""), None)
