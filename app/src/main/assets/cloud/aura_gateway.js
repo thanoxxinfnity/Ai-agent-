@@ -18,7 +18,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '3';
+const VERSION = '4';
 const PORT = parseInt(process.env.AURA_GATEWAY_PORT || '8790', 10);
 const HOST = process.env.AURA_GATEWAY_HOST || '127.0.0.1';
 const TOKEN = process.env.AURA_GATEWAY_TOKEN || '';
@@ -258,6 +258,8 @@ async function callModel(task, msgs, withTools) {
       if ((r.status === 400 || r.status === 422) && withTools && /tool/i.test(t)) { delete body.tools; withTools = false; continue; }
       if ((r.status === 400 || r.status === 422) && body.models && /models/i.test(t)) { delete body.models; continue; }
       lastErr = `the provider answered HTTP ${r.status} (model ${body.model}): ${t}`;
+      // a retired or misspelled model goes straight to the next backup
+      if ((r.status === 404 || r.status === 410) && /model/i.test(t) && /not exist|not found|no longer|deprecated/i.test(t) && which + 1 < models.length) { delete body.models; body.model = models[++which]; task.model = body.model; continue; }
       if (![408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529].includes(r.status)) break;
       if (!openrouter && which + 1 < models.length) { body.model = models[++which]; task.model = body.model; continue; }
       const ra = parseInt(r.headers.get('retry-after') || '0', 10);

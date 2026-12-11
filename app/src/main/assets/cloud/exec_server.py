@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "9"
+VERSION = "10"
 
 import base64, hmac, json, os, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -370,6 +370,11 @@ def _llm_call(spec, system, messages):
                 continue
             if refused and "models" not in dropped and "models" in b:
                 dropped.add("models")
+                continue
+            gone = e.code in (404, 410) and "model" in b and ("not exist" in b or "not found" in b or "no longer" in b or "deprecated" in b)
+            if gone and which + 1 < len(models):   # a retired or misspelled model: straight to the next backup
+                which += 1
+                body.pop("models", None)
                 continue
             if e.code not in RETRY_CODES:
                 break

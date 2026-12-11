@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.runtime.*
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -627,21 +628,20 @@ private fun ToolStep(m: MessageEntity, live: State<Map<String, String>>, onShare
     val label = Tools.label(m.toolName.orEmpty())
     val expanded = open || running
     Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, A.border, RoundedCornerShape(14.dp))
-            .clickable { open = !open }.padding(horizontal = 14.dp, vertical = 11.dp)
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { open = !open }.padding(horizontal = 2.dp, vertical = 6.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (running) CircularProgressIndicator(Modifier.size(16.dp), color = A.accent, strokeWidth = 2.dp)
-            else AIcon(if (m.isError) R.drawable.ic_close else R.drawable.ic_terminal, tint = if (m.isError) A.danger else A.accent, size = 18.dp)
+            if (running) CircularProgressIndicator(Modifier.size(14.dp), color = A.accent, strokeWidth = 2.dp)
+            else AIcon(if (m.isError) R.drawable.ic_close else R.drawable.ic_terminal, tint = if (m.isError) A.danger else A.dim, size = 15.dp)
             Spacer(Modifier.width(10.dp))
+            val detail = remember(m.toolArgs) { Tools.detail(m.toolName.orEmpty(), m.toolArgs) }
             Column(Modifier.weight(1f)) {
-                Text(label, color = A.text, fontSize = 14.sp, fontWeight = FontWeight.Medium)
-                val detail = remember(m.toolArgs) { Tools.detail(m.toolName.orEmpty(), m.toolArgs) }
-                if (detail.isNotBlank()) Text(detail, color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("step-detail"))
+                Text(if (running) label else com.aura.agent.agent.StepSummary.past(label), color = if (running) A.text else A.dim, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (detail.isNotBlank()) Text(detail, color = A.dim.copy(alpha = 0.8f), fontFamily = FontFamily.Monospace, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("step-detail"))
             }
-            Text(if (running) "Running" else if (m.isError) "Failed" else "Done", color = if (m.isError && !running) A.danger else A.dim, fontSize = 13.sp)
+            if (running) Text("Running", color = A.accent, fontSize = 12.sp) else if (m.isError) Text("Failed", color = A.danger, fontSize = 12.sp)
             Spacer(Modifier.width(6.dp))
-            AIcon(if (expanded) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right, tint = A.dim, size = 16.dp)
+            AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 14.dp, modifier = Modifier.rotate(if (expanded) 90f else 0f))
         }
         val files = remember(m.attachments) { Attachments.parse(m.attachments) }
         files.forEach { f ->
@@ -681,7 +681,7 @@ internal sealed class ChatRow(val key: String) {
     class One(val m: MessageEntity) : ChatRow(m.id)
     class Steps(val steps: List<MessageEntity>) : ChatRow("steps-" + steps.first().id)
     companion object {
-        const val MIN_GROUP = 3
+        const val MIN_GROUP = 1
         fun build(messages: List<MessageEntity>, live: Set<String>): List<ChatRow> {
             val out = ArrayList<ChatRow>()
             var i = 0
@@ -704,21 +704,32 @@ internal sealed class ChatRow(val key: String) {
     }
 }
 
-/** A run of finished steps, styled like the Thinking card (same row, same wording family) so it reads as one kind of "working" block, not a separate look. Tap to see each step (and tap a step for its output). */
+/**
+ * A run of finished steps as one quiet line, the way a coding assistant shows its work: a terminal mark, "Ran 3 commands, read 2 files"
+ * (or what a single step did) and an arrow. Tap to list the steps; tap a step for its output.
+ */
 @Composable
 private fun ToolGroup(steps: List<MessageEntity>, live: State<Map<String, String>>, onShare: (Attachment) -> Unit, onSave: (Attachment) -> Unit, onPreview: (Attachment) -> Unit, onEdit: (Attachment) -> Unit) {
     var open by rememberSaveable(steps.first().id) { mutableStateOf(false) }
     val failed = steps.count { it.isError }
-    val label = if (failed > 0) "Worked through ${steps.size} steps, $failed failed" else "Worked through ${steps.size} steps"
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, A.border, RoundedCornerShape(14.dp)).testTag("step-group")) {
-        Row(Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-            AIcon(R.drawable.ic_brain, tint = if (failed > 0) A.danger else A.dim, size = 16.dp)
+    val title = remember(steps.map { it.id }) { com.aura.agent.agent.StepSummary.title(steps.map { it.toolName.orEmpty() to it.toolArgs }) }
+    val turn by animateFloatAsState(if (open) 90f else 0f, label = "chev")
+    val rail = A.border
+    Column(Modifier.fillMaxWidth().testTag("step-group")) {
+        Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { open = !open }.padding(vertical = 6.dp, horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            AIcon(R.drawable.ic_terminal, tint = A.dim, size = 16.dp)
             Spacer(Modifier.width(10.dp))
-            Text(label, color = A.dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-            AIcon(R.drawable.ic_chevron_down, tint = A.dim, size = 14.dp, modifier = Modifier.rotate(if (open) 180f else 0f))
+            Text(title, color = A.dim, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).testTag("step-group-title"))
+            if (failed > 0) Text("  ·  $failed failed", color = A.danger, fontSize = 13.sp, maxLines = 1)
+            Spacer(Modifier.width(6.dp))
+            AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 16.dp, modifier = Modifier.rotate(turn))
         }
-        if (open) Column(Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            steps.forEach { ToolStep(it, live, onShare, onSave, onPreview, onEdit) }
+        AnimatedVisibility(open) {
+            Column(Modifier.padding(start = 6.dp, top = 2.dp).drawBehind {
+                drawLine(rail, Offset(0f, 0f), Offset(0f, size.height), strokeWidth = 1.5.dp.toPx())
+            }.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                steps.forEach { ToolStep(it, live, onShare, onSave, onPreview, onEdit) }
+            }
         }
     }
 }
