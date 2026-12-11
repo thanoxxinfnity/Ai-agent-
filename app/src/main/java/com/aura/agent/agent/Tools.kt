@@ -496,6 +496,7 @@ object Tools {
         "backup_repo_to_folder" -> "Backing up to your phone"
         "push_folder_to_repo" -> "Uploading a folder to GitHub"
         "web_search" -> "Searching the web"
+        "research" -> "Researching the web"
         "web_fetch" -> "Reading a web page"
         "generate_image" -> "Generating an image"
         "share_file" -> "Opening the share sheet"

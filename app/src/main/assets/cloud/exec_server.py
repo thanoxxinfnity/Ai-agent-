@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "10"
+VERSION = "11"
 
 import base64, hmac, json, os, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -205,6 +205,9 @@ AGENT_TOOLS = [
     _fn("search_files", "Search file contents under a folder with a regular expression; returns file:line: text. Optional glob filters file names (e.g. *.py).",
         {"pattern": {"type": "string"}, "path": {"type": "string"}, "glob": {"type": "string"}}, ["pattern"]),
     _fn("web_search", "Search the web and return result titles, addresses and snippets.", {"query": {"type": "string"}}, ["query"]),
+    _fn("research", "Live research for free: searches the web, news, Wikipedia and developer sites, reads the best pages and returns the "
+        "relevant parts with their addresses. Use it for current facts, news, prices, versions and anything after your training.",
+        {"question": {"type": "string"}}, ["question"]),
     _fn("fetch_url", "Download a web page or file (http/https GET) and return its text.", {"url": {"type": "string"}}, ["url"]),
 ]
 
@@ -455,7 +458,27 @@ def _agent_tool(name, args_json, task):
                     except Exception:
                         pass
             return "\n".join(hits) or "(no matches)", False
-        if name == "web_search":
+        if name in ("web_search", "research"):
+            # the Cloud Gateway on this machine searches many free sources at once (no key, no sign-up) and reads the best
+            # pages; the plain DuckDuckGo search below is only used when the gateway cannot run here
+            import urllib.parse
+            q = a.get("question") if name == "research" else a.get("query")
+            q = str(q or a.get("query") or a.get("question") or "").strip()
+            if not q:
+                return "ERROR: say what to search for", True
+            try:
+                with GATEWAY_LOCK:
+                    why = _gateway_start()
+                if not why:
+                    code, out = _gateway_call("GET", "/api/%s?q=%s" % ("research" if name == "research" else "search",
+                                                                      urllib.parse.quote(q)), timeout=90)
+                    data = json.loads(out or b"{}")
+                    if code == 200 and data.get("ok") and data.get("text"):
+                        return data["text"][:MAX_OUT], False
+            except Exception:
+                pass
+            a = {"query": q}
+        if name in ("web_search", "research"):
             import re, html as _h, urllib.parse
             q = urllib.parse.quote_plus(a["query"])
             with urllib.request.urlopen(urllib.request.Request("https://html.duckduckgo.com/html/?q=" + q, headers={"User-Agent": "Mozilla/5.0 Aura"}), timeout=25) as r:

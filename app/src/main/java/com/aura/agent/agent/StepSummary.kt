@@ -19,7 +19,7 @@ object StepSummary {
         name in setOf("github_read_file", "read_lines", "folder_read", "cloud_download", "read_file", "read_panel", "github_list_files", "folder_list", "list_dir") -> Kind.READ
         name in setOf("edit_file_diff", "cloud_edit_file", "folder_write", "folder_edit", "github_write_files", "write_file", "edit_file",
             "attachment_to_cloud", "attachment_to_repo", "cloud_upload", "push_folder_to_repo", "update_panel", "create_panel") -> Kind.EDIT
-        name in setOf("web_search", "search_code", "find_files", "folder_search", "search_memory", "mcp_search", "search_files") -> Kind.SEARCH
+        name in setOf("web_search", "research", "search_code", "find_files", "folder_search", "search_memory", "mcp_search", "search_files") -> Kind.SEARCH
         name in setOf("web_fetch", "fetch_url", "open_url", "playwright_call", "agent_browser", "browse_page") -> Kind.PAGE
         else -> Kind.OTHER
     }
@@ -33,7 +33,7 @@ object StepSummary {
         "Calling" to "Called", "Connecting" to "Connected", "Looking" to "Looked", "Deleting" to "Deleted", "Copying" to "Copied",
         "Packing" to "Packed", "Backing" to "Backed", "Getting" to "Got", "Preparing" to "Prepared", "Collecting" to "Collected",
         "Typing" to "Typed", "Tapping" to "Tapped", "Scrolling" to "Scrolled", "Pressing" to "Pressed", "Updating" to "Updated",
-        "Setting" to "Set", "Asking" to "Asked", "Noting" to "Noted", "Scheduling" to "Scheduled", "Forgetting" to "Forgot",
+        "Setting" to "Set", "Asking" to "Asked", "Noting" to "Noted", "Scheduling" to "Scheduled", "Researching" to "Researched", "Forgetting" to "Forgot",
     )
 
     /** "Searching the web" -> "Searched the web": a finished step says what it did */
