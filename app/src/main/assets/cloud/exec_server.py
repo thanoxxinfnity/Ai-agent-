@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "8"
+VERSION = "9"
 
 import base64, hmac, json, os, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -228,7 +228,7 @@ def _curlq(v):
     return '"' + str(v).replace("\\", "\\\\").replace('"', '\\"').replace("\n", " ") + '"'
 
 
-def _post_json(url, headers, payload, timeout):
+def _post_json(url, headers, payload, timeout, raw=False):
     """POST JSON and return the parsed answer. curl is used when the machine has it: many providers sit behind Cloudflare,
     which refuses Python's own HTTP signature with 403 "error code: 1010" but lets curl through. The key travels in a
     private temporary config file (never on the command line, where other users could see it) that is deleted at once."""
@@ -262,11 +262,12 @@ def _post_json(url, headers, payload, timeout):
             raise IOError("curl could not reach the provider: " + r.stderr.decode("utf-8", "replace")[:300].strip())
         if code >= 400:
             raise ProviderHTTPError(code, body)
-        return json.loads(body)
+        return body if raw else json.loads(body)
     req = urllib.request.Request(url, data=data, headers=dict({"User-Agent": UA}, **headers), method="POST")
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
-            return json.loads(r.read())
+            body = r.read().decode("utf-8", "replace")
+            return body if raw else json.loads(body)
     except urllib.error.HTTPError as e:
         raise ProviderHTTPError(e.code, e.read().decode("utf-8", "replace"))
 
@@ -281,25 +282,101 @@ def _explain(code, body):
     return "the provider answered HTTP %d: %s" % (code, body.strip()[:300])
 
 
+RETRY_CODES = (408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529)
+
+
+def _sse_to_message(text):
+    """A streamed answer (server-sent events) put back together as one chat completion; a plain JSON answer as it is."""
+    t = text.strip()
+    if t.startswith("{"):
+        return json.loads(t)
+    content, reasoning, finish, slots = [], [], None, {}
+    for line in text.splitlines():
+        line = line.strip()
+        if not line.startswith("data:"):
+            continue
+        d = line[5:].strip()
+        if not d or d == "[DONE]":
+            continue
+        try:
+            o = json.loads(d)
+        except ValueError:
+            continue
+        if o.get("error"):
+            err = o["error"]
+            raise RuntimeError("the provider stopped with an error: %s" % (err.get("message") if isinstance(err, dict) else err))
+        for ch in o.get("choices") or []:
+            delta = ch.get("delta") or ch.get("message") or {}
+            if delta.get("content"):
+                content.append(delta["content"])
+            if delta.get("reasoning_content") or delta.get("reasoning"):
+                r = delta.get("reasoning_content") or delta.get("reasoning")
+                if isinstance(r, str):
+                    reasoning.append(r)
+            for tc in delta.get("tool_calls") or []:
+                i = tc.get("index", len(slots))
+                slot = slots.setdefault(i, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
+                if tc.get("id"):
+                    slot["id"] = tc["id"]
+                fn = tc.get("function") or {}
+                slot["function"]["name"] += fn.get("name") or ""
+                slot["function"]["arguments"] += fn.get("arguments") or ""
+            if ch.get("finish_reason"):
+                finish = ch["finish_reason"]
+    calls = [slots[k] for k in sorted(slots) if slots[k]["function"]["name"]]
+    for n, c in enumerate(calls):
+        c["id"] = c["id"] or "call_%d" % n
+        c["function"]["arguments"] = c["function"]["arguments"] or "{}"
+    msg = {"role": "assistant", "content": "".join(content)}
+    if calls:
+        msg["tool_calls"] = calls
+    if reasoning:
+        msg["reasoning_content"] = "".join(reasoning)
+    return {"choices": [{"message": msg, "finish_reason": finish}]}
+
+
 def _llm_call(spec, system, messages):
-    body = {"model": spec["model"], "tools": AGENT_TOOLS,
+    """One model turn, streamed: the provider sends the answer in pieces as it writes, so a slow free model never hits a
+    proxy's 100-second limit (Cloudflare 524). Busy or failing models fall back to the backup models the app sent."""
+    models = [spec["model"]] + [m for m in (spec.get("fallbacks") or []) if m and m != spec["model"]][:3]
+    openrouter = "openrouter.ai" in spec["url"]
+    body = {"model": models[0], "tools": AGENT_TOOLS, "stream": True,
             "messages": ([{"role": "system", "content": system}] if system else []) + messages}
-    headers = {"Content-Type": "application/json", "Accept": "application/json", "User-Agent": UA}
+    if openrouter and len(models) > 1:
+        body["models"] = models   # OpenRouter switches to the next one by itself when the first is down or busy
+    headers = {"Content-Type": "application/json", "Accept": "text/event-stream, application/json", "User-Agent": UA}
     headers.update(spec.get("headers") or {})
     last = None
     dropped = set()
-    for attempt in range(5):
+    which = 0
+    for attempt in range(6):
         try:
-            return _post_json(spec["url"], headers, {k: v for k, v in body.items() if k not in dropped}, 180)
+            payload = {k: v for k, v in body.items() if k not in dropped}
+            payload["model"] = models[which]
+            out = _sse_to_message(_post_json(spec["url"], headers, payload, 600, raw=True))
+            if which:   # the backup that answered stays first for the rest of this task
+                spec["model"], spec["fallbacks"] = models[which], [m for m in models if m != models[which]]
+            return out
         except ProviderHTTPError as e:
             last = _explain(e.code, e.body)
             b = e.body.lower()
+            refused = e.code in (400, 422) and ("unknown" in b or "unsupported" in b or "unrecognized" in b or "not support" in b or "not allowed" in b)
             # a server that refuses one optional field by name gets the same request without it
-            if e.code in (400, 422) and "tools" not in dropped and "tools" in b and ("unknown" in b or "unsupported" in b or "unrecognized" in b or "not support" in b):
+            if refused and "tools" not in dropped and "tools" in b:
                 dropped.add("tools")
                 continue
-            if e.code not in (408, 429, 500, 502, 503, 504):
+            if refused and "stream" not in dropped and "stream" in b:
+                dropped.add("stream")
+                continue
+            if refused and "models" not in dropped and "models" in b:
+                dropped.add("models")
+                continue
+            if e.code not in RETRY_CODES:
                 break
+            # this model is busy or timing out: the next backup model gets the next try
+            if not openrouter and which + 1 < len(models):
+                which += 1
+                continue
         except Exception as e:
             last = "could not reach the provider from this machine: %s" % e
         time.sleep(min(2 * (2 ** attempt), 20))
@@ -411,8 +488,18 @@ def _agent_run(tid):
             m = (resp.get("choices") or [{}])[0].get("message") or {}
             text, calls = m.get("content") or "", m.get("tool_calls") or []
             msgs.append(dict({"role": "assistant", "content": text}, **({"tool_calls": calls} if calls else {})))
-            if text.strip():
+            cut = not calls and (resp.get("choices") or [{}])[0].get("finish_reason") == "length" and task.get("continues", 0) < 4
+            if not cut and task.get("carry"):
+                text, task["carry"] = task["carry"] + text, ""
+            if text.strip() and not cut:
                 _agent_event(task, {"t": "text", "d": text})
+            if cut:
+                # the answer was cut off by the output limit: let the model go on from where it stopped; the pieces are
+                # shown as one answer once it is complete
+                task["carry"] = task.get("carry", "") + text
+                task["continues"] = task.get("continues", 0) + 1
+                msgs.append({"role": "user", "content": "Continue exactly where you stopped. Do not repeat anything you already wrote."})
+                continue
             if not calls:
                 return
             for c in calls:

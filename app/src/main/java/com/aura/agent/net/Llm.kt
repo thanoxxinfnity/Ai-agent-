@@ -489,6 +489,18 @@ object Llm {
     private val RETRYABLE = setOf(408, 429, 500, 502, 503, 504)
 
     /** What the sandbox needs to call this provider itself (address, headers with the key, model); null when the provider is not OpenAI chat style. */
+    /**
+     * Up to 3 backup models from the same provider for a busy main model (429, 503, Cloudflare 524 on free models): other usable
+     * text models of that provider, free ones first when the main model is free, so a free chat never turns into a paid one.
+     */
+    fun fallbackModels(p: Provider, model: String): List<String> {
+        val free = { m: String -> m.contains("free", ignoreCase = true) }
+        val others = (listOf(p.defaultModel) + p.models).filter { it.isNotBlank() && it != model }.distinct()
+            .filter { ModelGuard.reason(p, it) == null }
+        val pool = if (free(model)) others.filter(free) else others
+        return pool.take(3)
+    }
+
     fun windowSpec(p: Provider, model: String): JsonObject? {
         val fmt = WireBodies.detect(p)
         if (fmt != WireBodies.CHAT) return null
@@ -496,6 +508,7 @@ object Llm {
         val h = Request.Builder().url(url).auth(p, fmt).build().headers
         return buildJsonObject {
             put("url", url); put("model", model)
+            putJsonArray("fallbacks") { fallbackModels(p, model).forEach { add(it) } }
             putJsonObject("headers") { for ((n, v) in h) put(n, v) }
         }
     }

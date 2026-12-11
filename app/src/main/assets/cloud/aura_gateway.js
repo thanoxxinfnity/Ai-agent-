@@ -18,7 +18,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '2';
+const VERSION = '3';
 const PORT = parseInt(process.env.AURA_GATEWAY_PORT || '8790', 10);
 const HOST = process.env.AURA_GATEWAY_HOST || '127.0.0.1';
 const TOKEN = process.env.AURA_GATEWAY_TOKEN || '';
@@ -234,12 +234,17 @@ function textToolCall(text) {
 async function callModel(task, msgs, withTools) {
   const p = task.provider;
   const url = p.baseUrl.replace(/\/+$/, '') + '/chat/completions';
-  const body = { model: p.model, messages: msgs, stream: true };
+  // the main model first, then up to 3 backups the app chose: a busy free model (429, 503, Cloudflare 524) hands over to the next
+  const models = [p.model].concat((p.fallbackModels || []).filter((m) => m && m !== p.model)).slice(0, 4);
+  const openrouter = /openrouter\.ai/i.test(url);
+  const body = { model: models[0], messages: msgs, stream: true };
+  if (openrouter && models.length > 1) body.models = models;   // OpenRouter switches by itself
+  let which = 0;
   if (withTools) body.tools = task.sandboxTools ? TOOLS.concat(SANDBOX_TOOLS) : TOOLS;
   const headers = Object.assign({ 'Content-Type': 'application/json', Accept: 'text/event-stream', 'User-Agent': UA }, p.headers || {});
   if (p.apiKey) headers.Authorization = 'Bearer ' + p.apiKey;
   let lastErr = null;
-  for (let attempt = 0; attempt < 4; attempt++) {
+  for (let attempt = 0; attempt < 4 + models.length; attempt++) {
     if (task.cancelled) throw new Error('Stopped.');
     let r;
     const host = new URL(url).host;
@@ -251,12 +256,15 @@ async function callModel(task, msgs, withTools) {
       if (r.status === 403 && /1010|1020|cloudflare/i.test(t) && !curlHosts.has(host) && await hasCurl()) { curlHosts.add(host); continue; }
       // a provider without tool support: ask again without tools once
       if ((r.status === 400 || r.status === 422) && withTools && /tool/i.test(t)) { delete body.tools; withTools = false; continue; }
-      lastErr = `the provider answered HTTP ${r.status}: ${t}`;
-      if (![408, 429, 500, 502, 503, 504].includes(r.status)) break;
+      if ((r.status === 400 || r.status === 422) && body.models && /models/i.test(t)) { delete body.models; continue; }
+      lastErr = `the provider answered HTTP ${r.status} (model ${body.model}): ${t}`;
+      if (![408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529].includes(r.status)) break;
+      if (!openrouter && which + 1 < models.length) { body.model = models[++which]; task.model = body.model; continue; }
       const ra = parseInt(r.headers.get('retry-after') || '0', 10);
       await sleep(Math.min(Math.max(ra * 1000, 3000 * (attempt + 1)), 60000));
       continue;
     }
+    if (which) { p.model = body.model; p.fallbackModels = models.filter((m) => m !== body.model); }   // the backup that answered leads from now on
     return await readStream(r, task);
   }
   throw new Error(lastErr || 'the provider did not answer');
@@ -466,7 +474,7 @@ const server = http.createServer(async (req, res) => {
         autoContinue: b.autoContinue !== false, maxContinues: Math.min(Math.max(parseInt(b.maxContinues || 4, 10) || 4, 0), MAX_CONTINUES_CAP),
         searchUrl: typeof b.searchUrl === 'string' ? b.searchUrl : '',
         sandboxTools: b.sandboxTools === true, activity: 'Starting',
-        provider: { baseUrl: p.baseUrl, apiKey: p.apiKey || '', model: p.model, headers: p.headers || {} },
+        provider: { baseUrl: p.baseUrl, apiKey: p.apiKey || '', model: p.model, headers: p.headers || {}, fallbackModels: Array.isArray(p.fallbackModels) ? p.fallbackModels.filter((m) => typeof m === 'string').slice(0, 3) : [] },
         system, messages: messages.filter((x) => x.role !== 'system'),
       };
       tasks.set(id, task); save(task);

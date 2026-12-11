@@ -85,6 +85,7 @@ object Gateway {
         putJsonArray("messages") { messages.forEach { (r, c) -> add(buildJsonObject { put("role", r); put("content", c) }) } }
         putJsonObject("provider") {
             put("baseUrl", p.baseUrl); put("apiKey", p.apiKey); put("model", model)
+            putJsonArray("fallbackModels") { Llm.fallbackModels(p, model).forEach { add(it) } }
             putJsonObject("headers") { p.headers.forEach { (k, v) -> put(k, v) } }
         }
         if (searchUrl.isNotBlank()) put("searchUrl", searchUrl)
@@ -185,7 +186,8 @@ object Gateway {
         val exVersion = if (ex.first == 200) versionOf(ex.second) else null
         if (exVersion == null) { lastInstallNote = "not an Aura sandbox: left alone"; return }
         val sandbox = CloudClient(url, "", login)
-        if (exVersion < 8) { onStatus("Updating the Aura server on your sandbox..."); sandbox.updateServerIfOld(onStatus) }
+        // an exec_server older than the app's own copy is updated first (it checks the version itself, once per app run)
+        sandbox.updateServerIfOld(onStatus)
         // a gateway in the middle of a task is not restarted; the next app run tries again
         if (have != null && ((gw.second?.get("running") as? JsonPrimitive)?.intOrNull ?: 0) > 0) { lastInstallNote = "gateway busy, update later"; return }
         onStatus(if (have == null) "Installing the Cloud Gateway on your sandbox..." else "Updating the Cloud Gateway on your sandbox (v$have to v$want)...")

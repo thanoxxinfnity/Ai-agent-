@@ -43,6 +43,16 @@ class GatewayOffloadUnitTest {
         assertEquals(full, GatewayTask("t", "completed", full, null, answer = "A", artifacts = listOf(GatewayArtifact("x", "code", "", "y"))).chatText())
     }
 
+    @Test fun backup_models_keep_a_free_chat_free_and_skip_the_main_model() {
+        val p = Provider("p", "P", "https://openrouter.ai/api/v1", "K", models = listOf("a:free", "b:free", "paid-x", "c:free", "d:free", "e:free"))
+        assertEquals(listOf("b:free", "c:free", "d:free"), com.aura.agent.net.Llm.fallbackModels(p, "a:free"))
+        assertEquals(listOf("a:free", "b:free", "c:free"), com.aura.agent.net.Llm.fallbackModels(p, "paid-x"))
+        val b = Gateway.body(listOf("user" to "hi"), p, "a:free", "", "")
+        assertEquals(3, b["provider"]!!.jsonObject["fallbackModels"]!!.jsonArray.size)
+        val spec = com.aura.agent.net.Llm.windowSpec(p, "a:free")!!
+        assertEquals("b:free", spec["fallbacks"]!!.jsonArray.first().jsonPrimitive.content)
+    }
+
     @Test fun the_body_asks_for_streaming_and_four_automatic_continuations() {
         val p = Provider("p", "P", "https://api.example.com/v1", "FAKE-KEY", models = listOf("m"))
         val b = Gateway.body(listOf("system" to "be Aura", "user" to "hi"), p, "m", "", "")
