@@ -15,7 +15,8 @@ class TerminalLink(val client: CloudClient, val dir: String, val keep: Boolean) 
 }
 
 class TaskGone : Exception("the sandbox does not know this task (it probably restarted)")
-class AgentPoll(val events: List<JsonObject>, val done: Boolean, val next: Int)
+/** [live] = what the sandbox's agent is doing right now ("Running npm test", "Planning the layout"); [unread] = messages it got too late to read */
+class AgentPoll(val events: List<JsonObject>, val done: Boolean, val next: Int, val live: String = "", val unread: List<String> = emptyList())
 
 class ExecResult(val exit: Int, val stdout: String, val stderr: String) {
     fun render(): String = buildString {
@@ -56,6 +57,16 @@ class CloudClient(private val base: String, private val pat: String, private val
     }
 
     /** The version the exec server reports on /health, or null when it cannot be read. */
+    /** How many agent tasks the sandbox is running now, or null when it does not say (an older server). */
+    suspend fun serverBusy(): Int? = withContext(Dispatchers.IO) {
+        runCatching {
+            client(15).newCall(req("/health").get().build()).execute().use { r ->
+                if (!r.isSuccessful) null
+                else (AppJsonLenient.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject)?.get("busy")?.jsonPrimitive?.intOrNull
+            }
+        }.getOrNull()
+    }
+
     suspend fun serverVersion(): Int? = withContext(Dispatchers.IO) {
         runCatching {
             client(15).newCall(req("/health").get().build()).execute().use { r ->
@@ -70,11 +81,13 @@ class CloudClient(private val base: String, private val pat: String, private val
      * the new one is put in its place and the server restarts itself (same file, folder, port and login settings), so a fix never
      * waits for the user to update it by hand. Tried once per address per app run. True when the sandbox now runs the new version.
      */
-    suspend fun updateServerIfOld(onStatus: suspend (String) -> Unit = {}): Boolean {
+    suspend fun updateServerIfOld(busyHere: Boolean = false, onStatus: suspend (String) -> Unit = {}): Boolean {
         val script = bundledScript?.invoke() ?: run { lastUpdateError = "no bundled script"; return false }
         val want = Regex("VERSION = \"(\\d+)\"").find(script)?.groupValues?.get(1)?.toIntOrNull() ?: run { lastUpdateError = "no version in bundled script"; return false }
         val have = serverVersion() ?: run { lastUpdateError = "the sandbox does not report a version"; return false }
         if (have >= want) { lastUpdateError = "up to date (have v$have, app has v$want)"; return false }
+        // a restart would cut off a task that is running there (it lives in the server's memory): the update waits for a quiet moment
+        if (busyHere || (serverBusy() ?: 0) > 0) { lastUpdateError = "the sandbox is busy with a task; updating later"; return false }
         if (!updateTried.add(base)) { lastUpdateError = "already tried for $base"; return false }
         onStatus("Updating the Aura server on your sandbox (v$have to v$want)...")
         return try {
@@ -128,7 +141,22 @@ class CloudClient(private val base: String, private val pat: String, private val
             val t = r.body?.string().orEmpty()
             if (!r.isSuccessful) throw LlmError("Cloud ${r.code}: ${t.take(300)}", r.code)
             val o = AppJsonLenient.parseToJsonElement(t).jsonObject
-            AgentPoll((o["events"] as? JsonArray).orEmpty().map { it.jsonObject }, o["done"]?.jsonPrimitive?.booleanOrNull == true, o["next"]?.jsonPrimitive?.intOrNull ?: after)
+            AgentPoll((o["events"] as? JsonArray).orEmpty().map { it.jsonObject }, o["done"]?.jsonPrimitive?.booleanOrNull == true, o["next"]?.jsonPrimitive?.intOrNull ?: after,
+                o["live"]?.jsonPrimitive?.contentOrNull.orEmpty(), (o["unread"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull })
+        }
+    }
+
+    /** Hands a message to a running task, which reads it after its current step. False when the task already ended. */
+    suspend fun agentSay(task: String, text: String): Boolean = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("task", task); put("text", text) }.toString().toRequestBody(Http.JSON)
+        client(20).newCall(req("/agent/say").post(body).build()).execute().use { r ->
+            if (r.code == 404) {
+                val t = r.body?.string().orEmpty()
+                if (t.contains("unknown task")) throw TaskGone() else throw LlmError("This sandbox runs an older Aura server that cannot take messages during a task.", 404)
+            }
+            val t = r.body?.string().orEmpty()
+            if (!r.isSuccessful) throw LlmError("Cloud ${r.code}: ${t.take(300)}", r.code)
+            (AppJsonLenient.parseToJsonElement(t) as? JsonObject)?.get("ok")?.jsonPrimitive?.booleanOrNull == true
         }
     }
 

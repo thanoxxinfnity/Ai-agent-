@@ -18,7 +18,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '5';
+const VERSION = '6';
 const PORT = parseInt(process.env.AURA_GATEWAY_PORT || '8790', 10);
 const HOST = process.env.AURA_GATEWAY_HOST || '127.0.0.1';
 const TOKEN = process.env.AURA_GATEWAY_TOKEN || '';
@@ -75,11 +75,14 @@ function cleanup() {
 /** Splits reasoning written inside <think> tags from the answer. */
 function splitThink(text) {
   let answer = '', think = '';
+  // a closing tag with no opening one: the reasoning began in an earlier step (or in the prompt), so what comes before it is reasoning
+  const close = /<\/(think|thinking)>/i.exec(text), open = /<(think|thinking)>/i.exec(text);
+  if (close && (!open || close.index < open.index)) { think = text.slice(0, close.index).trim(); text = text.slice(close.index + close[0].length); }
   const re = /<(think|thinking)>([\s\S]*?)(<\/\1>|$)/gi;
   let last = 0, m;
   while ((m = re.exec(text)) !== null) { answer += text.slice(last, m.index); think += (think ? '\n\n' : '') + m[2].trim(); last = m.index + m[0].length; }
   answer += text.slice(last);
-  return { answer: answer.trim(), think: think.trim() };
+  return { answer: answer.replace(/<\/?(think|thinking)>/gi, '').trim(), think: think.trim() };
 }
 
 /** The <artifact title=".." type=".." language=".."> blocks of an answer, and the answer text without them. */
@@ -479,6 +482,23 @@ function curlPost(url, headers, body) {
 }
 
 /** Reads an SSE (or plain JSON) answer: text, reasoning, tool calls and the finish reason. */
+/** What the model is working on right now, from what it writes: its newest bold heading, else its newest finished sentence (Gemini-style). */
+function headline(text, max = 70) {
+  const t = String(text || '').slice(-5000).replace(/<\/?think(ing)?>/gi, '\n');
+  const bold = [...t.matchAll(/\*\*([^*\n]{3,90}?)\*\*/g)];
+  let h = '';
+  if (bold.length) h = bold[bold.length - 1][1];
+  else {
+    const parts = t.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter((x) => x.length > 3);
+    if (!parts.length) return '';
+    const done = parts.length > 1 && !/[.!?:]$/.test(parts[parts.length - 1]) ? parts.slice(0, -1) : parts;
+    h = done[done.length - 1];
+  }
+  h = h.replace(/[`*_#>]+/g, '').trim().replace(/[.:,;]+$/, '');
+  if (h.length > max) h = h.slice(0, max).replace(/\s+\S*$/, '') + '...';
+  return h.charAt(0).toUpperCase() + h.slice(1);
+}
+
 async function readStream(r, task) {
   const ctype = r.headers.get('content-type') || '';
   const out = { content: '', reasoning: '', calls: [], finish: null };
@@ -489,6 +509,10 @@ async function readStream(r, task) {
     const d = ch.delta || ch.message || {};
     if (d.reasoning_content || d.reasoning) out.reasoning += d.reasoning_content || d.reasoning;
     if (d.content) { out.content += d.content; task.progress = out.content.length; }
+    // the live line the phone shows: what the model is thinking about now
+    const c = out.content, open = Math.max(c.lastIndexOf('<think>'), c.lastIndexOf('<thinking>')), close = Math.max(c.lastIndexOf('</think>'), c.lastIndexOf('</thinking>'));
+    const live = open > close ? headline(c.slice(open)) : (!c.trim() && out.reasoning ? headline(out.reasoning) : '');
+    if (live) task.activity = live;
     for (const tc of d.tool_calls || []) {
       const i = tc.index != null ? tc.index : slots.size;
       const s = slots.get(i) || { id: '', name: '', args: '' };

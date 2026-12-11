@@ -957,6 +957,57 @@ fun NotesDialog(vm: MainVM, onDismiss: () -> Unit) {
     )
 }
 
+// ------------------------------------------------------------------ work summary
+
+/**
+ * What the AI did in this chat, written by it when a task ends: the user's own record. The AI never reads it back, and keys, tokens
+ * and passwords are taken out before anything is kept.
+ */
+@Composable
+fun WorkSummaryDialog(vm: MainVM, onDismiss: () -> Unit) {
+    val chatId = vm.currentId.collectAsState().value
+    val all by vm.extras.workLog.collectAsState()
+    val entries = remember(all, chatId) { chatId?.let { vm.extras.workLogFor(it) }.orEmpty() }
+    var busy by remember { mutableStateOf(false) }
+    var note by remember { mutableStateOf("") }
+    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+    val fmt = remember { java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.ENGLISH) }
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = A.surface,
+        title = { Text("Work summary", fontFamily = FontFamily.Serif) },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(A.bg).padding(horizontal = 10.dp, vertical = 8.dp)) {
+                    AIcon(R.drawable.ic_key, tint = A.ok, size = 14.dp); Spacer(Modifier.width(8.dp))
+                    Text("For you only: the AI does not read this back, and keys, tokens and passwords are removed.", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp)
+                }
+                if (entries.isEmpty()) Text(if (chatId == null) "Send a message first." else "Nothing yet. When the AI finishes a task that changes or builds something, it writes what it did here.",
+                    color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("worklog-empty"))
+                entries.forEach { e ->
+                    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, A.border, RoundedCornerShape(14.dp)).padding(12.dp).testTag("worklog-entry")) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(fmt.format(java.util.Date(e.atMillis)) + if (e.source == "sandbox") "  ·  sandbox" else "", color = A.dim, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                            Text("Copy", color = A.accent, fontSize = 12.sp, modifier = Modifier.clip(CircleShape).clickable { clip.setText(androidx.compose.ui.text.AnnotatedString(e.text)); note = "Copied." }.padding(horizontal = 8.dp, vertical = 4.dp))
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Markdown(e.text)
+                    }
+                }
+                if (note.isNotBlank()) Text(note, color = A.dim, fontSize = 12.sp, modifier = Modifier.testTag("worklog-note"))
+            }
+        },
+        confirmButton = { TextButton(onDismiss, Modifier.testTag("worklog-done")) { Text("Done", color = A.accent) } },
+        dismissButton = {
+            Row {
+                if (entries.isNotEmpty()) TextButton({ chatId?.let { vm.extras.clearWorkLog(it) } }, Modifier.testTag("worklog-clear")) { Text("Clear", color = A.danger) }
+                if (chatId != null) TextButton({ busy = true; note = "Writing..."; vm.summarizeNow { ok -> busy = false; note = if (ok) "" else "Could not write a summary now (no model, or nothing to summarize)." } }, enabled = !busy, modifier = Modifier.testTag("worklog-now")) {
+                    Text(if (busy) "Writing..." else "Summarize now", color = A.dim)
+                }
+            }
+        },
+    )
+}
+
 // ------------------------------------------------------------------ token and cost ledger
 
 internal fun tokensText(n: Long): String = when { n >= 1_000_000 -> "%.2fM".format(n / 1_000_000.0); n >= 10_000 -> "${n / 1000}k"; n >= 1000 -> "%.1fk".format(n / 1000.0); else -> n.toString() }

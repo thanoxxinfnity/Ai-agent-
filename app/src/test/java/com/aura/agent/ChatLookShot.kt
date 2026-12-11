@@ -35,7 +35,7 @@ class ChatLookShot : UiBase() {
         }
         rule.runOnUiThread { vm().openChat(id) }
         settle(); Thread.sleep(500); settle()
-        assertTrue(rule.onAllNodesWithText("Ran 3 commands", substring = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onRoot(useUnmergedTree = true).printToString(), rule.onAllNodesWithText("Ran 3 commands", substring = true).fetchSemanticsNodes().isNotEmpty())
         rule.onAllNodesWithText("Ran 3 commands", substring = true)[0].performClick(); settle(); Thread.sleep(300); settle()
         var bmp: android.graphics.Bitmap? = null
         rule.runOnUiThread {
@@ -46,3 +46,50 @@ class ChatLookShot : UiBase() {
     }
 }
 
+/** The look of a sandbox task at work, saved to build/sandbox-look.png. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SandboxLookShot : UiBase() {
+    /** A sandbox task at work: the compacted-context card, a step, the live line with Stop, and a message queued for the running task. */
+    @Test fun a_sandbox_task_shows_what_it_is_doing() {
+        rule.mainClock.autoAdvance = false
+        fun settle() { repeat(20) { rule.mainClock.advanceTimeBy(100); org.robolectric.shadows.ShadowLooper.idleMainLooper() } }
+        settle()
+        rule.onNodeWithText("Skip for now").performClick(); settle()
+        val app = rule.activity.application as App
+        // the sandbox: still working, and says what it is doing
+        val sandbox = okhttp3.mockwebserver.MockWebServer().apply {
+            dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+                override fun dispatch(r: okhttp3.mockwebserver.RecordedRequest) = okhttp3.mockwebserver.MockResponse()
+                    .setBody("{\"events\":[],\"done\":false,\"next\":3,\"live\":\"Designing the tab bar layout\"}")
+            }
+            start()
+        }
+        app.extras.setSandboxUrl(sandbox.url("/").toString().trimEnd('/'))
+        app.extras.setWindowMode(true)
+        app.window.online = { true }; app.window.schedule = {}
+        val dao = app.db.dao(); val id = Ids.id(); var t = Ids.now()
+        runBlocking {
+            dao.upsertChat(ChatEntity(id, "Opera-style browser", t, t, titled = true))
+            dao.upsertMessage(MessageEntity(Ids.id(), id, "user", "Build a complete, ultra-fast browser", ++t, compacted = true))
+            dao.upsertMessage(MessageEntity(Ids.id(), id, "summary", "**Active files**: app/index.html, app/main.js\n**Pending**: tabs, dark mode", ++t, toolArgs = "{\"count\":38,\"before\":182000,\"after\":21000}"))
+            dao.upsertMessage(MessageEntity(Ids.id(), id, "user", "continue", ++t))
+            dao.upsertMessage(MessageEntity(Ids.id(), id, "assistant", "Let me check what survived.", ++t, thinking = "The sandbox restarted, so I should look at the folder first."))
+            dao.upsertMessage(MessageEntity(Ids.id(), id, "tool", "index.html main.js\n[exit 0]", ++t, toolName = "bash", toolArgs = """{"command":"ls ~/aura-work/browser"}"""))
+            dao.upsertMessage(MessageEntity(Ids.id(), id, "user", "also add a dark mode", ++t, toolName = com.aura.agent.agent.SandboxWindow.GIVEN))
+            dao.upsertMessage(MessageEntity(Ids.id(), id, "switch", "Designing the tab bar layout", ++t - 42_000, toolName = "window", toolCallId = "t1", toolArgs = "3"))
+        }
+        rule.runOnUiThread { vm().openChat(id) }
+        settle(); Thread.sleep(500); settle()
+        assertTrue(rule.onRoot(useUnmergedTree = true).printToString(), rule.onAllNodesWithTag("live-work").fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("Context compacted").fetchSemanticsNodes().isNotEmpty())
+        var bmp: android.graphics.Bitmap? = null
+        rule.runOnUiThread {
+            val v = rule.activity.window.decorView
+            bmp = android.graphics.Bitmap.createBitmap(v.width, v.height, android.graphics.Bitmap.Config.ARGB_8888).also { v.draw(android.graphics.Canvas(it)) }
+        }
+        java.io.File("build/sandbox-look.png").outputStream().use { bmp!!.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        sandbox.shutdown()
+    }
+}

@@ -25,7 +25,8 @@ class WindowTest {
         var n = 0
         val llm = MockWebServer()
         llm.dispatcher = object : Dispatcher() {
-            override fun dispatch(r: RecordedRequest): MockResponse = if (++n == 1) tool() else chat("<think>check the output</think>All done")
+            // the app names the chat with its own small request (no tools): that one is not part of the sandbox's run
+            override fun dispatch(r: RecordedRequest): MockResponse = if (!r.body.readUtf8().contains("\"tools\"")) chat("Echo test") else if (++n == 1) tool() else chat("<think>check the output</think>All done")
         }
         llm.start()
         val script = File("src/main/assets/cloud/exec_server.py").absolutePath
@@ -57,7 +58,7 @@ class WindowTest {
             assertTrue(msgs.any { it.role == "tool" && it.content.contains("hi-sandbox") })
             assertTrue(msgs.any { it.role == "assistant" && it.content == "All done" && it.thinking == "check the output" })
             assertNull(app.window.pending(id))
-            assertTrue("key reached sandbox", llm.takeRequest().getHeader("Authorization")!!.contains("k"))
+            assertTrue("key reached sandbox", generateSequence { llm.takeRequest(1, java.util.concurrent.TimeUnit.SECONDS) }.any { it.getHeader("Authorization")?.contains("k") == true })
             app.window.poll(id) // idempotent
         } finally { proc.destroy(); llm.shutdown() }
     } }

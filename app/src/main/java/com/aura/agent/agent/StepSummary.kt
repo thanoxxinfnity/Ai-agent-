@@ -59,3 +59,23 @@ object StepSummary {
         return parts.joinToString(", ").replaceFirstChar { it.uppercase() }
     }
 }
+
+/** The live "what it is doing" line, the way Gemini shows its thinking: a few words taken from what the model is writing right now. */
+object LiveStatus {
+    private val bold = Regex("""\*\*([^*\n]{3,90}?)\*\*""")
+    private val split = Regex("""(?<=[.!?])\s+|\n+""")
+
+    /** the newest bold heading the model wrote while reasoning, else its newest finished sentence; "" when there is nothing yet */
+    fun headline(text: String, max: Int = 70): String {
+        val t = text.takeLast(5000).replace(Regex("""</?think(?:ing)?>"""), "\n")
+        var h = bold.findAll(t).lastOrNull()?.groupValues?.get(1) ?: run {
+            val parts = t.split(split).map { it.trim() }.filter { it.length > 3 }
+            if (parts.isEmpty()) return ""
+            val done = if (parts.size > 1 && !Regex("""[.!?:]$""").containsMatchIn(parts.last())) parts.dropLast(1) else parts
+            done.last()
+        }
+        h = h.replace(Regex("""[`*_#>]+"""), "").trim().trimEnd('.', ':', ',', ';')
+        if (h.length > max) h = h.take(max).substringBeforeLast(' ') + "..."
+        return h.replaceFirstChar { it.uppercaseChar() }
+    }
+}

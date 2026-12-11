@@ -138,6 +138,8 @@ fun ChatHost(vm: MainVM) {
     // opening a chat asks the cloud at once for any answer it finished while the app was closed or offline
     LaunchedEffect(currentId) { if (currentId != null) runCatching { vm.cloudPoll() } }
     val running by vm.running.collectAsState()
+    // the sandbox (window mode) or the cloud gateway is working on this chat: the send button stops it, and typing queues a message
+    val remoteBusy = remember(messages) { messages.any { it.role == "switch" && (it.toolName == "gateway" || it.toolName == "window") } }
     val providers by vm.store.providers.collectAsState()
     val activeProvider by vm.store.activeProvider.collectAsState()
     val activeModel by vm.store.activeModel.collectAsState()
@@ -159,6 +161,7 @@ fun ChatHost(vm: MainVM) {
     var chatMenu by remember { mutableStateOf(false) }
     var voiceDialog by remember { mutableStateOf(false) }
     var notesDialog by remember { mutableStateOf(false) }
+    var workDialog by remember { mutableStateOf(false) }
     var usageDialog by remember { mutableStateOf(false) }
     var moveDialog by remember { mutableStateOf(false) }
     var contextDialog by remember { mutableStateOf(false) }
@@ -242,6 +245,8 @@ fun ChatHost(vm: MainVM) {
                             onClick = { chatMenu = false; vm.branchChat() })
                         DropdownMenuItem(text = { Text("Usage and cost") }, leadingIcon = { AIcon(R.drawable.ic_chip, size = 18.dp) }, modifier = Modifier.testTag("menu-usage"),
                             onClick = { chatMenu = false; usageDialog = true })
+                        DropdownMenuItem(text = { Text("Work summary") }, leadingIcon = { AIcon(R.drawable.ic_file, size = 18.dp) }, modifier = Modifier.testTag("menu-worklog"),
+                            onClick = { chatMenu = false; workDialog = true })
                         DropdownMenuItem(text = { Text("Handoff and decisions") }, leadingIcon = { AIcon(R.drawable.ic_file, size = 18.dp) }, modifier = Modifier.testTag("menu-notes"),
                             onClick = { chatMenu = false; notesDialog = true })
                         DropdownMenuItem(text = { Text("Voice for this chat") }, leadingIcon = { AIcon(R.drawable.ic_speaker, size = 18.dp) }, modifier = Modifier.testTag("menu-voice"),
@@ -298,12 +303,12 @@ fun ChatHost(vm: MainVM) {
             if (notice.isNotBlank()) Text(notice, color = A.accent, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp).clickable { vm.notice.value = "" }.testTag("notice"))
             if (attachMsg.isNotBlank()) Text(attachMsg, color = A.danger, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 20.dp).clickable { vm.attachMsg.value = "" })
             Composer(
-                value = input, onValue = { input = it }, running = running, modelLabel = modelLabel,
+                value = input, onValue = { input = it }, running = running || remoteBusy, modelLabel = modelLabel,
                 attachments = pending, onRemoveAttachment = vm::removePending,
                 onPickImages = { pickImages.launch("image/*") }, onPickFiles = { pickFiles.launch("*/*") },
                 mode = thinkMode, onMode = { vm.store.setThinkMode(it) }, plan = planOn, onPlan = { vm.setPlan(it) },
                 onModel = { picker = true },
-                onSend = { vm.send(input); input = "" }, onStop = vm::stop,
+                onSend = { vm.send(input); input = "" }, onStop = { if (remoteBusy && !running) vm.cloudStopWaiting() else vm.stop() },
                 micState = dState, partial = dPartial,
                 onMic = {
                     val has = androidx.core.content.ContextCompat.checkSelfPermission(appCtxMic, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -318,6 +323,7 @@ fun ChatHost(vm: MainVM) {
     if (foldersSheet) FoldersSheet(vm) { foldersSheet = false }
     if (voiceDialog) ChatVoiceDialog(vm) { voiceDialog = false }
     if (notesDialog) NotesDialog(vm) { notesDialog = false }
+    if (workDialog) WorkSummaryDialog(vm) { workDialog = false }
     if (usageDialog) UsageDialog(vm) { usageDialog = false }
     if (contextDialog) ContextDialog(vm) { contextDialog = false }
     if (moveDialog) MoveToProjectDialog(vm, { projectDialog = com.aura.agent.data.ProjectInfo("", "") }) { moveDialog = false }
@@ -398,7 +404,10 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (running) item(key = "thinking") { Thinking(status) }
+        if (running) item(key = "thinking") {
+            val headline = remember(thinkLiveState.value) { thinkLiveState.value.values.lastOrNull()?.text?.let { com.aura.agent.agent.LiveStatus.headline(it) }.orEmpty() }
+            Thinking(if (status == "Thinking" && headline.isNotBlank()) headline else status)
+        }
         // messages typed while the agent works: shown at once, read by the agent at the next safe point
         val waiting = queuedNow[vm.currentId.value].orEmpty()
         if (waiting.isNotEmpty()) item(key = "queued") {
@@ -441,12 +450,21 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
 @Composable
 private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, thinkLive: State<Map<String, com.aura.agent.agent.AgentRunner.ThinkLive>>, restoreCount: Int?, onRestore: () -> Unit, voice: State<com.aura.agent.agent.VoiceState>, onShare: (Attachment) -> Unit, onSave: (Attachment) -> Unit, onPreview: (Attachment) -> Unit, onEdit: (Attachment) -> Unit, showActions: Boolean = true, suggestOk: Boolean = false, onSuggest: (String) -> Unit = {}, onStop: () -> Unit = {}, onSpeak: () -> Unit) {
     when (m.role) {
-        "user" -> UserBubble(m.content, remember(m.attachments) { Attachments.parse(m.attachments) })
+        "user" -> if (m.toolName == com.aura.agent.agent.SandboxWindow.QUEUED || m.toolName == com.aura.agent.agent.SandboxWindow.GIVEN) {
+            Column(Modifier.fillMaxWidth().alpha(0.65f).testTag("queued"), horizontalAlignment = Alignment.End) {
+                UserBubble(m.content, remember(m.attachments) { Attachments.parse(m.attachments) })
+                Text(if (m.toolName == com.aura.agent.agent.SandboxWindow.GIVEN) "Queued: the AI reads it after the current step" else "Queued: sent when the current task ends",
+                    color = A.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp, end = 6.dp))
+            }
+        } else UserBubble(m.content, remember(m.attachments) { Attachments.parse(m.attachments) })
         "assistant" -> {
             val streaming = live.value[m.id]
-            val text = streaming ?: m.content
             val tl = thinkLive.value[m.id]
-            val thought = tl?.text ?: m.thinking.orEmpty()
+            // a reply whose reasoning tags were split across steps (an old message, or one streaming now): the reasoning goes to the
+            // card and no stray <think> or </think> ever shows in the answer
+            val raw = streaming ?: m.content
+            val (text, tagThought) = remember(raw) { if (m.isError) raw to null else com.aura.agent.net.ThinkSplit.whole(raw) }
+            val thought = listOfNotNull((tl?.text ?: m.thinking)?.ifBlank { null }, tagThought).joinToString("\n\n")
             if (text.isBlank() && thought.isBlank() && tl == null) return
             // one Column so the card always sits above the answer (a lazy item with several children is laid out in reverse in this reversed list)
             Column(Modifier.fillMaxWidth()) {
@@ -456,8 +474,8 @@ private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, thin
             }
         }
         "note" -> {}
-        "switch" -> if (m.toolName == "gateway") CloudWaitRow(m.content, onStop) else Text(m.content, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
-        "summary" -> SummaryRow(m.content)
+        "switch" -> if (m.toolName == "gateway" || m.toolName == "window") LiveWorkRow(m.content, m.createdAt, onStop) else Text(m.content, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
+        "summary" -> SummaryRow(m)
         else -> if (m.toolName == "suggest_actions") { if (suggestOk) SuggestedActions(m, onSuggest) } else ToolStep(m, live, onShare, onSave, onPreview, onEdit)
     }
 }
@@ -498,6 +516,40 @@ private fun ThinkingCard(text: String, startedAt: Long?, doneMs: Long, answering
     Spacer(Modifier.height(4.dp))
 }
 
+/**
+ * A task running in the sandbox or the cloud, shown the way Gemini shows its thinking: a turning spark and one line that says what
+ * the AI is doing right now ("Planning the file layout", "Running npm test"), which glides to the next line as the work moves on,
+ * the time it has been going, and Stop. Waiting for signal is a quiet cloud instead of the spark.
+ */
+@Composable
+private fun LiveWorkRow(text: String, since: Long, onStop: () -> Unit) {
+    val waiting = text.startsWith("Waiting for signal") || text.startsWith("Sending")
+    val t = rememberInfiniteTransition(label = "live")
+    val angle by t.animateFloat(0f, 360f, infiniteRepeatable(tween(2800, easing = LinearEasing)), label = "a")
+    val pulse by t.animateFloat(0.85f, 1.1f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "p")
+    val sweep by t.animateFloat(-1f, 2f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "s")
+    var secs by remember { mutableStateOf(0L) }
+    LaunchedEffect(since) { while (true) { secs = ((System.currentTimeMillis() - since) / 1000).coerceAtLeast(0); kotlinx.coroutines.delay(1000) } }
+    val dim = A.dim; val bright = A.text
+    val brush = Brush.linearGradient(listOf(dim, bright, dim), start = Offset(sweep * 320f, 0f), end = Offset(sweep * 320f + 260f, 40f))
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp).testTag("live-work"), verticalAlignment = Alignment.CenterVertically) {
+        if (waiting) AIcon(R.drawable.ic_cloud, tint = A.dim, size = 18.dp)
+        else AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 20.dp, modifier = Modifier.graphicsLayer { rotationZ = angle; scaleX = pulse; scaleY = pulse })
+        Spacer(Modifier.width(10.dp))
+        AnimatedContent(
+            targetState = text.removeSuffix("..."), modifier = Modifier.weight(1f),
+            transitionSpec = { (fadeIn(tween(260)) + slideInVertically(tween(260)) { it / 2 }) togetherWith (fadeOut(tween(180)) + slideOutVertically(tween(180)) { -it / 2 }) },
+            label = "status",
+        ) { line ->
+            Text(line, style = if (waiting) androidx.compose.ui.text.TextStyle(color = A.dim, fontSize = 14.sp) else androidx.compose.ui.text.TextStyle(brush = brush, fontSize = 14.sp),
+                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("live-status"))
+        }
+        if (secs >= 3) Text(if (secs < 60) "${secs}s" else "${secs / 60}m ${secs % 60}s", color = A.dim, fontSize = 11.sp, modifier = Modifier.padding(start = 6.dp))
+        Spacer(Modifier.width(4.dp))
+        Text("Stop", color = A.text, fontSize = 12.sp, modifier = Modifier.clip(CircleShape).border(1.dp, A.border, CircleShape).clickable(onClick = onStop).padding(horizontal = 12.dp, vertical = 5.dp).testTag("cloud-stop"))
+    }
+}
+
 /** The cloud is working on the answer (or waiting for the phone's network): one thin line with a small floating cloud, not an error. */
 @Composable
 private fun CloudWaitRow(text: String, onStop: () -> Unit) {
@@ -532,18 +584,45 @@ private fun SuggestedActions(m: MessageEntity, onTap: (String) -> Unit) {
     }
 }
 
+/**
+ * Context compaction, shown like a professional tool would: a quiet card that says the earlier part of the chat was condensed, how
+ * many messages went into it and how much room it freed (with a small before/after bar), and opens to the summary the AI now works from.
+ */
 @Composable
-private fun SummaryRow(text: String) {
+private fun SummaryRow(m: MessageEntity) {
     var open by remember { mutableStateOf(false) }
-    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).clickable { open = !open }.padding(vertical = 6.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
-            Box(Modifier.weight(1f).height(1.dp).background(A.border))
-            Text("  Earlier steps compacted to save context  ", color = A.dim, fontSize = 12.sp)
-            AIcon(if (open) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right, tint = A.dim, size = 14.dp)
-            Text("  ", fontSize = 12.sp)
-            Box(Modifier.weight(1f).height(1.dp).background(A.border))
+    val meta = remember(m.toolArgs) { runCatching { com.aura.agent.net.AppJsonLenient.parseToJsonElement(m.toolArgs.orEmpty()) as? kotlinx.serialization.json.JsonObject }.getOrNull() }
+    fun n(k: String) = (meta?.get(k) as? kotlinx.serialization.json.JsonPrimitive)?.content?.toIntOrNull() ?: 0
+    val count = n("count"); val before = n("before"); val after = n("after")
+    val shape = RoundedCornerShape(14.dp)
+    Column(Modifier.fillMaxWidth().clip(shape).border(1.dp, A.border, shape).clickable { open = !open }.padding(horizontal = 14.dp, vertical = 11.dp).testTag("compact-card")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).background(A.accent.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+                AIcon(R.drawable.ic_chip, tint = A.accent, size = 16.dp)
+            }
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Context compacted", color = A.text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                val detail = buildList {
+                    if (count > 0) add("$count earlier messages summarized")
+                    if (before > 0 && after in 1 until before) add("~${com.aura.agent.agent.ContextMeter.format(before)} → ~${com.aura.agent.agent.ContextMeter.format(after)} tokens")
+                }.joinToString(" · ").ifBlank { "Earlier messages were summarized to free up context" }
+                Text(detail, color = A.dim, fontSize = 11.sp, lineHeight = 15.sp)
+            }
+            val turn by animateFloatAsState(if (open) 90f else 0f, label = "chev")
+            AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 16.dp, modifier = Modifier.graphicsLayer { rotationZ = turn })
         }
-        if (open) Text(text, color = A.dim, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 8.dp))
+        if (before > 0 && after in 1 until before) {
+            Box(Modifier.padding(top = 9.dp).fillMaxWidth().height(4.dp).clip(RoundedCornerShape(2.dp)).background(A.border)) {
+                Box(Modifier.fillMaxWidth((after.toFloat() / before).coerceIn(0.03f, 1f)).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(A.accent))
+            }
+        }
+        AnimatedVisibility(open) {
+            Column(Modifier.padding(top = 10.dp)) {
+                Text("What the AI keeps from earlier", color = A.dim, fontSize = 11.sp, modifier = Modifier.padding(bottom = 4.dp))
+                Markdown(m.content)
+            }
+        }
     }
 }
 

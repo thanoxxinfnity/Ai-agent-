@@ -300,6 +300,9 @@ class AgentRunner(private val app: App) {
             val text = Handoff.draft(msgs, st.turnId, error, st.verified, st.verifyFailures, app.extras.planOn(chatId))
             val key = Handoff.keyFor(app, chat.repo, chatId)
             app.extras.setHandoff(key, text)
+            // a run that did real work also gets an AI-written entry on the chat's Work summary page
+            val turn = msgs.dropWhile { it.id != st.turnId }
+            if (error == null && WorkSummary.worthIt(turn)) app.background { runCatching { writeWorkSummary(chatId, st.turnId) } }
             // the note also goes into the searchable memory, so a later chat that mentions the same things can find this session
             if (error == null) runCatching {
                 app.memoryStore.upsert("ep:$key:${System.currentTimeMillis() / 60000}", MemoryStore.EPISODE, text)
@@ -466,8 +469,9 @@ class AgentRunner(private val app: App) {
         val known = (Tools.defs.map { it.name } + app.mcp.defs().map { it.name }).toSet()
         val recovered = if (streamed.isEmpty()) Persist.textCalls(sb.toString(), known) else null
         val calls = recovered ?: streamed
-        val text = if (recovered != null) "" else sb.toString()
-        val thought = tsb.toString().trim()
+        // a closing think tag with no opening one (the reasoning began in an earlier step) moves what came before it into the reasoning
+        val (text, tagThought) = if (recovered != null) "" to null else com.aura.agent.net.ThinkSplit.whole(sb.toString()).let { (a, t) -> if (t == null) sb.toString() to null else a to t }
+        val thought = listOfNotNull(tsb.toString().trim().ifBlank { null }, tagThought).joinToString("\n\n")
         val thinkMs = if (tStart > 0L) ((if (tEnd > 0L) tEnd else System.currentTimeMillis()) - tStart) else 0L
         val row = placeholder.copy(
             content = text, toolCalls = if (calls.isEmpty()) null else callsJson(calls),
@@ -549,8 +553,13 @@ class AgentRunner(private val app: App) {
             }
             sb.toString().trim()
         }.getOrDefault("").ifBlank { Compact.fallbackSummary(transcript.lines().filter { it.startsWith("USER") || it.startsWith("ASSISTANT") }) }
-        dao.upsertMessage(MessageEntity(Ids.id(), chatId, "summary", summary, old.last().createdAt))
+        // the record of what was folded: how many messages and how much context before and after, for the "Context compacted" card
+        val before = Tokens.estimate(contextChars(active))
+        val row = MessageEntity(Ids.id(), chatId, "summary", summary, old.last().createdAt)
+        dao.upsertMessage(row)
         dao.markCompacted(old.map { it.id })
+        val after = Tokens.estimate(contextChars(dao.messagesOnce(chatId).filter { !it.compacted }))
+        dao.upsertMessage(row.copy(toolArgs = buildJsonObject { put("count", old.count { it.role != "switch" }); put("before", before); put("after", after) }.toString()))
         status.value = "Thinking"
     }
 
@@ -651,7 +660,24 @@ class AgentRunner(private val app: App) {
         return LlmMsg("user", sb.toString(), images = images)
     }
 
-    private suspend fun makeTitle(chatId: String) {
+    /** One small request that writes this chat's work log entry (from [fromId], the user message a run started with, or the whole chat). */
+    suspend fun writeWorkSummary(chatId: String, fromId: String? = null): Boolean {
+        val all = dao.messagesOnce(chatId).filter { it.role != "switch" }
+        val part = fromId?.let { id -> all.dropWhile { it.id != id } }?.ifEmpty { null } ?: all.takeLast(240)
+        val transcript = WorkSummary.transcript(part)
+        if (transcript.isBlank()) return false
+        if (store.current() == null && !(store.autoMode.value && store.candidates().isNotEmpty())) return false
+        val sb = StringBuilder()
+        runCatching {
+            withTimeout(90_000) { LlmRouter.stream(store, WorkSummary.SYSTEM, listOf(LlmMsg("user", transcript + "\n\n" + WorkSummary.PROMPT)), emptyList(), terminalHooks(chatId, afterRun = true)) { sb.append(it) } }
+        }
+        val text = ThinkSplit.whole(sb.toString()).first.trim()
+        if (text.isBlank()) return false
+        app.extras.addWorkLog(chatId, text, "phone")
+        return true
+    }
+
+    suspend fun makeTitle(chatId: String) {
         val msgs = dao.messagesOnce(chatId)
         val userMsgs = msgs.filter { it.role == "user" }
         val users = userMsgs.map { it.content }.filter { it.isNotBlank() }

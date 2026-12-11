@@ -81,6 +81,16 @@ object SecretScan {
         return out
     }
 
+    private val credentialAssign = Regex("""(?i)\b(api[_\-]?key|secret|token|password|passwd|pwd|bearer|authorization)\b(["']?\s*[:=]\s*["']?)([^\s"',;]{8,})""")
+
+    /** The text with every secret replaced by [hidden]: known key shapes, and any value written as password=..., token: ... and so on. */
+    fun redact(text: String): String {
+        var out = text
+        for (f in extract(text)) out = out.replace(f.value, "[hidden]")
+        out = credentialAssign.replace(out) { m -> if (m.groupValues[3] == "[hidden]") m.value else m.groupValues[1] + m.groupValues[2] + "[hidden]" }
+        return Regex("""(https?://)[^/\s:@]+:[^/\s@]+@""").replace(out) { it.groupValues[1] + "[hidden]@" }
+    }
+
     /** A refusal message for a set of files about to be pushed, or null when they are clean. */
     fun check(files: Map<String, String>): String? {
         for ((path, content) in files) {

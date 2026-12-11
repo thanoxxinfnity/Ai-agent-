@@ -17,8 +17,13 @@ import java.util.concurrent.ConcurrentHashMap
  * Window mode: the user's own sandbox is the server and this phone is only a window onto it. A message is sent to the sandbox as a task;
  * the sandbox runs the whole agent loop (model calls, commands, files) and keeps going whatever the phone's signal does. The phone asks
  * for new events (every 2 seconds while the chat is open, and by WorkManager when the network is back) and shows them as chat messages.
- * The waiting state is a status row (role "switch", tool name "window", tool call id = the sandbox task id, tool args = how many events were read).
+ * The waiting state is a status row (role "switch", tool name "window", tool call id = the sandbox task id, tool args = how many events were read);
+ * its text is what the sandbox is doing right now ("Running npm test", "Planning the layout"), so the user always sees progress.
  * Every message made from an event has a fixed id, so reading the same events twice never duplicates anything.
+ *
+ * Messages typed while the sandbox works are queued (a user message with tool name [QUEUED]) and handed to the running task, which reads
+ * them after its current step ([GIVEN] until it does). A task the sandbox lost (it restarted) is started again by itself with what was
+ * already done, so the work goes on without the user sending anything.
  */
 class SandboxWindow(private val app: App) {
     private val dao get() = app.db.dao()
@@ -34,8 +39,14 @@ class SandboxWindow(private val app: App) {
     private fun client(): CloudClient =
         CloudClient(app.extras.sandboxUrl.value, "", app.extras.sandboxUser.value.takeIf { it.isNotBlank() }?.let { it to app.extras.sandboxPass.value })
 
+    /** status rows the user stopped: a poll that was already on its way must not bring them back */
+    private val stopped = ConcurrentHashMap.newKeySet<String>()
+    /** how often each status row was started again after the sandbox lost its task */
+    private val resumes = ConcurrentHashMap<String, Int>()
+
     private suspend fun setStatus(m: MessageEntity, text: String, taskId: String? = m.toolCallId, cursor: String? = m.toolArgs, at: Long = m.createdAt): MessageEntity {
         val n = m.copy(content = text, toolCallId = taskId, toolArgs = cursor, createdAt = at)
+        if (m.id in stopped) return n
         dao.upsertMessage(n); return n
     }
 
@@ -43,17 +54,39 @@ class SandboxWindow(private val app: App) {
     suspend fun submit(chatId: String) {
         val row = MessageEntity(Ids.id(), chatId, "switch", SENDING, Ids.now() + 1, toolName = WINDOW, toolArgs = "0")
         dao.upsertMessage(row)
+        nameChat(chatId)
         send(row)
     }
 
-    private suspend fun send(row: MessageEntity) {
+    /**
+     * A message typed while the sandbox is working: it shows at once as queued, and the running task gets it after its current step.
+     * If the task already ended, it is sent as the next task once the current one is delivered.
+     */
+    suspend fun enqueue(chatId: String, text: String, attachments: String?) {
+        val msg = MessageEntity(Ids.id(), chatId, "user", text, Ids.now(), attachments = attachments, toolName = QUEUED)
+        dao.upsertMessage(msg)
+        dao.touch(chatId, Ids.now())
+        val id = pending(chatId)?.toolCallId ?: return   // not sent yet: the message goes with the task when it is sent
+        if (!online()) return
+        // marked as handed over first: the task can read it (and say so) before this call even returns
+        dao.upsertMessage(msg.copy(toolName = GIVEN))
+        val ok = try { client().agentSay(id, text) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
+        if (!ok) dao.message(msg.id)?.takeIf { it.toolName == GIVEN }?.let { dao.upsertMessage(it.copy(toolName = QUEUED)) }   // sent with the next task
+    }
+
+    private suspend fun send(row: MessageEntity, resume: Boolean = false) {
         if (!online()) { setStatus(row, WAITING); schedule(); return }
-        val body = buildBody(row.chatId) ?: return fail(row, "Window mode needs a model from an OpenAI-style provider (one that answers /chat/completions). Pick one in Settings, or switch window mode off.")
+        val included = dao.messagesOnce(row.chatId).filter { it.role == "user" && (it.toolName == QUEUED || it.toolName == GIVEN) }
+        val body = buildBody(row.chatId, resume) ?: return fail(row, "Window mode needs a model from an OpenAI-style provider (one that answers /chat/completions). Pick one in Settings, or switch window mode off.")
         try {
-            // an older server on the sandbox is brought up to the app's version first, so new fixes reach it without the user doing anything
-            client().updateServerIfOld { setStatus(row, it) }
+            // an older server on the sandbox is brought up to the app's version first, so new fixes reach it without the user doing
+            // anything; never while another chat's task runs there, because a restart would cut it off
+            val busyHere = dao.windowPending().any { it.id != row.id && it.toolCallId != null }
+            client().updateServerIfOld(busyHere) { setStatus(row, it) }
             val id = client().agentStart(body)
-            setStatus(row, WORKING, id, "0")
+            setStatus(row, if (resume) RESUMED else WORKING, id, "0")
+            // every queued message that was in the conversation went with this task
+            for (m in included) dao.upsertMessage(m.copy(toolName = null))
         } catch (e: IOException) {
             setStatus(row, WAITING); schedule()
         } catch (e: LlmError) {
@@ -64,14 +97,13 @@ class SandboxWindow(private val app: App) {
         }
     }
 
-    private suspend fun buildBody(chatId: String): JsonObject? {
+    private suspend fun buildBody(chatId: String, resume: Boolean): JsonObject? {
         val (p, model) = app.store.current() ?: return null
         val spec = Llm.windowSpec(p, model) ?: return null
-        val chat = dao.messagesOnce(chatId).filter { !it.compacted && it.content.isNotBlank() && (it.role == "user" || it.role == "assistant") && it.toolCalls == null }.takeLast(40)
         return buildJsonObject {
             put("spec", spec)
             put("system", app.runner.windowPrompt())
-            putJsonArray("messages") { for (m in chat) add(buildJsonObject { put("role", m.role); put("content", m.content) }) }
+            put("messages", history(dao.messagesOnce(chatId), resume))
         }
     }
 
@@ -83,7 +115,7 @@ class SandboxWindow(private val app: App) {
     private suspend fun pollOnce(chatId: String): Boolean {
         val row = pending(chatId) ?: return true
         val id = row.toolCallId
-        if (id == null) { send(row); return pending(chatId) == null }
+        if (id == null) { send(row, resume = (resumes[row.id] ?: 0) > 0); return pending(chatId) == null }
         if (!app.extras.sandboxUrl.value.isNotBlank()) { fail(row, "The sandbox address was removed, so the work cannot be read."); return true }
         if (!online()) { if (row.content != WAITING) setStatus(row, WAITING); return false }
         val cursor = row.toolArgs?.toIntOrNull() ?: 0
@@ -92,10 +124,16 @@ class SandboxWindow(private val app: App) {
         } catch (e: IOException) {
             if (row.content != WAITING) setStatus(row, WAITING); schedule(); return false
         } catch (e: TaskGone) {
-            fail(row, "The sandbox lost this task (it probably restarted). Send the message again."); return true
+            // the sandbox restarted and forgot the task: start it again with what was already done (files it wrote are still there)
+            val n = (resumes[row.id] ?: 0) + 1
+            if (n > MAX_RESUMES) { fail(row, "The sandbox lost this task $MAX_RESUMES times in a row (it keeps restarting). Check that it is running, then send \"continue\"."); return true }
+            resumes[row.id] = n
+            send(setStatus(row, RESTARTED, null, "0"), resume = true)
+            return pending(chatId) == null
         } catch (e: LlmError) {
             fail(row, e.message ?: "The sandbox could not be asked."); return true
         }
+        if (row.id in stopped) return true
         var t = maxOf(Ids.now(), row.createdAt)
         var failedText: String? = null
         for (ev in p.events) {
@@ -103,11 +141,10 @@ class SandboxWindow(private val app: App) {
             fun s(k: String) = ev[k]?.jsonPrimitive?.contentOrNull.orEmpty()
             when (s("t")) {
                 "text" -> {
-                    // reasoning the model wrote inside think tags goes to the thinking row, the answer stays clean
-                    val ans = StringBuilder(); val th = StringBuilder()
-                    com.aura.agent.net.ThinkSplit({ ans.append(it) }, { th.append(it) }).also { it.feed(s("d")); it.finish() }
-                    val shown = ans.toString().trim()
-                    val thought = th.toString().trim().ifBlank { null }
+                    // reasoning (sent apart by the provider, or inside think tags, even tags split across steps) goes to the thinking
+                    // card, the answer stays clean
+                    val (shown, tagThought) = com.aura.agent.net.ThinkSplit.whole(s("d"))
+                    val thought = listOfNotNull(s("think").trim().ifBlank { null }, tagThought).joinToString("\n\n").ifBlank { null }
                     if (shown.isNotBlank() || thought != null) dao.upsertMessage(MessageEntity("w-$id-$i", chatId, "assistant", shown, ++t, thinking = thought))
                 }
                 "tool" -> {
@@ -119,10 +156,18 @@ class SandboxWindow(private val app: App) {
                     val call = dao.messagesOnce(chatId).lastOrNull { it.role == "tool" && it.toolCallId == s("id") }
                     if (call != null) dao.upsertMessage(call.copy(content = s("d"), isError = ev["err"]?.jsonPrimitive?.booleanOrNull == true))
                 }
+                "heard" -> {
+                    // the task read a message the user typed while it worked: it is no longer waiting
+                    val heard = s("d")
+                    dao.messagesOnce(chatId).firstOrNull { it.role == "user" && (it.toolName == GIVEN || it.toolName == QUEUED) && it.content.take(200) == heard }
+                        ?.let { dao.upsertMessage(it.copy(toolName = null)) }
+                }
+                "summary" -> app.extras.addWorkLog(chatId, s("d"))
                 "error" -> failedText = s("d")
             }
         }
-        val after = setStatus(row, WORKING, id, p.next.toString(), at = t + 1)
+        val live = p.live.trim().ifBlank { WORKING }
+        val after = setStatus(row, live, id, p.next.toString(), at = t + 1)
         if (p.done) { deliver(after, id, failedText); return true }
         return false
     }
@@ -132,11 +177,20 @@ class SandboxWindow(private val app: App) {
         return dao.windowPending().isNotEmpty()
     }
 
-    /** Stop waiting for this chat: the sandbox is told to stop the task and forget it. */
+    /**
+     * Stop: the chat stops waiting at once, whatever the network does; the sandbox is then told to stop the task (it ends the model
+     * request or command it is running right away) and to forget it. Queued messages stay in the chat as normal messages.
+     */
     suspend fun cancel(chatId: String) {
         val row = pending(chatId) ?: return
-        row.toolCallId?.let { id -> runCatching { client().agentCancel(id); client().agentDelete(id) } }
+        stopped += row.id
         dao.deleteMessage(row.id)
+        for (m in dao.messagesOnce(chatId)) if (m.role == "user" && (m.toolName == QUEUED || m.toolName == GIVEN)) dao.upsertMessage(m.copy(toolName = null))
+        dao.upsertMessage(MessageEntity(Ids.id(), chatId, "assistant", "Stopped.", Ids.now(), isError = true))
+        row.toolCallId?.let { id ->
+            runCatching { kotlinx.coroutines.withTimeout(20_000) { client().agentCancel(id) } }
+            runCatching { kotlinx.coroutines.withTimeout(20_000) { client().agentDelete(id) } }
+        }
     }
 
     private suspend fun fail(row: MessageEntity, text: String) {
@@ -149,14 +203,25 @@ class SandboxWindow(private val app: App) {
     private suspend fun deliver(row: MessageEntity, taskId: String, error: String?) {
         if (error != null) dao.upsertMessage(MessageEntity("w-$taskId-end", row.chatId, "assistant", error, row.createdAt + 1, isError = true))
         dao.deleteMessage(row.id)
+        resumes.remove(row.id)
         dao.touch(row.chatId, Ids.now())
         runCatching { client().agentDelete(taskId) }
+        nameChat(row.chatId)
+        // messages that came too late for this task are the next task (unless the user stopped it)
+        val waiting = dao.messagesOnce(row.chatId).filter { it.role == "user" && (it.toolName == QUEUED || it.toolName == GIVEN) }
+        if (waiting.isNotEmpty() && error != STOPPED) { submit(row.chatId); return }
+        for (m in waiting) dao.upsertMessage(m.copy(toolName = null))
         val chat = dao.chat(row.chatId)
-        if (chat != null && !chat.titled) {
-            val users = dao.messagesOnce(row.chatId).filter { it.role == "user" }.map { it.content }.filter { it.isNotBlank() }
-            if (!TitleMaker.onlySmallTalk(users)) dao.setTitle(row.chatId, TitleMaker.fallback(users), true)
-        }
         if (!app.foreground && error == null) app.cloud.notifyDone(chat?.title ?: "Aura")
+    }
+
+    /** A chat still named after the first words of its prompt gets a real title, the way the phone's own runs name chats. */
+    private suspend fun nameChat(chatId: String) {
+        val chat = dao.chat(chatId) ?: return
+        val users = dao.messagesOnce(chatId).filter { it.role == "user" }.map { it.content }.filter { it.isNotBlank() }
+        if (TitleMaker.onlySmallTalk(users)) return
+        if (chat.titled && chat.title != TitleMaker.fallback(users) && chat.title != "New chat") return
+        app.background { runCatching { app.runner.makeTitle(chatId) } }
     }
 
     companion object {
@@ -164,5 +229,43 @@ class SandboxWindow(private val app: App) {
         const val SENDING = "Sending to your sandbox..."
         const val WAITING = "Waiting for signal..."
         const val WORKING = "Working in your sandbox..."
+        const val RESTARTED = "The sandbox restarted. Picking up where it stopped..."
+        const val RESUMED = "Picking up where it stopped..."
+        const val STOPPED = "Stopped."
+        /** a user message waiting to be handed to the sandbox, and one handed over but not read yet */
+        const val QUEUED = "queued"
+        const val GIVEN = "given"
+        const val MAX_RESUMES = 3
+        private const val STEP_CHARS = 9000
+
+        /**
+         * The conversation for the sandbox: the user's messages and the answers, plus the steps already taken (commands, files and
+         * their results, shortened), so "continue" or a restarted task goes on from where it was instead of starting over.
+         */
+        fun history(all: List<MessageEntity>, resume: Boolean): JsonArray {
+            val msgs = all.filter { !it.compacted && it.role in setOf("user", "assistant", "tool") }.takeLast(160)
+            val out = ArrayList<Pair<String, String>>()
+            val steps = StringBuilder()
+            fun flush() {
+                if (steps.isBlank()) return
+                out += "assistant" to ("Steps I already took (results shortened):\n" + steps.toString().let { if (it.length > STEP_CHARS) "...\n" + it.takeLast(STEP_CHARS) else it }.trim())
+                steps.clear()
+            }
+            for (m in msgs) when {
+                m.role == "tool" -> {
+                    val res = m.content.trim().replace(Regex("\\s+"), " ").let { if (it.length > 300) it.take(300) + "..." else it }
+                    steps.append("- ").append(m.toolName).append(' ').append(m.toolArgs.orEmpty().take(240)).append(if (m.isError) " -> FAILED: " else " -> ").append(res.ifBlank { "(no result)" }).append('\n')
+                }
+                m.role == "assistant" && m.toolCalls != null -> if (m.content.isNotBlank()) steps.append("(note) ").append(m.content.take(300)).append('\n')
+                m.role == "assistant" && (m.isError || m.content.isBlank()) -> {}
+                else -> { flush(); out += m.role to m.content }
+            }
+            flush()
+            if (resume) out += "user" to "The sandbox restarted and your previous run was cut off in the middle. The files you wrote are still on disk. " +
+                "Continue the same task from where it stopped (check the current state first if you are unsure); do not start over."
+            // the model must answer a user message last: an assistant message at the end means the run was cut; ask it to go on
+            if (out.lastOrNull()?.first == "assistant") out += "user" to "Continue."
+            return buildJsonArray { out.takeLast(60).forEach { (r, c) -> add(buildJsonObject { put("role", r); put("content", c) }) } }
+        }
     }
 }

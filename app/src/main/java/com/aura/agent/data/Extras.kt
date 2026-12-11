@@ -34,6 +34,10 @@ data class ScheduledCheck(val id: String, val chatId: String, val atMillis: Long
 @Serializable
 data class HandoffNote(val key: String, val text: String, val atMillis: Long)
 
+/** What the AI did in a chat, written by it when a task ends: for the user to read later (the AI never reads it back), secrets removed. */
+@Serializable
+data class WorkLogEntry(val chatId: String, val text: String, val atMillis: Long, val source: String = "sandbox")
+
 /** A lasting choice, or an approach that was tried and rejected, so nobody repeats it. */
 @Serializable
 data class DecisionNote(val id: String, val key: String, val text: String, val why: String = "", val rejected: Boolean = false, val atMillis: Long = 0)
@@ -282,6 +286,21 @@ class Extras(ctx: Context) {
     }
     @Synchronized fun removeDecision(id: String) { _decisions.value = _decisions.value.filterNot { it.id == id }; prefs.edit().putString("decisions", AppJson.encodeToString(_decisions.value)).apply() }
     @Synchronized fun clearNotes(key: String) { setHandoff(key, ""); _decisions.value = _decisions.value.filterNot { it.key == key }; prefs.edit().putString("decisions", AppJson.encodeToString(_decisions.value)).apply() }
+
+    // ---- work summary: one entry per finished task, per chat; the user's own record, never put into the AI's context ----
+    private val _workLog = MutableStateFlow(runCatching { AppJson.decodeFromString<List<WorkLogEntry>>(prefs.getString("workLog", "[]") ?: "[]") }.getOrDefault(emptyList()))
+    val workLog: StateFlow<List<WorkLogEntry>> = _workLog.asStateFlow()
+    fun workLogFor(chatId: String): List<WorkLogEntry> = _workLog.value.filter { it.chatId == chatId }.sortedByDescending { it.atMillis }
+    /** keys, tokens and passwords are removed before anything is kept, even when the AI wrote one by mistake */
+    @Synchronized fun addWorkLog(chatId: String, text: String, source: String = "sandbox") {
+        val clean = com.aura.agent.agent.SecretScan.redact(text).trim().take(6000)
+        if (clean.isBlank()) return
+        val mine = _workLog.value.filter { it.chatId == chatId }
+        if (mine.any { it.text == clean }) return
+        val keep = _workLog.value.filter { it.chatId != chatId } + (mine + WorkLogEntry(chatId, clean, System.currentTimeMillis(), source)).takeLast(25)
+        _workLog.value = keep.takeLast(400); prefs.edit().putString("workLog", AppJson.encodeToString(_workLog.value)).apply()
+    }
+    @Synchronized fun clearWorkLog(chatId: String) { _workLog.value = _workLog.value.filter { it.chatId != chatId }; prefs.edit().putString("workLog", AppJson.encodeToString(_workLog.value)).apply() }
 
     // ---- plan mode: chats where the agent may only read and plan until the user approves ----
     private val _planChats = MutableStateFlow(runCatching { AppJson.decodeFromString<List<String>>(prefs.getString("planChats", "[]") ?: "[]") }.getOrDefault(emptyList()).toSet())

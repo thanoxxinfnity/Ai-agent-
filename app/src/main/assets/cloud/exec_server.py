@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "11"
+VERSION = "12"
 
 import base64, hmac, json, os, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -275,6 +275,194 @@ def _post_json(url, headers, payload, timeout, raw=False):
         raise ProviderHTTPError(e.code, e.read().decode("utf-8", "replace"))
 
 
+class Cancelled(Exception):
+    """the user pressed Stop"""
+
+
+def _kill(p):
+    """Ends a process and everything it started (npm, a dev server...), so a stop never waits for a child that keeps a pipe open."""
+    if p is None:
+        return
+    try:
+        os.killpg(p.pid, signal.SIGKILL)
+    except Exception:
+        try:
+            p.kill()
+        except Exception:
+            pass
+
+
+def _stream_post(url, headers, payload, timeout, task=None, on_data=None):
+    """POST and read a streamed answer line by line as it arrives. Each "data:" line goes to on_data at once (the live status the
+    phone shows), and Stop ends the request at once instead of after the model has finished. Returns the whole body."""
+    import tempfile
+    data = json.dumps(payload).encode()
+    lines = []
+
+    def feed(raw):
+        line = raw.decode("utf-8", "replace").rstrip("\r\n")
+        lines.append(line)
+        if on_data and line.startswith("data:"):
+            try:
+                on_data(line[5:].strip())
+            except Exception:
+                pass
+        if task is not None and task.get("cancel"):
+            raise Cancelled()
+
+    if shutil.which("curl"):
+        fd1, cfg = tempfile.mkstemp(prefix="aura-cfg-")
+        fd2, bodyf = tempfile.mkstemp(prefix="aura-body-")
+        p = None
+        try:
+            with os.fdopen(fd1, "w") as f:
+                f.write("url = %s\n" % _curlq(url))
+                for k, v in headers.items():
+                    f.write("header = %s\n" % _curlq("%s: %s" % (k, v)))
+            with os.fdopen(fd2, "wb") as f:
+                f.write(data)
+            p = subprocess.Popen(["curl", "-sS", "-N", "--max-time", str(timeout), "-X", "POST", "-K", cfg, "--data-binary", "@" + bodyf,
+                                  "-w", "\n__AURA_HTTP__%{http_code}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
+            if task is not None:
+                task["proc"] = p
+            for raw in iter(p.stdout.readline, b""):
+                feed(raw)
+            p.wait(timeout=30)
+            err = p.stderr.read().decode("utf-8", "replace")
+        except Cancelled:
+            _kill(p)
+            raise
+        finally:
+            if task is not None:
+                task["proc"] = None
+            for x in (cfg, bodyf):
+                try:
+                    os.unlink(x)
+                except OSError:
+                    pass
+        if task is not None and task.get("cancel"):
+            raise Cancelled()
+        out = "\n".join(lines)
+        at = out.rfind("__AURA_HTTP__")
+        if at < 0:
+            raise IOError("curl could not reach the provider: " + (err or out)[:300].strip())
+        code = int(out[at + 13:].strip() or 0)
+        body = out[:at].rstrip("\n")
+        if code == 0:
+            raise IOError("curl could not reach the provider: " + err[:300].strip())
+        if code >= 400:
+            raise ProviderHTTPError(code, body)
+        return body
+    req = urllib.request.Request(url, data=data, headers=dict({"User-Agent": UA}, **headers), method="POST")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as r:
+            for raw in r:
+                feed(raw)
+        return "\n".join(lines)
+    except urllib.error.HTTPError as e:
+        raise ProviderHTTPError(e.code, e.read().decode("utf-8", "replace"))
+
+
+def _headline(text, max_len=70):
+    """What the model is working on right now, in a few words, from what it is writing: its newest bold heading (the way
+    reasoning models title each step) or else its newest finished sentence. This is the live status the phone shows."""
+    import re
+    t = re.sub(r"</?think(?:ing)?>", "\n", text[-5000:])
+    bold = re.findall(r"\*\*([^*\n]{3,90}?)\*\*", t)
+    if bold:
+        h = bold[-1]
+    else:
+        parts = [x.strip() for x in re.split(r"(?<=[.!?])\s+|\n+", t) if len(x.strip()) > 3]
+        if not parts:
+            return ""
+        done = parts[:-1] if not re.search(r"[.!?:]$", parts[-1]) and len(parts) > 1 else parts
+        h = done[-1]
+    h = re.sub(r"[`*_#>]+", "", h).strip().rstrip(".:,;")
+    if len(h) > max_len:
+        h = h[:max_len].rsplit(" ", 1)[0] + "..."
+    return h[:1].upper() + h[1:]
+
+
+class _Live:
+    """Reads a streamed answer as it arrives and keeps task["live"] up to date with what the model is doing."""
+
+    def __init__(self, task):
+        self.task, self.reason, self.content, self.n, self.tool = task, [], [], 0, ""
+
+    def __call__(self, d):
+        if not d or d == "[DONE]" or self.task is None:
+            return
+        o = json.loads(d)
+        for ch in o.get("choices") or []:
+            delta = ch.get("delta") or {}
+            r = delta.get("reasoning_content") or delta.get("reasoning")
+            if isinstance(r, str):
+                self.reason.append(r)
+            if isinstance(delta.get("content"), str):
+                self.content.append(delta["content"])
+            for tc in delta.get("tool_calls") or []:
+                name = (tc.get("function") or {}).get("name")
+                if name:
+                    self.tool = name
+        self.n += 1
+        if self.n > 60 and self.n % 4:   # a long answer: every few pieces is often enough
+            return
+        text = "".join(self.content)
+        low = text.lower()
+        opened = max(low.rfind("<think>"), low.rfind("<thinking>"))
+        closed = max(low.rfind("</think>"), low.rfind("</thinking>"))
+        if self.tool:
+            live = "Preparing " + _TOOL_WORDS.get(self.tool, "the next step")
+        elif opened > closed or (closed < 0 and opened >= 0):
+            live = _headline(text[opened:])
+        elif self.reason and not text.strip():
+            live = _headline("".join(self.reason))
+        elif closed >= 0 and not text[closed:].replace("</think>", "").replace("</thinking>", "").strip():
+            live = _headline(text[:closed])
+        else:
+            live = _headline(text) or "Writing the answer"
+        if live:
+            self.task["live"] = live
+
+
+_TOOL_WORDS = {"bash": "a command", "write_file": "a file", "edit_file": "an edit", "read_file": "to read a file", "list_dir": "to look at a folder",
+               "search_files": "a search in the files", "web_search": "a web search", "research": "web research", "fetch_url": "to read a page"}
+
+
+def _activity(name, a):
+    """The live status while a tool runs."""
+    import urllib.parse
+    def short(x, n=60):
+        x = " ".join(str(x or "").split())
+        return x if len(x) <= n else x[:n - 3] + "..."
+    if name == "bash":
+        return "Running " + short(a.get("command"))
+    if name in ("write_file", "edit_file", "read_file"):
+        verb = {"write_file": "Writing", "edit_file": "Editing", "read_file": "Reading"}[name]
+        return verb + " " + (os.path.basename(str(a.get("path") or "")) or "a file")
+    if name == "list_dir":
+        return "Looking in " + short(a.get("path") or "the work folder", 40)
+    if name == "search_files":
+        return "Searching the files for " + short(a.get("pattern") or a.get("query"), 40)
+    if name == "research":
+        return "Researching " + short(a.get("question") or a.get("query"), 50)
+    if name == "web_search":
+        return "Searching the web for " + short(a.get("query"), 45)
+    if name == "fetch_url":
+        return "Reading " + (urllib.parse.urlparse(str(a.get("url") or "")).netloc or "a web page")
+    return "Running " + name
+
+
+def _topic(msgs):
+    """A few words of what the user asked, for the status before the model has said anything."""
+    for m in reversed(msgs):
+        if m.get("role") == "user" and isinstance(m.get("content"), str) and not m["content"].startswith(("Continue exactly", "The sandbox restarted")):
+            words = " ".join(m["content"].split()).split(" ")
+            t = " ".join(words[:7])
+            return t + ("..." if len(words) > 7 else "")
+    return ""
+
+
 def _explain(code, body):
     b = body.lower()
     if code == 403 and ("1010" in b or "cloudflare" in b or "1020" in b):
@@ -338,13 +526,15 @@ def _sse_to_message(text):
     return {"choices": [{"message": msg, "finish_reason": finish}]}
 
 
-def _llm_call(spec, system, messages):
+def _llm_call(spec, system, messages, task=None, tools=True):
     """One model turn, streamed: the provider sends the answer in pieces as it writes, so a slow free model never hits a
     proxy's 100-second limit (Cloudflare 524). Busy or failing models fall back to the backup models the app sent."""
     models = [spec["model"]] + [m for m in (spec.get("fallbacks") or []) if m and m != spec["model"]][:3]
     openrouter = "openrouter.ai" in spec["url"]
-    body = {"model": models[0], "tools": AGENT_TOOLS, "stream": True,
+    body = {"model": models[0], "stream": True,
             "messages": ([{"role": "system", "content": system}] if system else []) + messages}
+    if tools:
+        body["tools"] = AGENT_TOOLS
     if openrouter and len(models) > 1:
         body["models"] = models   # OpenRouter switches to the next one by itself when the first is down or busy
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream, application/json", "User-Agent": UA}
@@ -356,7 +546,7 @@ def _llm_call(spec, system, messages):
         try:
             payload = {k: v for k, v in body.items() if k not in dropped}
             payload["model"] = models[which]
-            out = _sse_to_message(_post_json(spec["url"], headers, payload, 600, raw=True))
+            out = _sse_to_message(_stream_post(spec["url"], headers, payload, 600, task, _Live(task)))
             if which:   # the backup that answered stays first for the rest of this task
                 spec["model"], spec["fallbacks"] = models[which], [m for m in models if m != models[which]]
             return out
@@ -385,9 +575,14 @@ def _llm_call(spec, system, messages):
             if not openrouter and which + 1 < len(models):
                 which += 1
                 continue
+        except Cancelled:
+            raise
         except Exception as e:
             last = "could not reach the provider from this machine: %s" % e
-        time.sleep(min(2 * (2 ** attempt), 20))
+        for _ in range(int(min(2 * (2 ** attempt), 20) * 4)):
+            if task is not None and task.get("cancel"):
+                raise Cancelled()
+            time.sleep(0.25)
     raise RuntimeError(last or "the provider did not answer")
 
 
@@ -397,13 +592,16 @@ def _agent_tool(name, args_json, task):
         if name == "bash":
             t = max(5, min(int(a.get("timeout_seconds") or 120), 900))
             p = subprocess.Popen(a["command"], shell=True, executable="/bin/bash", cwd=AGENT_WORK, stdout=subprocess.PIPE,
-                                 stderr=subprocess.STDOUT, env=dict(os.environ), text=True, errors="replace")
+                                 stderr=subprocess.STDOUT, env=dict(os.environ), text=True, errors="replace", start_new_session=True)
             task["proc"] = p
             try:
                 out, _ = p.communicate(timeout=t)
             except subprocess.TimeoutExpired:
-                p.kill()
-                out, _ = p.communicate()
+                _kill(p)
+                try:
+                    out, _ = p.communicate(timeout=10)
+                except Exception:
+                    out = ""
                 return tail(out or "") + "\n[timed out after %ds]" % t, True
             finally:
                 task["proc"] = None
@@ -504,23 +702,81 @@ def _agent_tool(name, args_json, task):
         return "ERROR: %s" % e, True
 
 
+SUMMARY_PROMPT = ("Write the work log entry for the task above, for the user to read later (not for you). Plain English, short "
+                  "markdown: **Goal** (one line), **Done** (bullets: what was built or changed, with file paths), **How to run or use it** "
+                  "(if it applies), **State** (works / partly / failed, and why), **Next** (what is left). Never write API keys, tokens, "
+                  "passwords or other secrets, not even partly; write [hidden] instead. No preamble.")
+
+
+def _drain_inbox(task, msgs):
+    """Messages the user sent while the task was running join the conversation at a safe point (after a step's results)."""
+    with AGENTS_LOCK:
+        got, task["inbox"] = task.get("inbox") or [], []
+    for t in got:
+        msgs.append({"role": "user", "content": t})
+        _agent_event(task, {"t": "heard", "d": t[:200]})
+    return bool(got)
+
+
+def _work_summary(task, msgs, tools_used):
+    """One small extra request when a task did real work: a short log of what was done, shown in the app's Work summary page.
+    It is built from a compact transcript (requests, steps, the answer), not the whole conversation, so it stays cheap."""
+    if not tools_used or task.get("cancel"):
+        return
+    lines = []
+    for m in msgs:
+        role, c = m.get("role"), m.get("content") or ""
+        if role == "user":
+            lines.append("USER: " + str(c)[:800])
+        elif role == "assistant":
+            if c.strip():
+                lines.append("AI: " + str(c)[:600])
+            for tc in m.get("tool_calls") or []:
+                fn = tc.get("function") or {}
+                lines.append("STEP %s %s" % (fn.get("name"), (fn.get("arguments") or "")[:200]))
+        elif role == "tool":
+            lines.append("RESULT: " + str(c)[:200].replace("\n", " "))
+    text = "\n".join(lines)
+    if len(text) > 14000:
+        text = text[:3000] + "\n...\n" + text[-10000:]
+    task["live"] = "Writing the work summary"
+    try:
+        r = _llm_call(task["spec"], "You write short, accurate work logs.", [{"role": "user", "content": text + "\n\n" + SUMMARY_PROMPT}], task, tools=False)
+        out = ((r.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+        import re
+        out = re.sub(r"<(think|thinking)>[\s\S]*?(</\1>|$)", "", out).strip()
+        if out:
+            _agent_event(task, {"t": "summary", "d": out[:6000]})
+    except Exception:
+        pass
+
+
 def _agent_run(tid):
     task = AGENTS[tid]
     spec, system, msgs = task["spec"], task["system"], list(task["messages"])
+    tools_used = 0
+    finished = False
     try:
+        topic = _topic(msgs)
         for step in range(AGENT_MAX_STEPS):
             if task["cancel"]:
-                _agent_event(task, {"t": "error", "d": "Stopped."})
-                return
-            resp = _llm_call(spec, system, msgs)
+                raise Cancelled()
+            _drain_inbox(task, msgs)
+            task["live"] = ("Thinking about " + topic) if step == 0 and topic else (task.get("next_live") or "Thinking")
+            resp = _llm_call(spec, system, msgs, task)
             m = (resp.get("choices") or [{}])[0].get("message") or {}
             text, calls = m.get("content") or "", m.get("tool_calls") or []
             msgs.append(dict({"role": "assistant", "content": text}, **({"tool_calls": calls} if calls else {})))
             cut = not calls and (resp.get("choices") or [{}])[0].get("finish_reason") == "length" and task.get("continues", 0) < 4
             if not cut and task.get("carry"):
                 text, task["carry"] = task["carry"] + text, ""
-            if text.strip() and not cut:
-                _agent_event(task, {"t": "text", "d": text})
+            reasoning = m.get("reasoning_content") or ""
+            if (text.strip() or reasoning.strip()) and not cut:
+                # the model's own reasoning (sent apart from the answer by some providers) goes with the text it belongs to
+                ev = {"t": "text", "d": text}
+                if reasoning.strip():
+                    ev["think"] = reasoning.strip()[-8000:]
+                _agent_event(task, ev)
             if cut:
                 # the answer was cut off by the output limit: let the model go on from where it stopped; the pieces are
                 # shown as one answer once it is complete
@@ -529,18 +785,32 @@ def _agent_run(tid):
                 msgs.append({"role": "user", "content": "Continue exactly where you stopped. Do not repeat anything you already wrote."})
                 continue
             if not calls:
-                return
+                if _drain_inbox(task, msgs):   # the user said something while the answer was being written: answer that too
+                    continue
+                finished = True
+                break
             for c in calls:
                 fn = c.get("function") or {}
                 cid = c.get("id") or ("call%d" % step)
-                _agent_event(task, {"t": "tool", "id": cid, "name": fn.get("name", ""), "args": fn.get("arguments") or "{}"})
-                out, err = _agent_tool(fn.get("name", ""), fn.get("arguments"), task)
+                name = fn.get("name", "")
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except ValueError:
+                    args = {}
+                task["live"] = _activity(name, args if isinstance(args, dict) else {})
+                _agent_event(task, {"t": "tool", "id": cid, "name": name, "args": fn.get("arguments") or "{}"})
+                out, err = _agent_tool(name, fn.get("arguments"), task)
+                tools_used += 1
                 _agent_event(task, {"t": "result", "id": cid, "d": out, "err": err})
                 msgs.append({"role": "tool", "tool_call_id": cid, "content": out})
                 if task["cancel"]:
-                    _agent_event(task, {"t": "error", "d": "Stopped."})
-                    return
-        _agent_event(task, {"t": "error", "d": "Stopped after %d steps without finishing." % AGENT_MAX_STEPS})
+                    raise Cancelled()
+            task["next_live"] = "Looking at the result" if len(calls) == 1 else "Looking at the results"
+        if not finished:
+            _agent_event(task, {"t": "error", "d": "Stopped after %d steps without finishing. Send \"continue\" to go on." % AGENT_MAX_STEPS})
+        _work_summary(task, msgs, tools_used)
+    except Cancelled:
+        _agent_event(task, {"t": "error", "d": "Stopped."})
     except Exception as e:
         _agent_event(task, {"t": "error", "d": str(e)[:400]})
     finally:
@@ -548,6 +818,7 @@ def _agent_run(tid):
             task["spec"] = None
             task["messages"] = None
             task["done"] = True
+            task["live"] = ""
             task["finished_at"] = time.time()
 
 
@@ -562,7 +833,7 @@ def _agent_start(data):
             t = AGENTS[k]
             if t["done"] and now - (t["finished_at"] or now) > AGENT_TTL_SEC:
                 del AGENTS[k]
-        AGENTS[tid] = {"events": [], "done": False, "cancel": False, "proc": None, "finished_at": None, "spec": spec,
+        AGENTS[tid] = {"events": [], "done": False, "cancel": False, "proc": None, "finished_at": None, "spec": spec, "inbox": [], "live": "Starting",
                        "system": data.get("system") or "", "messages": data.get("messages") or []}
     threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()
     return tid
@@ -713,7 +984,9 @@ class H(BaseHTTPRequestHandler):
         q = parse_qs(u.query)
         try:
             if u.path == "/health":
-                return self._send(200, {"ok": True, "version": VERSION})
+                with AGENTS_LOCK:
+                    busy = sum(1 for t in AGENTS.values() if not t["done"])
+                return self._send(200, {"ok": True, "version": VERSION, "busy": busy})
             if u.path == "/api/health" or u.path.startswith("/api/tasks"):
                 code, out = _gateway_proxy("GET", u.path, None)
                 return self._send(code, out)
@@ -732,7 +1005,8 @@ class H(BaseHTTPRequestHandler):
                     t = AGENTS.get(tid)
                     if t is None:
                         return self._send(404, {"error": "unknown task (the server may have restarted)"})
-                    return self._send(200, {"events": t["events"][after:], "done": t["done"], "next": len(t["events"])})
+                    return self._send(200, {"events": t["events"][after:], "done": t["done"], "next": len(t["events"]),
+                                            "live": t.get("live") or "", "unread": list(t.get("inbox") or []) if t["done"] else []})
             if u.path == "/exec_poll":
                 job_id = (q.get("job") or [""])[0]
                 offset = int((q.get("offset") or ["0"])[0])
@@ -824,17 +1098,23 @@ class H(BaseHTTPRequestHandler):
             data = json.loads(body or b"{}")
             if u.path == "/agent/start":
                 return self._send(200, {"task": _agent_start(data)})
+            if u.path == "/agent/say":
+                # a message typed while the task runs: the task reads it after its current step
+                with AGENTS_LOCK:
+                    t = AGENTS.get(str(data.get("task") or ""))
+                    if t is None:
+                        return self._send(404, {"error": "unknown task (the server may have restarted)"})
+                    if t["done"] or t["cancel"]:
+                        return self._send(200, {"ok": False, "done": True})
+                    t["inbox"].append(str(data.get("text") or "")[:20000])
+                return self._send(200, {"ok": True})
             if u.path in ("/agent/cancel", "/agent/delete"):
                 with AGENTS_LOCK:
                     t = AGENTS.get(str(data.get("task") or ""))
                     if t is not None and u.path == "/agent/cancel":
                         t["cancel"] = True
-                        p = t.get("proc")
-                        if p is not None:
-                            try:
-                                p.kill()
-                            except Exception:
-                                pass
+                        t["live"] = "Stopping"
+                        _kill(t.get("proc"))   # the model request or the command it runs ends now, with everything it started
                     if t is not None and u.path == "/agent/delete":
                         AGENTS.pop(str(data.get("task")), None)
                 return self._send(200, {"ok": True})

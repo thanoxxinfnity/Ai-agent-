@@ -130,7 +130,7 @@ class CloudTasks(private val app: App) {
                 t.failed -> { deliver(row, t.error?.takeIf { it.isNotBlank() } ?: "The cloud could not finish this task.", error = true); Gateway.delete(base, id, auth); true }
                 else -> {
                     // show what the cloud is doing now ("Running: npm test"), or the plain waiting text
-                    val now = t.activity?.trim()?.takeIf { it.isNotBlank() && it != "Done" }?.let { "Cloud: ${it.take(90)}" } ?: PROCESSING
+                    val now = t.activity?.trim()?.takeIf { it.isNotBlank() && it != "Done" }?.let { it.take(90) } ?: PROCESSING
                     if (row.content != now) setStatus(row, now); false
                 }
             }
@@ -157,31 +157,45 @@ class CloudTasks(private val app: App) {
     }
 
     /** Stop waiting for this chat's answer (the server forgets the task on its own schedule). */
-    suspend fun cancel(chatId: String) { pending(chatId)?.let { dao.deleteMessage(it.id) } }
+    suspend fun cancel(chatId: String) {
+        pending(chatId)?.let { dao.deleteMessage(it.id) }
+        for (m in dao.messagesOnce(chatId)) if (m.role == "user" && m.toolName == SandboxWindow.QUEUED) dao.upsertMessage(m.copy(toolName = null))
+    }
 
     private suspend fun fail(row: MessageEntity, text: String) = deliver(row, text, error = true)
 
     /** Saves the answer into the chat at once (the gateway deletes it the moment it is read) and tells the user if the app is closed. */
     private suspend fun deliver(row: MessageEntity, raw: String, error: Boolean, extra: String? = null) {
         // a model that reasons inside think tags: the reasoning goes to the Thinking card, the answer stays clean
-        val ans = StringBuilder(); val th = StringBuilder()
-        if (!error) com.aura.agent.net.ThinkSplit({ ans.append(it) }, { th.append(it) }).also { it.feed(raw); it.finish() } else ans.append(raw)
-        var text = ans.toString().trim().ifBlank { raw }
+        val (ans, th) = if (!error) com.aura.agent.net.ThinkSplit.whole(raw) else raw to null
+        var text = ans.trim().ifBlank { raw }
         // the model wrote a tool call as its answer ({"tool": ...}) instead of using one: show a plain explanation, not the JSON
         if (!error && looksLikeToolCall(text)) {
             text = if (app.extras.cloudMcpUrl.value.isBlank()) "The cloud model tried to open a link or use a tool, but no browser is connected. Add a Cloud Browser MCP URL in Settings > Cloud services, then ask again."
             else "The cloud model asked for a search or tool but the gateway did not run it. Please send the message again, or pick another model."
         }
-        val thought = listOfNotNull(extra?.trim()?.ifBlank { null }, th.toString().trim().ifBlank { null }).joinToString("\n\n").ifBlank { null }
+        val thought = listOfNotNull(extra?.trim()?.ifBlank { null }, th?.trim()?.ifBlank { null }).joinToString("\n\n").ifBlank { null }
         dao.upsertMessage(MessageEntity(Ids.id(), row.chatId, "assistant", text, Ids.now() + 2, isError = error, thinking = thought))
         dao.deleteMessage(row.id)
         dao.touch(row.chatId, Ids.now())
         val chat = dao.chat(row.chatId)
-        if (chat != null && !chat.titled) {
-            val users = dao.messagesOnce(row.chatId).filter { it.role == "user" }.map { it.content }.filter { it.isNotBlank() }
-            if (!TitleMaker.onlySmallTalk(users)) dao.setTitle(row.chatId, TitleMaker.fallback(users), true)
+        val users = dao.messagesOnce(row.chatId).filter { it.role == "user" }.map { it.content }.filter { it.isNotBlank() }
+        // a chat still named after the first words of its prompt gets a real title, like the phone's own runs
+        if (chat != null && !TitleMaker.onlySmallTalk(users) && (!chat.titled || chat.title == TitleMaker.fallback(users) || chat.title == "New chat"))
+            app.background { runCatching { app.runner.makeTitle(row.chatId) } }
+        // messages typed while the cloud worked are the next task
+        val waiting = dao.messagesOnce(row.chatId).filter { it.role == "user" && it.toolName == SandboxWindow.QUEUED }
+        if (waiting.isNotEmpty()) {
+            for (m in waiting) dao.upsertMessage(m.copy(toolName = null))
+            if (!error) { submit(row.chatId); return }
         }
         if (!app.foreground && !error) notifyDone(chat?.title ?: "Aura")
+    }
+
+    /** A message typed while the cloud answers: shown at once as queued and sent as the next task when this one is delivered. */
+    suspend fun enqueue(chatId: String, text: String, attachments: String?) {
+        dao.upsertMessage(MessageEntity(Ids.id(), chatId, "user", text, Ids.now(), attachments = attachments, toolName = SandboxWindow.QUEUED))
+        dao.touch(chatId, Ids.now())
     }
 
     private class ToolCall(val kind: String, val arg: String)

@@ -836,7 +836,26 @@ class ThinkSplit(private val answer: (String) -> Unit, private val think: (Strin
     companion object {
         val OPEN = listOf("<think>", "<thinking>"); val CLOSE = listOf("</think>", "</thinking>")
         /** the text with its think tags and what is inside them removed */
-        fun strip(s: String): String { val a = StringBuilder(); ThinkSplit({ a.append(it) }, { }).also { it.feed(s); it.finish() }; return a.toString().ifBlank { s } }
+        fun strip(s: String): String = whole(s).first.ifBlank { s }
+
+        /**
+         * A whole message split into (answer, reasoning or null). Unlike streaming, it also understands a closing tag that has no
+         * opening one: the model opened its reasoning in an earlier step (or the provider put the opening tag in the prompt), so
+         * everything before that closing tag is reasoning too. A stray tag never reaches the answer.
+         */
+        fun whole(s: String): Pair<String, String?> {
+            if (OPEN.none { s.contains(it) } && CLOSE.none { s.contains(it) }) return s to null
+            var text = s
+            val th = StringBuilder()
+            val close = CLOSE.mapNotNull { t -> text.indexOf(t).takeIf { it >= 0 }?.let { it to t.length } }.minByOrNull { it.first }
+            val open = OPEN.mapNotNull { t -> text.indexOf(t).takeIf { it >= 0 } }.minOrNull()
+            if (close != null && (open == null || close.first < open)) { th.append(text.substring(0, close.first).trim()); text = text.substring(close.first + close.second) }
+            val ans = StringBuilder(); val inner = StringBuilder()
+            ThinkSplit({ ans.append(it) }, { inner.append(it) }).also { it.feed(text); it.finish() }
+            if (inner.isNotBlank()) { if (th.isNotEmpty()) th.append("\n\n"); th.append(inner.toString().trim()) }
+            val answer = (OPEN + CLOSE).fold(ans.toString()) { acc, t -> acc.replace(t, "") }.trim()
+            return answer to th.toString().trim().ifBlank { null }
+        }
     }
 }
 

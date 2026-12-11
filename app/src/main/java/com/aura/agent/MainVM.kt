@@ -53,6 +53,9 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     }
 
     /** shrinks the chat now: older steps are folded into a summary (the same as the automatic one) */
+    /** writes a Work summary entry for this chat now; [done] gets whether it worked */
+    fun summarizeNow(done: (Boolean) -> Unit) { val id = currentId.value ?: return done(false); viewModelScope.launch(Dispatchers.IO) { val ok = runCatching { runner.writeWorkSummary(id) }.getOrDefault(false); withContext(Dispatchers.Main) { done(ok) } } }
+
     fun compactNow() { val id = currentId.value ?: return; viewModelScope.launch(Dispatchers.IO) { runCatching { runner.maybeCompact(id, force = true) } } }
 
     val voice get() = a.voice
@@ -251,8 +254,15 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 if (pendingPlan.value) { a.extras.setPlan(id, true); pendingPlan.value = false }
                 pendingProject.value?.let { a.extras.setChatProject(id, it) }
             }
-            if (a.window.pending(id) != null) { notice.value = "Your sandbox is still working on your last message. Wait for it, or stop waiting from the chat."; return@launch }
-            if (a.cloud.enabled() && a.cloud.pending(id) != null) { notice.value = "The cloud is still answering your last message. Wait for it, or stop waiting from the chat."; return@launch }
+            if (a.window.pending(id) != null) {
+                // the sandbox is working: the message is queued and the running task reads it after its current step
+                a.window.enqueue(id, t, Attachments.toJson(atts)); pending.value = emptyList(); a.extras.resetChain(id)
+                return@launch
+            }
+            if (a.cloud.enabled() && a.cloud.pending(id) != null) {
+                a.cloud.enqueue(id, t, Attachments.toJson(atts)); pending.value = emptyList(); a.extras.resetChain(id)
+                return@launch
+            }
             if (runner.isActive(id)) {
                 // the agent is working: the message waits and is read at the next safe point of the same run
                 runner.enqueue(id, t, Attachments.toJson(atts)); pending.value = emptyList(); a.extras.resetChain(id)
