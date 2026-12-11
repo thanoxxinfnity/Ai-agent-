@@ -72,7 +72,7 @@ object LiveStatus {
             val parts = t.split(split).map { it.trim() }.filter { it.length > 3 }
             if (parts.isEmpty()) return ""
             val done = if (parts.size > 1 && !Regex("""[.!?:]$""").containsMatchIn(parts.last())) parts.dropLast(1) else parts
-            done.last()
+            done.lastOrNull { it.length >= 12 } ?: return ""   // "Good." says nothing about the work
         }
         h = h.replace(Regex("""[`*_#>]+"""), "").trim().trimEnd('.', ':', ',', ';')
         if (h.length > max) h = h.take(max).substringBeforeLast(' ') + "..."

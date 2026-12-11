@@ -56,7 +56,7 @@ class TerminalUiTest : UiBase() {
         app.runner.live.value = mapOf("t1" to "npm run build\nCompiling module 3 of 9")
         assertTrue("live output", text("Compiling module 3"))
         assertTrue("running badge", text("Running"))
-        assertTrue("summary divider", text("compacted to save context"))
+        assertTrue("summary card", text("Context compacted"))
         assertFalse("hidden notes never show", rule.onAllNodesWithText("HIDDEN NUDGE", substring = true).fetchSemanticsNodes().isNotEmpty())
         app.runner.approval.value = Approval("a1", "c2", "Dangerous command: recursive or forced delete (rm -rf)", "rm -rf build")
         assertTrue("approval dialog", text("Approve this action?") && text("rm -rf build"))

@@ -492,7 +492,8 @@ function headline(text, max = 70) {
     const parts = t.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter((x) => x.length > 3);
     if (!parts.length) return '';
     const done = parts.length > 1 && !/[.!?:]$/.test(parts[parts.length - 1]) ? parts.slice(0, -1) : parts;
-    h = done[done.length - 1];
+    h = [...done].reverse().find((x) => x.length >= 12) || '';
+    if (!h) return '';
   }
   h = h.replace(/[`*_#>]+/g, '').trim().replace(/[.:,;]+$/, '');
   if (h.length > max) h = h.slice(0, max).replace(/\s+\S*$/, '') + '...';

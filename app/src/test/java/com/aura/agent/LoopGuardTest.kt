@@ -73,7 +73,7 @@ class LoopGuardTest {
         m.script += m.tool("read_lines", "{\"repo\":\"r\",\"path\":\"src/A.kt\",\"start_line\":1,\"end_line\":2}")
         m.script += m.text("Which of the two files do you want me to change?")
         val r = run(app)
-        assertEquals(1, m.mainRequests.size - 1)
+        assertEquals(1, m.mainRequests.count { !it.contains("You write chat titles") && !it.contains(WorkSummary.SYSTEM) } - 1)
         assertTrue(m.mainRequests.none { it.contains("auto-continue") })
         assertEquals("Which of the two files do you want me to change?", r.last { it.role == "assistant" }.content)
     }

@@ -376,7 +376,10 @@ def _headline(text, max_len=70):
         if not parts:
             return ""
         done = parts[:-1] if not re.search(r"[.!?:]$", parts[-1]) and len(parts) > 1 else parts
-        h = done[-1]
+        long_enough = [x for x in done if len(x) >= 12]   # "Good." or "Ok." says nothing about the work
+        if not long_enough:
+            return ""
+        h = long_enough[-1]
     h = re.sub(r"[`*_#>]+", "", h).strip().rstrip(".:,;")
     if len(h) > max_len:
         h = h[:max_len].rsplit(" ", 1)[0] + "..."
@@ -390,7 +393,7 @@ class _Live:
         self.task, self.reason, self.content, self.n, self.tool = task, [], [], 0, ""
 
     def __call__(self, d):
-        if not d or d == "[DONE]" or self.task is None:
+        if not d or d == "[DONE]" or self.task is None or self.task.get("live_fixed"):
             return
         o = json.loads(d)
         for ch in o.get("choices") or []:
@@ -740,6 +743,7 @@ def _work_summary(task, msgs, tools_used):
     if len(text) > 14000:
         text = text[:3000] + "\n...\n" + text[-10000:]
     task["live"] = "Writing the work summary"
+    task["live_fixed"] = True
     try:
         r = _llm_call(task["spec"], "You write short, accurate work logs.", [{"role": "user", "content": text + "\n\n" + SUMMARY_PROMPT}], task, tools=False)
         out = ((r.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
