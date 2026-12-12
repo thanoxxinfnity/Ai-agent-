@@ -134,6 +134,9 @@ class CloudTasksTest {
         assertTrue(runBlocking { app.cloud.poll(id) })
         assertNull(row(id))
         val a = msgs(id).last(); assertEquals("assistant", a.role); assertEquals("Coroutines are light threads.", a.content); assertFalse(a.isError)
+        // the title is made in the background: give it a moment on a busy machine
+        val until = System.currentTimeMillis() + 10_000
+        while (runBlocking { dao.chat(id) }?.titled != true && System.currentTimeMillis() < until) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(50) }
         assertEquals("a chat title is set", true, runBlocking { dao.chat(id) }!!.titled)
         g.server.shutdown()
     }
