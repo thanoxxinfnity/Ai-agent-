@@ -133,6 +133,10 @@ interface ChatDao {
     @Query("DELETE FROM messages WHERE chatId = :id")
     suspend fun deleteMessages(id: String)
 
+    /** a message and everything after it (editing or retrying a message replaces what came after it) */
+    @Query("DELETE FROM messages WHERE chatId = :chatId AND createdAt >= :from")
+    suspend fun deleteMessagesFrom(chatId: String, from: Long)
+
     @Query("DELETE FROM chats WHERE id = :id")
     suspend fun deleteChat(id: String)
 

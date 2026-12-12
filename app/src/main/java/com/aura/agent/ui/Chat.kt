@@ -329,10 +329,29 @@ fun ChatHost(vm: MainVM) {
                     modifier = Modifier.padding(start = 22.dp, top = 2.dp, bottom = 2.dp).clip(RoundedCornerShape(8.dp)).clickable { tasksSheet = true }.padding(horizontal = 4.dp, vertical = 4.dp).testTag("running-tasks"),
                 )
             }
+            val editingMsg by vm.editing.collectAsState()
+            val improved by vm.improved.collectAsState()
+            val improving by vm.improving.collectAsState()
+            if (editingMsg != null) Row(
+                Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 2.dp).testTag("editing-banner"), verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AIcon(R.drawable.ic_edit, tint = A.accent, size = 15.dp)
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Text("Editing your message", color = A.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
+                    Text("Sending replaces it and the replies after it", color = A.dim, fontSize = 11.sp)
+                }
+                Text("Cancel", color = A.accent, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { vm.cancelEdit(); input = "" }.padding(8.dp).testTag("edit-cancel"))
+            }
+            improved?.takeIf { input == it.second }?.let { (orig, _) ->
+                Text("Improved by AI · Show original", color = A.accent, fontSize = 12.sp,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp).clickable { input = orig; vm.improved.value = null }.testTag("improve-original"))
+            }
             if (tasksSheet) RunningTasksSheet(bgJobs, mySchedules, onStop = { vm.stopBgJob(it) }, onCancelCheck = { vm.cancelScheduled(it) }) { tasksSheet = false }
             Composer(
                 value = input, onValue = { input = it }, running = running || remoteBusy, modelLabel = modelLabel,
                 queued = queueItems, onQueueSendNow = { vm.sendQueuedNow() }, onQueueRemove = { vm.unqueue(it, edit = false) }, onQueueEdit = { vm.unqueue(it, edit = true) },
+                onImprove = { vm.improvePrompt(input) }, improving = improving,
                 attachments = pending, onRemoveAttachment = vm::removePending,
                 onPickImages = { pickImages.launch("image/*") }, onPickFiles = { pickFiles.launch("*/*") },
                 mode = thinkMode, onMode = { vm.store.setThinkMode(it) }, plan = planOn, onPlan = { vm.setPlan(it) },
@@ -378,6 +397,24 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
     val planOn by vm.planOn.collectAsState()
     val status by vm.runner.status.collectAsState()
     val reversed = remember(messages) { messages.asReversed() }
+    // long-press on a message you sent
+    val clip = LocalClipboardManager.current
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    var selectText by remember { mutableStateOf<String?>(null) }
+    val onUser: (UserAction, MessageEntity) -> Unit = { act, msg ->
+        when (act) {
+            UserAction.COPY -> { clip.setText(AnnotatedString(msg.content)); vm.notice.value = "Message copied" }
+            UserAction.SELECT -> selectText = msg.content
+            UserAction.EDIT -> vm.startEdit(msg)
+            UserAction.IMPROVE -> vm.improvePrompt(msg.content, edit = msg)
+            UserAction.RETRY -> vm.retryFrom(msg)
+            UserAction.SHARE -> runCatching {
+                val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, msg.content)
+                ctx.startActivity(android.content.Intent.createChooser(send, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+            }
+        }
+    }
+    selectText?.let { SelectTextDialog(it) { selectText = null } }
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val atBottom by remember { derivedStateOf { state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset < 120 } }
@@ -446,7 +483,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
                 Text("Or reply to change the plan", color = A.dim, fontSize = 12.sp)
             }
         }
-        items(rowsReversed, key = { it.key }) { row -> if (row is ChatRow.Steps) ToolGroup(row.steps, liveState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor) else { val m = (row as ChatRow.One).m; MessageItem(m, liveState, thinkLiveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }, onStop = { vm.cloudStopWaiting() }) { vm.speak(m.id, m.content) } } }
+        items(rowsReversed, key = { it.key }) { row -> if (row is ChatRow.Steps) ToolGroup(row.steps, liveState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor) else { val m = (row as ChatRow.One).m; MessageItem(m, liveState, thinkLiveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }, onStop = { vm.cloudStopWaiting() }, onUser = onUser) { vm.speak(m.id, m.content) } } }
     }
     AnimatedVisibility(
         visible = !atBottom, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
@@ -471,7 +508,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
 }
 
 @Composable
-private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, thinkLive: State<Map<String, com.aura.agent.agent.AgentRunner.ThinkLive>>, restoreCount: Int?, onRestore: () -> Unit, voice: State<com.aura.agent.agent.VoiceState>, onShare: (Attachment) -> Unit, onSave: (Attachment) -> Unit, onPreview: (Attachment) -> Unit, onEdit: (Attachment) -> Unit, showActions: Boolean = true, suggestOk: Boolean = false, onSuggest: (String) -> Unit = {}, onStop: () -> Unit = {}, onSpeak: () -> Unit) {
+private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, thinkLive: State<Map<String, com.aura.agent.agent.AgentRunner.ThinkLive>>, restoreCount: Int?, onRestore: () -> Unit, voice: State<com.aura.agent.agent.VoiceState>, onShare: (Attachment) -> Unit, onSave: (Attachment) -> Unit, onPreview: (Attachment) -> Unit, onEdit: (Attachment) -> Unit, showActions: Boolean = true, suggestOk: Boolean = false, onSuggest: (String) -> Unit = {}, onStop: () -> Unit = {}, onUser: (UserAction, MessageEntity) -> Unit = { _, _ -> }, onSpeak: () -> Unit) {
     when (m.role) {
         "user" -> if (m.toolName == com.aura.agent.agent.SandboxWindow.QUEUED || m.toolName == com.aura.agent.agent.SandboxWindow.GIVEN) {
             Column(Modifier.fillMaxWidth().alpha(0.65f).testTag("queued"), horizontalAlignment = Alignment.End) {
@@ -479,7 +516,7 @@ private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, thin
                 Text(if (m.toolName == com.aura.agent.agent.SandboxWindow.GIVEN) "Queued: the AI reads it after the current step" else "Queued: sent when the current task ends",
                     color = A.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp, end = 6.dp))
             }
-        } else UserBubble(m.content, remember(m.attachments) { Attachments.parse(m.attachments) })
+        } else UserBubble(m.content, remember(m.attachments) { Attachments.parse(m.attachments) }, sentAt = m.createdAt) { onUser(it, m) }
         "assistant" -> {
             val streaming = live.value[m.id]
             val tl = thinkLive.value[m.id]
@@ -649,8 +686,12 @@ private fun SummaryRow(m: MessageEntity) {
     }
 }
 
+enum class UserAction { COPY, SELECT, EDIT, IMPROVE, RETRY, SHARE }
+
+/** A message you sent. Long-press: when it was sent, copy, select text, edit, improve the prompt, retry from it, share. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun UserBubble(text: String, attachments: List<Attachment>) {
+private fun UserBubble(text: String, attachments: List<Attachment>, sentAt: Long = 0L, onAction: ((UserAction) -> Unit)? = null) {
     val accent = A.accent
     val styled = remember(text, accent) {
         androidx.compose.ui.text.buildAnnotatedString {
@@ -663,6 +704,8 @@ private fun UserBubble(text: String, attachments: List<Attachment>) {
             append(text.substring(last))
         }
     }
+    var menu by remember { mutableStateOf(false) }
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         if (attachments.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             attachments.forEach { a ->
@@ -676,10 +719,61 @@ private fun UserBubble(text: String, attachments: List<Attachment>) {
                 }
             }
         }
-        if (text.isNotBlank()) Box(
-            Modifier.widthIn(max = 330.dp).clip(RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)).background(A.bubble).padding(horizontal = 16.dp, vertical = 11.dp)
-        ) {
-            SelectionContainer { Text(styled, color = A.text, fontSize = 16.sp, lineHeight = 24.sp) }
+        if (text.isNotBlank()) Box {
+            val shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)
+            Box(
+                Modifier.widthIn(max = 330.dp).clip(shape).background(if (menu) A.border else A.bubble)
+                    .then(if (onAction == null) Modifier else Modifier.combinedClickable(onClick = {}, onLongClick = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true }))
+                    .padding(horizontal = 16.dp, vertical = 11.dp).testTag("user-bubble")
+            ) {
+                if (onAction == null) SelectionContainer { Text(styled, color = A.text, fontSize = 16.sp, lineHeight = 24.sp) }
+                else Text(styled, color = A.text, fontSize = 16.sp, lineHeight = 24.sp)
+            }
+            if (onAction != null) DropdownMenu(menu, { menu = false }, modifier = Modifier.background(A.surface).testTag("user-menu")) {
+                if (sentAt > 0) Text(sentLabel(sentAt), color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
+                if (sentAt > 0) HorizontalDivider(color = A.border)
+                @Composable fun item(label: String, icon: Int, act: UserAction, tag: String, sub: String? = null) = DropdownMenuItem(
+                    text = { Column { Text(label, color = A.text, fontSize = 15.sp); if (sub != null) Text(sub, color = A.dim, fontSize = 11.sp, lineHeight = 14.sp) } },
+                    leadingIcon = { AIcon(icon, tint = if (act == UserAction.IMPROVE) A.accent else A.text, size = 18.dp) },
+                    onClick = { menu = false; onAction(act) }, modifier = Modifier.testTag(tag),
+                )
+                item("Copy message", R.drawable.ic_copy, UserAction.COPY, "menu-copy")
+                item("Select text", R.drawable.ic_select, UserAction.SELECT, "menu-select")
+                item("Edit", R.drawable.ic_edit, UserAction.EDIT, "menu-edit")
+                item("Improve prompt", R.drawable.ic_sparkle, UserAction.IMPROVE, "menu-improve", "Same request, written clearer")
+                item("Retry from here", R.drawable.ic_refresh, UserAction.RETRY, "menu-retry", "Sends it again; later replies are replaced")
+                item("Share", R.drawable.ic_share, UserAction.SHARE, "menu-share")
+            }
+        }
+    }
+}
+
+/** "Sent today, 8:19 pm", "Sent yesterday, 7:02 am" or "Sent 12 Dec, 8:19 pm" */
+private fun sentLabel(at: Long): String {
+    val today = java.util.Calendar.getInstance().apply {
+        set(java.util.Calendar.HOUR_OF_DAY, 0); set(java.util.Calendar.MINUTE, 0); set(java.util.Calendar.SECOND, 0); set(java.util.Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val time = java.text.SimpleDateFormat("h:mm a", java.util.Locale.getDefault()).format(java.util.Date(at)).lowercase()
+    return when {
+        at >= today -> "Sent today, $time"
+        at >= today - 86_400_000L -> "Sent yesterday, $time"
+        else -> "Sent " + java.text.SimpleDateFormat("d MMM, ", java.util.Locale.getDefault()).format(java.util.Date(at)) + time
+    }
+}
+
+/** The whole message, free to select any part of it */
+@Composable
+private fun SelectTextDialog(text: String, onDismiss: () -> Unit) {
+    androidx.compose.ui.window.Dialog(onDismiss, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(Modifier.fillMaxWidth(0.94f).heightIn(max = 620.dp).clip(RoundedCornerShape(24.dp)).background(A.surface).padding(20.dp).testTag("select-dialog")) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Select text", color = A.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
+                IconBtn(R.drawable.ic_close, onDismiss, tint = A.dim, size = 36.dp, modifier = Modifier.testTag("select-close"))
+            }
+            Text("Long-press and drag to select any part", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 10.dp))
+            SelectionContainer(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
+                Text(text, color = A.text, fontSize = 16.sp, lineHeight = 24.sp)
+            }
         }
     }
 }
@@ -941,6 +1035,7 @@ private fun Composer(
     onModel: () -> Unit, onSend: () -> Unit, onStop: () -> Unit,
     micState: com.aura.agent.agent.DictationState = com.aura.agent.agent.DictationState.Idle, partial: String = "", onMic: () -> Unit = {},
     queued: List<MainVM.QueueItem> = emptyList(), onQueueSendNow: () -> Unit = {}, onQueueRemove: (String) -> Unit = {}, onQueueEdit: (String) -> Unit = {},
+    onImprove: () -> Unit = {}, improving: Boolean = false,
 ) {
     var modeMenu by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(26.dp)
@@ -1022,6 +1117,10 @@ private fun Composer(
                 }
                 Spacer(Modifier.width(6.dp))
                 Spacer(Modifier.weight(0.01f))
+                // "Improve prompt": the same request, written clearer by the AI, back in the box to check before sending
+                if (improving) Box(Modifier.requiredSize(40.dp).testTag("improve-busy"), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(color = A.accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                } else if (value.trim().length >= 6) IconBtn(R.drawable.ic_sparkle, onImprove, tint = A.accent, size = 40.dp, modifier = Modifier.requiredSize(40.dp).testTag("improve-prompt"))
                 IconBtn(R.drawable.ic_mic, onMic, tint = if (micState == com.aura.agent.agent.DictationState.Listening) A.onAccent else if (micState == com.aura.agent.agent.DictationState.Polishing) A.accent else A.dim, size = 40.dp,
                     bg = if (micState == com.aura.agent.agent.DictationState.Listening) A.accent else androidx.compose.ui.graphics.Color.Transparent, modifier = Modifier.requiredSize(40.dp).testTag("mic"))
                 Spacer(Modifier.width(4.dp))

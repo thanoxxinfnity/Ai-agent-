@@ -54,6 +54,53 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
 
     /** shrinks the chat now: older steps are folded into a summary (the same as the automatic one) */
     /** writes a Work summary entry for this chat now; [done] gets whether it worked */
+    // ---- long-press on a message you sent: edit it, improve it, retry from it ----
+    /** the sent message being edited: sending replaces it and everything after it */
+    val editing = MutableStateFlow<MessageEntity?>(null)
+    /** "Improve prompt": (what you wrote, the improved text), so the original is one tap away */
+    val improved = MutableStateFlow<Pair<String, String>?>(null)
+    val improving = MutableStateFlow(false)
+
+    private suspend fun busy(id: String) = runner.isActive(id) || a.window.pending(id) != null || a.cloud.pending(id) != null
+
+    fun startEdit(m: MessageEntity, text: String = m.content) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (busy(m.chatId)) { notice.value = "Stop the current task first, then edit the message."; return@launch }
+            editing.value = m
+            pending.value = Attachments.parse(m.attachments)
+            prefill.value = text
+        }
+    }
+
+    fun cancelEdit() { editing.value = null; pending.value = emptyList(); prefill.value = "" }
+
+    /** sends the same message again: the replies after it are replaced */
+    fun retryFrom(m: MessageEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            if (busy(m.chatId)) { notice.value = "Stop the current task first, then retry."; return@launch }
+            editing.value = m
+            pending.value = Attachments.parse(m.attachments)
+            withContext(Dispatchers.Main) { send(m.content) }
+        }
+    }
+
+    /** the same request, written clearer by the AI; it goes into the message box so you can check it before sending */
+    fun improvePrompt(text: String, edit: MessageEntity? = null) {
+        val t = text.trim()
+        if (t.isEmpty() || improving.value) return
+        viewModelScope.launch(Dispatchers.IO) {
+            if (edit != null && busy(edit.chatId)) { notice.value = "Stop the current task first, then edit the message."; return@launch }
+            improving.value = true
+            try {
+                val better = com.aura.agent.agent.PromptPolish.improve(a, t)
+                if (better == null) { notice.value = "Could not improve the prompt right now. Check the model in Settings and try again."; return@launch }
+                if (edit != null) { editing.value = edit; pending.value = Attachments.parse(edit.attachments) }
+                improved.value = t to better
+                prefill.value = better
+            } finally { improving.value = false }
+        }
+    }
+
     // ---- waiting messages (typed while the AI works), shown in the message box like a queue ----
     /** [key] is "q:<index>" for the phone's own queue or the message id in sandbox/cloud mode; [removable] = not read by the AI yet */
     data class QueueItem(val key: String, val text: String, val removable: Boolean)
@@ -217,7 +264,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         full
     }
 
-    fun openChat(id: String?) { currentId.value = id; pendingRepo.value = if (id == null) store.defaultRepo() else ""; pendingExtra.value = emptyList(); route.value = Route.Chat }
+    fun openChat(id: String?) { if (editing.value?.chatId != id) { editing.value = null; improved.value = null }; currentId.value = id; pendingRepo.value = if (id == null) store.defaultRepo() else ""; pendingExtra.value = emptyList(); route.value = Route.Chat }
 
     /** Every repository attached to the chat on screen (or being prepared), the main one first. */
     fun repoList(chat: ChatEntity?): List<String> =
@@ -284,6 +331,14 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                     (if (removedBlocks > 0) "A private key was removed from your message. " else "") + "Manage keys in Settings > API keys."
             val t = cap.text
             var id = currentId.value
+            // editing a sent message: it and the replies after it make way for the new version
+            editing.value?.let { e ->
+                editing.value = null; improved.value = null
+                if (e.chatId == id) {
+                    if (busy(e.chatId)) { notice.value = "Stop the current task first, then edit the message."; return@launch }
+                    dao.deleteMessagesFrom(e.chatId, e.createdAt)
+                }
+            }
             if (id == null) {
                 id = Ids.id()
                 dao.upsertChat(ChatEntity(id, "New chat", Ids.now(), Ids.now(), repo = pendingRepo.value, extraRepos = pendingExtra.value.joinToString(",")))
