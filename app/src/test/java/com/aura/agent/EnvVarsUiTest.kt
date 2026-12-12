@@ -77,7 +77,6 @@ class EnvVarsShot : UiBase() {
         assertEquals(4, rule.onAllNodesWithTag("env-row").fetchSemanticsNodes().size)
         screenAll("build/env-vars.png")
         rule.onAllNodesWithTag("env-add")[0].performClick(); settle()
-        rule.onNodeWithTag("env-name").performTextInput("OPENAI_API_KEY"); settle()
         screenAll("build/env-dialog.png")
         vm().store.setGithub("", "")
     }
