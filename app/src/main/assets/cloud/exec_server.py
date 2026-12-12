@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "14"
+VERSION = "15"
 
 import base64, hmac, json, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1650,6 +1650,13 @@ class H(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         q = parse_qs(u.query)
         try:
+            if u.path == "/env/names":
+                # names only: what the user's shell files set, and the keys and tokens this server was started with
+                env = _base_env()
+                shell = set(_shell_env())
+                names = sorted(k for k in env if (k in shell or _secret_name(k)) and k not in ("AURA_PASS", "AURA_USER", "PATH")
+                               and not k.startswith(("GIT_CONFIG_", "AURA_GATEWAY")))
+                return self._send(200, {"names": names[:300]})
             if u.path == "/health":
                 with AGENTS_LOCK:
                     busy = sum(1 for t in AGENTS.values() if not t["done"])

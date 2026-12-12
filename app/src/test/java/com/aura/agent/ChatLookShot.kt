@@ -26,9 +26,11 @@ class ChatLookShot : UiBase() {
         runBlocking {
             dao.upsertChat(ChatEntity(id, "Fix the build", t, t))
             dao.upsertMessage(MessageEntity(Ids.id(), id, "user", "Fix the failing build and run the tests", ++t))
+            val edit = """{"path":"app/Main.kt","search":"import app.Missing\nfun main() {\n    run()\n}","replace":"import app.Runner\nfun main() {\n    Runner.start()\n    println(\"ready\")\n}"}"""
+            val created = """{"path":"app/src/test/MainTest.kt","content":"package app\n\nimport org.junit.Test\n\nclass MainTest {\n    @Test fun starts() {\n        main()\n    }\n}\n"}"""
             for ((n, a) in listOf("cloud_exec" to """{"command":"./gradlew build"}""", "github_read_file" to """{"path":"app/Main.kt"}""",
-                    "edit_file_diff" to """{"path":"app/Main.kt"}""", "cloud_exec" to """{"command":"./gradlew test"}""", "cloud_exec" to """{"command":"git push"}"""))
-                dao.upsertMessage(MessageEntity(Ids.id(), id, "tool", "ok", ++t, toolName = n, toolArgs = a))
+                    "edit_file_diff" to edit, "write_file" to created, "cloud_exec" to """{"command":"./gradlew test"}""", "cloud_exec" to """{"command":"git push"}"""))
+                dao.upsertMessage(MessageEntity(Ids.id(), id, "tool", if (n == "cloud_exec") "BUILD SUCCESSFUL in 41s\n12 tests completed\n[exit 0]" else "ok", ++t, toolName = n, toolArgs = a))
             dao.upsertMessage(MessageEntity(Ids.id(), id, "assistant", "The build failed because `Main.kt` imported a missing class. I fixed the import and ran `./gradlew test`: all tests pass.", ++t))
             dao.upsertMessage(MessageEntity(Ids.id(), id, "tool", "ok", ++t, toolName = "web_search", toolArgs = """{"query":"kotlin 2.1 release notes"}"""))
             dao.upsertMessage(MessageEntity(Ids.id(), id, "assistant", "Kotlin 2.1 is the newest release; see the [release notes](https://kotlinlang.org).", ++t))
@@ -36,13 +38,31 @@ class ChatLookShot : UiBase() {
         rule.runOnUiThread { vm().openChat(id) }
         settle(); Thread.sleep(500); settle()
         assertTrue(rule.onRoot(useUnmergedTree = true).printToString(), rule.onAllNodesWithText("Ran 3 commands", substring = true).fetchSemanticsNodes().isNotEmpty())
-        rule.onAllNodesWithText("Ran 3 commands", substring = true)[0].performClick(); settle(); Thread.sleep(300); settle()
         var bmp: android.graphics.Bitmap? = null
         rule.runOnUiThread {
             val v = rule.activity.window.decorView
             bmp = android.graphics.Bitmap.createBitmap(v.width, v.height, android.graphics.Bitmap.Config.ARGB_8888).also { v.draw(android.graphics.Canvas(it)) }
         }
         java.io.File("build/chat-look.png").outputStream().use { bmp!!.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        // the line opens the Summary: every step of the turn on a timeline, the files with their diffs, the AI's words between
+        rule.onAllNodesWithText("Ran 3 commands", substring = true)[0].performClick(); settle(); Thread.sleep(300); settle()
+        assertTrue("summary sheet", rule.onAllNodesWithTag("summary-sheet", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        val titles = rule.onAllNodesWithTag("summary-step-title", useUnmergedTree = true).fetchSemanticsNodes()
+            .mapNotNull { n -> n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }?.joinToString("") }
+        assertTrue(titles.toString(), "Ran ./gradlew build" in titles && "Edited Main.kt" in titles && "Created MainTest.kt" in titles)
+        assertTrue("the diffs are shown", rule.onAllNodesWithTag("summary-diff", useUnmergedTree = true).fetchSemanticsNodes().size >= 2)
+        assertTrue("the AI's words sit between the steps", rule.onAllNodesWithTag("summary-text", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        screenAll("build/summary-sheet.png")
+        // a step opens on its own page: the whole diff, and back
+        rule.onAllNodesWithText("Created MainTest.kt", useUnmergedTree = true)[0].performClick(); settle(); Thread.sleep(300); settle()
+        assertTrue("detail page", rule.onAllNodesWithTag("summary-detail", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        assertTrue(rule.onAllNodesWithText("@Test fun starts() {", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        screenAll("build/summary-detail.png")
+        rule.onNodeWithTag("summary-back", useUnmergedTree = true).performClick(); settle()
+        assertTrue("back to the list", rule.onAllNodesWithTag("summary-list", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        rule.onAllNodesWithText("Ran ./gradlew test", useUnmergedTree = true)[0].performClick(); settle(); Thread.sleep(300); settle()
+        assertTrue("a command's output", rule.onAllNodesWithText("BUILD SUCCESSFUL", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        screenAll("build/summary-command.png")
     }
 }
 

@@ -492,6 +492,7 @@ fun SettingsScreen(vm: MainVM) {
             item { Section(stringResource(R.string.sec_termux)) { TermuxSection(vm) } }
             item { Section(stringResource(R.string.sec_android_control)) { AndroidControlSection(vm) } }
             item { Section(stringResource(R.string.sec_vault)) { VaultSection(vm) } }
+            item { Section("Environment variables") { EnvSection(vm) } }
             item { Section(stringResource(R.string.sec_mcp)) { McpEntry(vm) } }
             item { Section(stringResource(R.string.sec_folders)) { FoldersSection(vm) } }
             item { Section(stringResource(R.string.sec_answers)) { LongAnswersSection(vm) } }
@@ -551,6 +552,16 @@ fun SettingsScreen(vm: MainVM) {
             item {
                 Section(stringResource(R.string.sec_appearance)) {
                     Segmented(listOf("system" to "System", "light" to "Light", "dark" to "Dark"), theme) { vm.store.setTheme(it) }
+                    val serif by vm.store.serifAnswers.collectAsState()
+                    Spacer(Modifier.height(12.dp))
+                    CardRow {
+                        Column(Modifier.weight(1f)) {
+                            Text("Serif answers", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            Text("The AI's answers in a book-style serif type, like Claude's app. Off: the plain type.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp,
+                                fontFamily = if (serif) FontFamily.Serif else null)
+                        }
+                        AuraSwitch(serif, "serif-answers") { vm.store.setSerifAnswers(it) }
+                    }
                 }
             }
             item {

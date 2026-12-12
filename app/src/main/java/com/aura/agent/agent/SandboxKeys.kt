@@ -15,7 +15,7 @@ import kotlinx.serialization.json.put
  * stay in that task's memory, and are hidden from every output.
  */
 object SandboxKeys {
-    data class Key(val env: String, val value: String, val about: String)
+    data class Key(val env: String, val value: String, val about: String, val source: String = "")
 
     /** well-known services and the variable their tools read */
     private val KNOWN = mapOf(
@@ -66,35 +66,46 @@ object SandboxKeys {
     }
 
     /** Everything the app holds, one variable per key; the first source of a name wins (the GitHub connection, then the key box...). */
-    fun build(github: String, githubUser: String, codespacePat: String, vercel: String, vault: List<VaultKey>, providers: List<Provider>, voiceKey: String): List<Key> {
+    fun build(github: String, githubUser: String, codespacePat: String, vercel: String, vault: List<VaultKey>, providers: List<Provider>, voiceKey: String,
+              own: List<com.aura.agent.data.EnvVar> = emptyList()): List<Key> {
         val out = LinkedHashMap<String, Key>()
+        var source = ""
         fun add(env: String, value: String, about: String) {
             val v = value.trim()
             if (v.isEmpty() || !VALID.matches(env) || env in out) return
-            out[env] = Key(env, v, about)
+            out[env] = Key(env, v, about, source)
         }
+        source = "Your variable"
+        for (e in own) add(e.name, e.value, "a variable the user set for the sandbox")
+        source = "GitHub"
         val gh = github.ifBlank { codespacePat }
         if (gh.isNotBlank()) {
             val who = if (github.isNotBlank() && githubUser.isNotBlank()) " (signed in as $githubUser)" else ""
             add("GITHUB_TOKEN", gh, "GitHub$who: git push, gh and the GitHub API work as the user")
             add("GH_TOKEN", gh, "the same GitHub token, for the gh command")
         }
+        source = "API key box"
         for (k in vault) {
             if (k.key.isBlank()) continue
             val where = if (k.baseUrl.isBlank()) "" else " for ${k.baseUrl.trimEnd('/')}"
             add(envName(k.name), k.key, "the user's '${k.name}' key$where (${styleNote(k)})")
         }
+        source = "Vercel"
         if (vercel.isNotBlank()) add("VERCEL_TOKEN", vercel, "Vercel (the vercel command reads it; or call the Vercel API with it)")
+        source = "AI provider"
         for (p in providers) if (p.apiKey.isNotBlank()) add(providerEnv(p), p.apiKey, "${p.name} AI API key (${p.baseUrl.trimEnd('/')})")
+        source = "Voice"
         if (voiceKey.isNotBlank()) add("GEMINI_API_KEY", voiceKey, "Google Gemini API key")
         return out.values.toList()
     }
 
-    /** What this user's sandbox gets now: nothing when they switched it off in Settings. */
+    /** What this user's sandbox gets now: only their own variables when they switched the app's keys off in Settings. */
     fun of(app: App): List<Key> {
-        if (!app.extras.sandboxKeys.value) return emptyList()
+        // the user's own variables always go: they were set for the sandbox on purpose
+        if (!app.extras.sandboxKeys.value) return build("", "", "", "", emptyList(), emptyList(), "", app.extras.envVars.value)
         val s = app.store
-        return build(s.githubToken.value, s.githubUser.value, s.codespacePat.value, s.vercelToken.value, app.extras.vault.value, s.providers.value, s.voiceKeyOwn.value)
+        return build(s.githubToken.value, s.githubUser.value, s.codespacePat.value, s.vercelToken.value, app.extras.vault.value, s.providers.value, s.voiceKeyOwn.value,
+            app.extras.envVars.value)
     }
 
     fun env(keys: List<Key>): Map<String, String> = keys.associate { it.env to it.value }

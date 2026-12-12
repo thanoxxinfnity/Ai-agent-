@@ -127,11 +127,15 @@ private fun RichText(text: String, style: TextStyle, modifier: Modifier = Modifi
     }
 }
 
+/** the type of the AI's answers: serif like Claude's app (Settings > Appearance), or null for the plain one */
+val LocalAnswerFont = staticCompositionLocalOf<FontFamily?> { null }
+
 @Composable
 fun Markdown(text: String, modifier: Modifier = Modifier) {
     val c = A
     val blocks = remember(text) { parseBlocks(text) }
-    val body = TextStyle(color = c.text, fontSize = 16.sp, lineHeight = 25.sp)
+    val font = LocalAnswerFont.current
+    val body = if (font != null) TextStyle(color = c.text, fontFamily = font, fontSize = 17.sp, lineHeight = 27.sp) else TextStyle(color = c.text, fontSize = 16.sp, lineHeight = 25.sp)
     Column(modifier, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         blocks.forEach { b ->
             when (b) {

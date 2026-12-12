@@ -92,6 +92,15 @@ class CloudClient(
         }.getOrNull()
     }
 
+    /** The variable names set on the sandbox itself (its shell files and its own keys); null when the server is too old to say. */
+    suspend fun envNames(): List<String>? = withContext(Dispatchers.IO) {
+        client(15).newCall(req("/env/names").get().build()).execute().use { r ->
+            if (r.code == 404) return@use null
+            if (!r.isSuccessful) throw LlmError("Cloud ${r.code}")
+            (AppJsonLenient.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject)?.get("names")?.jsonArray?.mapNotNull { it.jsonPrimitive.contentOrNull }
+        }
+    }
+
     suspend fun serverVersion(): Int? = withContext(Dispatchers.IO) {
         runCatching {
             client(15).newCall(req("/health").get().build()).execute().use { r ->

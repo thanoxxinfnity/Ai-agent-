@@ -105,13 +105,14 @@ try:
     tools_b = seen["tools"][n_sys]
     ex = call("POST", "/exec", {"cmd": "echo gh=$GITHUB_TOKEN; echo v0=[$GIT_CONFIG_VALUE_0] n=$GIT_CONFIG_COUNT; echo m=$MACHINE_SECRET_TOKEN",
                                 "env": {"GH_TOKEN": "", "GITHUB_TOKEN": "", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "x.y", "GIT_CONFIG_VALUE_0": ""}})
+    env_names = call("GET", "/env/names").get("names", [])
     res_a = {e["id"]: e["d"] for e in a if e["t"] == "result"}
     res_b = {e["id"]: e["d"] for e in b if e["t"] == "result"}
-    everything = json.dumps(a) + json.dumps(b) + json.dumps(seen["tool_results"]) + json.dumps(seen["systems"])
+    everything = json.dumps(env_names) + json.dumps(a) + json.dumps(b) + json.dumps(seen["tool_results"]) + json.dumps(seen["systems"])
     out = {"a_bash": res_a.get("c0", ""), "a_release": res_a.get("c1", ""), "b_release": res_b.get("c0", ""),
            "a_text": [e["d"] for e in a if e["t"] == "text"], "b_text": [e["d"] for e in b if e["t"] == "text"],
            "sys_a": sys_a, "sys_b": sys_b, "gh_tools_a": "github_latest_release" in tools_a, "gh_tools_b": "github_latest_release" in tools_b,
-           "gh_auth": seen["gh_auth"], "exec": ex.get("stdout", ""), "home": home,
+           "gh_auth": seen["gh_auth"], "exec": ex.get("stdout", ""), "home": home, "env_names": env_names,
            "leak": any(v in everything for v in (APP_KEY, APP_GH, MACHINE_GH, MACHINE_SECRET, SRV_PASS, "PROVIDERKEY"))}
 finally:
     srv.kill(); srv_mock.shutdown()

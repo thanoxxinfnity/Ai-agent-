@@ -19,6 +19,24 @@ abstract class UiBase {
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
     protected fun vm() = ViewModelProvider(rule.activity)[MainVM::class.java]
+    /** the screen with every window on it (sheets and menus are windows of their own), saved as a picture to check by eye */
+    protected fun screenAll(path: String) = runCatching<Unit> {
+        rule.runOnUiThread {
+            val wmg = Class.forName("android.view.WindowManagerGlobal").getMethod("getInstance").invoke(null)
+            @Suppress("UNCHECKED_CAST")
+            val views = wmg.javaClass.getDeclaredField("mViews").apply { isAccessible = true }.get(wmg) as List<android.view.View>
+            val root = rule.activity.window.decorView
+            val bmp = android.graphics.Bitmap.createBitmap(root.width, root.height, android.graphics.Bitmap.Config.ARGB_8888)
+            val c = android.graphics.Canvas(bmp)
+            for (v in views) {
+                val at = IntArray(2); v.getLocationOnScreen(at)
+                val lp = v.layoutParams as? android.view.WindowManager.LayoutParams
+                if (v !== root && lp != null && lp.dimAmount > 0f && (lp.flags and android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND) != 0) c.drawColor(android.graphics.Color.argb((lp.dimAmount * 255).toInt(), 0, 0, 0))
+                c.save(); c.translate(at[0].toFloat(), at[1].toFloat()); v.draw(c); c.restore()
+            }
+            java.io.File(path).outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
+        }
+    }.onFailure { java.io.File("$path.txt").writeText(it.stackTraceToString()) }
     protected fun text(t: String): Boolean {
         val end = System.currentTimeMillis() + 3000
         while (true) {

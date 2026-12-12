@@ -58,6 +58,10 @@ data class ProjectInfo(val id: String, val name: String, val instructions: Strin
 @Serializable
 data class UsageStat(val requests: Int = 0, val tokensIn: Long = 0, val tokensOut: Long = 0, val costUsd: Double = 0.0, val estimated: Boolean = false, val unpriced: Int = 0)
 
+/** A variable the user set for their sandbox (NAME=value). The value stays on this phone, encrypted, and goes only to their own sandbox. */
+@Serializable
+data class EnvVar(val id: String, val name: String, val value: String)
+
 /** One API key in the hidden key box. The model only ever sees [name] and [baseUrl]; [key] is used by the app alone. */
 @Serializable
 data class VaultKey(
@@ -370,6 +374,23 @@ class Extras(ctx: Context) {
     )
     val vault: StateFlow<List<VaultKey>> = _vault.asStateFlow()
     private fun saveVault(list: List<VaultKey>) { _vault.value = list; prefs.edit().putString("vault", AppJson.encodeToString(list)).apply() }
+    private val _envVars = MutableStateFlow(runCatching { AppJson.decodeFromString<List<EnvVar>>(prefs.getString("envVars", "[]") ?: "[]") }.getOrDefault(emptyList()))
+    /** the user's own sandbox variables (Settings > Environment variables) */
+    val envVars: StateFlow<List<EnvVar>> = _envVars.asStateFlow()
+    private fun saveEnv(l: List<EnvVar>) { _envVars.value = l; prefs.edit().putString("envVars", AppJson.encodeToString(l)).apply() }
+    /** a name a shell accepts: letters, digits and _, not starting with a digit; upper case by habit */
+    fun envName(raw: String) = raw.trim().uppercase().replace(Regex("[^A-Z0-9_]+"), "_").trim('_').let { if (it.firstOrNull()?.isDigit() == true) "_$it" else it }.take(128)
+    /** adds or replaces by id (an empty value keeps the stored one) or by name */
+    fun upsertEnv(v: EnvVar) {
+        val name = envName(v.name)
+        if (name.isEmpty()) return
+        val cur = _envVars.value
+        val old = cur.firstOrNull { it.id == v.id } ?: cur.firstOrNull { it.name == name }
+        val next = EnvVar(old?.id ?: v.id, name, v.value.ifEmpty { old?.value.orEmpty() })
+        saveEnv(if (old != null) cur.map { if (it.id == old.id) next else it }.filter { it.id == old.id || it.name != name } else cur + next)
+    }
+    fun removeEnv(id: String) = saveEnv(_envVars.value.filterNot { it.id == id })
+
     fun vaultName(raw: String) = raw.trim().lowercase().replace(Regex("[^a-z0-9_-]+"), "-").trim('-').take(32)
     /** Adds or replaces a key by id. An empty key keeps the one already stored (editing a key without retyping it). */
     fun upsertVault(k: VaultKey) {

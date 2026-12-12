@@ -60,6 +60,11 @@ class SandboxKeysNamesTest {
         val info = SandboxKeys.info(keys).toString()
         assertTrue(keys.none { info.contains(it.value) })
         assertEquals("show [hidden] and [hidden]", SandboxKeys.redact("show ow-1234567890 and gho_APP_123456", keys))
+        // a variable the user set in Settings comes first and wins over the app's key of the same name
+        val own = SandboxKeys.build("gho_APP_123456", "octo", "", "", emptyList(), emptyList(), "",
+            listOf(com.aura.agent.data.EnvVar("e1", "GITHUB_TOKEN", "ghp_MINE_999999"), com.aura.agent.data.EnvVar("e2", "DATABASE_URL", "postgres://u:p@h/db")))
+        assertEquals(listOf("GITHUB_TOKEN", "DATABASE_URL", "GH_TOKEN"), own.map { it.env })
+        assertEquals("ghp_MINE_999999", SandboxKeys.env(own)["GITHUB_TOKEN"]); assertEquals("Your variable", own[0].source)
         // no GitHub connection: the codespace token is the GitHub key
         assertEquals("ghp_cs_123456", SandboxKeys.env(SandboxKeys.build("", "", "ghp_cs_123456", "", emptyList(), emptyList(), ""))["GITHUB_TOKEN"])
     }
@@ -99,6 +104,10 @@ class WindowKeysTest {
             assertTrue("git's empty helper reset still passes: $ex", ex.contains("v0=[] n=1"))
             assertFalse("no key in any event, result or prompt", o["leak"]!!.jsonPrimitive.boolean)
             assertEquals(listOf("Done A"), o["a_text"]!!.jsonArray.map { it.jsonPrimitive.content })
+            // Settings lists the names set on the sandbox (never values), without the server's own login
+            val names = o["env_names"]!!.jsonArray.map { it.jsonPrimitive.content }
+            assertTrue(names.toString(), "MACHINE_SECRET_TOKEN" in names && "GITHUB_TOKEN" in names)
+            assertFalse(names.toString(), "AURA_PASS" in names || "AURA_USER" in names || "PATH" in names)
         } finally { dir.deleteRecursively() }
     }
 
@@ -273,6 +282,26 @@ class SandboxKeysAppTest {
             c.exec("echo hi", 10)
             assertTrue(execBodies.single().contains("OPENWEATHER_API_KEY"))
         } finally { s.shutdown(); CloudClient.resetUpdateTries(); CloudClient.bundledScript = before }
+    }
+
+    @Test fun the_users_own_variables_are_kept_and_always_go() {
+        val app = ApplicationProvider.getApplicationContext<App>()
+        app.extras.envVars.value.forEach { app.extras.removeEnv(it.id) }
+        app.store.setGithub("gho_APPTOKEN_123456", "octo")
+        app.extras.upsertEnv(com.aura.agent.data.EnvVar("a", "my-db url", "postgres://x"))
+        assertEquals("a name a shell accepts", listOf("MY_DB_URL"), app.extras.envVars.value.map { it.name })
+        app.extras.upsertEnv(com.aura.agent.data.EnvVar("b", "MY_DB_URL", "postgres://y"))
+        assertEquals("the same name replaces, no copy", listOf("a" to "postgres://y"), app.extras.envVars.value.map { it.id to it.value })
+        app.extras.upsertEnv(com.aura.agent.data.EnvVar("a", "MY_DB_URL", ""))
+        assertEquals("editing without retyping keeps the value", "postgres://y", app.extras.envVars.value.single().value)
+        app.extras.upsertEnv(com.aura.agent.data.EnvVar("c", "  ", "v"))
+        assertEquals(1, app.extras.envVars.value.size)
+        app.extras.setSandboxKeys(true)
+        assertTrue(SandboxKeys.env(SandboxKeys.of(app)).keys.containsAll(listOf("MY_DB_URL", "GITHUB_TOKEN")))
+        app.extras.setSandboxKeys(false)
+        assertEquals("with the app's keys off, only the user's own go", mapOf("MY_DB_URL" to "postgres://y"), SandboxKeys.env(SandboxKeys.of(app)))
+        app.extras.removeEnv("a"); app.extras.setSandboxKeys(true)
+        assertTrue(app.extras.envVars.value.isEmpty())
     }
 
     @Test fun update_now_reports_an_up_to_date_server() = runBlocking {

@@ -151,6 +151,10 @@ class Store(ctx: Context) {
 
     private val _theme = MutableStateFlow(s("theme", "system"))
     val theme = _theme.asStateFlow()
+    /** answers in a serif type, the way Claude's app shows them */
+    private val _serif = MutableStateFlow(prefs.getBoolean("serifAnswers", true))
+    val serifAnswers = _serif.asStateFlow()
+    fun setSerifAnswers(v: Boolean) { _serif.value = v; prefs.edit().putBoolean("serifAnswers", v).apply() }
     private val _supaUrl = MutableStateFlow(s("supaUrl", BuildConfig.SUPABASE_URL))
     val supaUrl = _supaUrl.asStateFlow()
     private val _supaKey = MutableStateFlow(s("supaKey", BuildConfig.SUPABASE_KEY))

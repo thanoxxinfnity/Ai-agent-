@@ -415,6 +415,12 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
         }
     }
     selectText?.let { SelectTextDialog(it) { selectText = null } }
+    // the Summary sheet of one turn's work (opened from its folded steps)
+    var summaryStep by rememberSaveable { mutableStateOf<String?>(null) }
+    summaryStep?.let { sid ->
+        val items = remember(messages, sid) { summaryItems(messages, sid) }
+        if (items.isEmpty()) summaryStep = null else SummarySheet(items, liveState.value) { summaryStep = null }
+    }
     val state = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val atBottom by remember { derivedStateOf { state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset < 120 } }
@@ -483,7 +489,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
                 Text("Or reply to change the plan", color = A.dim, fontSize = 12.sp)
             }
         }
-        items(rowsReversed, key = { it.key }) { row -> if (row is ChatRow.Steps) ToolGroup(row.steps, liveState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor) else { val m = (row as ChatRow.One).m; MessageItem(m, liveState, thinkLiveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }, onStop = { vm.cloudStopWaiting() }, onUser = onUser) { vm.speak(m.id, m.content) } } }
+        items(rowsReversed, key = { it.key }) { row -> if (row is ChatRow.Steps) ToolGroup(row.steps) { summaryStep = row.steps.first().id } else { val m = (row as ChatRow.One).m; MessageItem(m, liveState, thinkLiveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }, onStop = { vm.cloudStopWaiting() }, onUser = onUser) { vm.speak(m.id, m.content) } } }
     }
     AnimatedVisibility(
         visible = !atBottom, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
@@ -902,31 +908,32 @@ internal sealed class ChatRow(val key: String) {
 
 /**
  * A run of finished steps as one quiet line, the way a coding assistant shows its work: a terminal mark, "Ran 3 commands, read 2 files"
- * (or what a single step did) and an arrow. Tap to list the steps; tap a step for its output.
+ * (or what a single step did) and an arrow. Tap it for the Summary of the turn: every step with its output and the files it changed.
  */
 @Composable
-private fun ToolGroup(steps: List<MessageEntity>, live: State<Map<String, String>>, onShare: (Attachment) -> Unit, onSave: (Attachment) -> Unit, onPreview: (Attachment) -> Unit, onEdit: (Attachment) -> Unit) {
-    var open by rememberSaveable(steps.first().id) { mutableStateOf(false) }
+private fun ToolGroup(steps: List<MessageEntity>, onOpen: () -> Unit) {
     val failed = steps.count { it.isError }
     val title = remember(steps.map { it.id }) { com.aura.agent.agent.StepSummary.title(steps.map { it.toolName.orEmpty() to it.toolArgs }) }
-    val turn by animateFloatAsState(if (open) 90f else 0f, label = "chev")
-    val rail = A.border
-    Column(Modifier.fillMaxWidth().testTag("step-group")) {
-        Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { open = !open }.padding(vertical = 6.dp, horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically) {
-            AIcon(R.drawable.ic_terminal, tint = A.dim, size = 16.dp)
-            Spacer(Modifier.width(10.dp))
-            Text(title, color = A.dim, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).testTag("step-group-title"))
-            if (failed > 0) Text("  ·  $failed failed", color = A.danger, fontSize = 13.sp, maxLines = 1)
-            Spacer(Modifier.width(6.dp))
-            AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 16.dp, modifier = Modifier.rotate(turn))
+    val added = remember(steps.map { it.id }) { steps.sumOf { st -> com.aura.agent.agent.StepView.diffs(st.toolName.orEmpty(), st.toolArgs).sumOf { it.added } } }
+    // the mark of what the run did most: commands win, else the commonest kind (a web search shows the search mark)
+    val mark = remember(steps.map { it.id }) {
+        val marks = steps.map { com.aura.agent.agent.StepView.mark(it.toolName.orEmpty()) }
+        if (com.aura.agent.agent.StepView.Mark.TERMINAL in marks) com.aura.agent.agent.StepView.Mark.TERMINAL
+        else marks.groupingBy { it }.eachCount().maxByOrNull { it.value }?.key ?: com.aura.agent.agent.StepView.Mark.OTHER
+    }
+    Row(
+        Modifier.fillMaxWidth().testTag("step-group").clip(RoundedCornerShape(10.dp)).clickable(onClick = onOpen).padding(vertical = 6.dp, horizontal = 2.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(28.dp).clip(RoundedCornerShape(8.dp)).border(1.dp, A.border, RoundedCornerShape(8.dp)), contentAlignment = Alignment.Center) {
+            AIcon(markIcon(mark), tint = A.dim, size = 15.dp)
         }
-        AnimatedVisibility(open) {
-            Column(Modifier.padding(start = 6.dp, top = 2.dp).drawBehind {
-                drawLine(rail, Offset(0f, 0f), Offset(0f, size.height), strokeWidth = 1.5.dp.toPx())
-            }.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                steps.forEach { ToolStep(it, live, onShare, onSave, onPreview, onEdit) }
-            }
-        }
+        Spacer(Modifier.width(10.dp))
+        Text(title, color = A.dim, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).testTag("step-group-title"))
+        if (added > 0) Text("  +$added", color = if (A.dark) androidx.compose.ui.graphics.Color(0xFF8FD69A) else androidx.compose.ui.graphics.Color(0xFF2F7A35), fontSize = 14.sp, maxLines = 1)
+        if (failed > 0) Text("  ·  $failed failed", color = A.danger, fontSize = 13.sp, maxLines = 1)
+        Spacer(Modifier.width(6.dp))
+        AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 16.dp)
     }
 }
 

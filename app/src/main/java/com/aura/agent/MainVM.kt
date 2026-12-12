@@ -138,6 +138,10 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     }
     /** the variable names the user's keys get on the sandbox (Settings shows them; never the values) */
     fun sandboxKeyNames(): List<String> = com.aura.agent.agent.SandboxKeys.of(a).map { it.env }
+    /** every variable the sandbox gets from the app, with where it comes from */
+    fun sandboxKeys(): List<com.aura.agent.agent.SandboxKeys.Key> = com.aura.agent.agent.SandboxKeys.of(a)
+    /** names set on the sandbox itself; null = the server is too old to say; throws when it cannot be reached */
+    suspend fun sandboxOwnNames(): List<String>? = withContext(Dispatchers.IO) { a.window.client().envNames() }
 
     /** Settings > Update the sandbox server */
     fun updateSandboxServer(done: (String) -> Unit) = viewModelScope.launch(Dispatchers.IO) {

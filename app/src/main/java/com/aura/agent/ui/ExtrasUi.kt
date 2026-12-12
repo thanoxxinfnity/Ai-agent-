@@ -44,7 +44,7 @@ internal fun CardRow(modifier: Modifier = Modifier, content: @Composable RowScop
 }
 
 @Composable
-private fun AuraSwitch(checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+internal fun AuraSwitch(checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
     Switch(
         checked = checked, onCheckedChange = onChange, modifier = Modifier.testTag(tag),
         colors = SwitchDefaults.colors(checkedTrackColor = A.accent, checkedThumbColor = A.onAccent, uncheckedTrackColor = A.border, uncheckedThumbColor = A.dim, uncheckedBorderColor = Color.Transparent),
@@ -1281,4 +1281,100 @@ fun AndroidControlSection(vm: MainVM) {
             else { vm.extras.setBubbleOn(want); com.aura.agent.agent.OverlayService.sync(app) }
         }
     }
+}
+
+// ------------------------------------------------------------------ environment variables
+
+/**
+ * Settings > Environment variables: every variable the sandbox gets, where each comes from (GitHub, the key box, a provider, or one
+ * the user added here), and the names the sandbox already has on its own. Values never show; the AI only learns the names.
+ */
+@Composable
+fun EnvSection(vm: MainVM) {
+    val own by vm.extras.envVars.collectAsState()
+    val useKeys by vm.extras.sandboxKeys.collectAsState()
+    val vaultKeys by vm.extras.vault.collectAsState()
+    val ghToken by vm.store.githubToken.collectAsState()
+    val vercel by vm.store.vercelToken.collectAsState()
+    val provs by vm.store.providers.collectAsState()
+    val sandbox by vm.extras.sandboxUrl.collectAsState()
+    val keys = remember(own, useKeys, vaultKeys, ghToken, vercel, provs) { vm.sandboxKeys() }
+    var editing by remember { mutableStateOf<com.aura.agent.data.EnvVar?>(null) }
+    var adding by remember { mutableStateOf(false) }
+    var machine by remember { mutableStateOf<List<String>?>(null) }
+    var machineNote by remember { mutableStateOf("") }
+    LaunchedEffect(sandbox) {
+        machine = null; machineNote = ""
+        if (sandbox.isNotBlank()) runCatching { vm.sandboxOwnNames() }
+            .onSuccess { if (it == null) machineNote = "Update the sandbox server (Cloud services) to see the variables it has on its own." else machine = it }
+            .onFailure { machineNote = "Your sandbox did not answer, so its own variables are not listed." }
+    }
+    Text("Every command on your sandbox gets these as environment variables, in window mode, phone mode and the gateway. The AI only sees the names (like \$GITHUB_TOKEN), never the values, and they are hidden from every output. Values stay encrypted on this phone." +
+        if (!useKeys) " The app's own keys are switched off (Cloud services > Use my keys on the sandbox): only the variables you add here go." else "",
+        color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.dp, A.border, RoundedCornerShape(16.dp)).background(A.surface).testTag("env-list")) {
+        if (keys.isEmpty()) Text("No variables yet. Add one below, or connect GitHub, Vercel or an API key.", color = A.dim, fontSize = 14.sp, modifier = Modifier.padding(16.dp))
+        keys.forEachIndexed { i, k ->
+            if (i > 0) Box(Modifier.fillMaxWidth().padding(start = 16.dp).height(1.dp).background(A.border))
+            val mine = own.firstOrNull { it.name == k.env }
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 10.dp, bottom = 10.dp).testTag("env-row"), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(k.env, color = A.text, fontFamily = FontFamily.Monospace, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(k.source + "  ·  " + "•".repeat(8), color = A.dim, fontSize = 12.sp, maxLines = 1)
+                }
+                if (mine != null) {
+                    IconButton({ editing = mine }, Modifier.testTag("env-edit")) { AIcon(R.drawable.ic_edit, tint = A.dim, size = 19.dp) }
+                    IconButton({ vm.extras.removeEnv(mine.id) }, Modifier.testTag("env-delete")) { AIcon(R.drawable.ic_trash, tint = A.dim, size = 19.dp) }
+                } else Spacer(Modifier.width(12.dp))
+            }
+        }
+    }
+    Spacer(Modifier.height(10.dp))
+    PillButton("Add a variable", { adding = true }, primary = false, icon = R.drawable.ic_plus, modifier = Modifier.testTag("env-add"))
+    if (sandbox.isNotBlank()) {
+        Spacer(Modifier.height(14.dp))
+        Text("Already set on your sandbox", color = A.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 2.dp))
+        Text(
+            when {
+                machine == null && machineNote.isBlank() -> "Checking..."
+                machine != null && machine!!.isEmpty() -> "Nothing found in its shell files (~/.bashrc, ~/.profile, ~/.env) or its own keys."
+                machine != null -> machine!!.joinToString(", ") { "\$$it" } + "\nFound in its shell files and its own environment; they are used too."
+                else -> machineNote
+            },
+            color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(start = 2.dp, top = 2.dp).testTag("env-machine"),
+        )
+    }
+    if (adding) EnvDialog(null, { adding = false }) { vm.extras.upsertEnv(it); adding = false }
+    editing?.let { e -> EnvDialog(e, { editing = null }) { vm.extras.upsertEnv(it); editing = null } }
+}
+
+@Composable
+private fun EnvDialog(existing: com.aura.agent.data.EnvVar?, onDismiss: () -> Unit, onSave: (com.aura.agent.data.EnvVar) -> Unit) {
+    var name by remember { mutableStateOf(existing?.name ?: "") }
+    var value by remember { mutableStateOf("") }
+    var err by remember { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss, containerColor = A.surface, modifier = Modifier.testTag("env-dialog"),
+        title = { Text(if (existing == null) "Add a variable" else "Edit ${existing.name}", fontFamily = FontFamily.Serif) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Field("Name", name, { name = it; err = "" }, placeholder = "MY_API_TOKEN", mono = true, tag = "env-name")
+                Field(if (existing == null) "Value" else "New value (leave empty to keep it)", value, { value = it; err = "" }, placeholder = "paste it here", secret = true, mono = true, tag = "env-value")
+                Text("Only your own sandbox gets it. The AI sees the name, never the value.", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp)
+                if (err.isNotBlank()) Text(err, color = A.danger, fontSize = 13.sp)
+            }
+        },
+        confirmButton = {
+            TextButton({
+                val n = name.trim()
+                when {
+                    n.isEmpty() -> err = "Type a name, for example MY_API_TOKEN."
+                    !Regex("^[A-Za-z_][A-Za-z0-9_]*$").matches(n) -> err = "Use letters, digits and _ only, not starting with a digit."
+                    existing == null && value.isEmpty() -> err = "Type the value."
+                    else -> onSave(com.aura.agent.data.EnvVar(existing?.id ?: com.aura.agent.data.Ids.id(), n, value))
+                }
+            }, Modifier.testTag("env-save")) { Text("Save", color = A.accent) }
+        },
+        dismissButton = { TextButton(onDismiss) { Text("Cancel", color = A.dim) } },
+    )
 }
