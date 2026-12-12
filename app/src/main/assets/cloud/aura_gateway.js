@@ -18,7 +18,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '7';
+const VERSION = '8';
 const PORT = parseInt(process.env.AURA_GATEWAY_PORT || '8790', 10);
 const HOST = process.env.AURA_GATEWAY_HOST || '127.0.0.1';
 const TOKEN = process.env.AURA_GATEWAY_TOKEN || '';
@@ -37,13 +37,13 @@ fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
 const tasks = new Map();   // id -> task (with the provider key only in memory, never on disk)
 
 function save(t) {
-  const { provider, messages, system, cancelled, ...rest } = t;
+  const { provider, messages, system, cancelled, env, ...rest } = t;
   const file = path.join(DIR, t.id + '.json');
   fs.writeFile(file + '.tmp', JSON.stringify(rest), { mode: 0o600 }, (e) => { if (!e) fs.rename(file + '.tmp', file, () => {}); });
 }
 
 function publicView(t) {
-  const { provider, messages, system, cancelled, ...rest } = t;
+  const { provider, messages, system, cancelled, env, ...rest } = t;
   return rest;
 }
 
@@ -148,10 +148,39 @@ const SANDBOX_TOOLS = [
 const tail = (t, n = 12000) => (t.length > n ? '[...cut...]\n' + t.slice(-n) : t);
 const resolvePath = (p) => { p = String(p || '.'); if (p.startsWith('~')) p = path.join(os.homedir(), p.slice(1)); return path.resolve(WORK, p); };
 
+/** The user's keys from the app go in as environment variables; with a GitHub token git push works without a token in any URL or file. */
+function taskEnv(task) {
+  const env = Object.assign({}, process.env, task.env || {}, { AURA_GATEWAY_TOKEN: '', AURA_PASS: '', AURA_USER: '' });
+  const own = task.env || {};
+  const tok = own.GH_TOKEN || own.GITHUB_TOKEN || env.GH_TOKEN || env.GITHUB_TOKEN;
+  if (tok) {
+    Object.assign(env, { GH_TOKEN: tok, GITHUB_TOKEN: tok, GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_COUNT: '2',
+      GIT_CONFIG_KEY_0: 'credential.https://github.com.helper', GIT_CONFIG_VALUE_0: '',
+      GIT_CONFIG_KEY_1: 'credential.https://github.com.helper',
+      GIT_CONFIG_VALUE_1: '!f() { test "$1" = get && echo username=x-access-token && echo "password=$GH_TOKEN"; }; f' });
+  }
+  return env;
+}
+
+const SECRET_NAME = /TOKEN|SECRET|PASSW|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|_KEY$|^KEY$|_PAT$|CREDENTIAL|AUTH|DATABASE_URL|_DSN$|WEBHOOK/i;
+const NOT_SECRET = /PATH|SOCK|_DIR$|_FILE$|_HOME$|XAUTHORITY/i;
+
+/** Every key value this task could print (the app's keys, keys set on this machine, the provider key): never shown in a result. */
+function hideKeys(text, task) {
+  const vals = new Set();
+  const env = Object.assign({}, process.env, task.env || {});
+  for (const [k, v] of Object.entries(env)) if (typeof v === 'string' && v.length >= 8 && !v.startsWith('/') && SECRET_NAME.test(k) && !NOT_SECRET.test(k)) vals.add(v);
+  for (const v of Object.values(task.env || {})) if (typeof v === 'string' && v.length >= 8) vals.add(v);
+  if (task.provider && task.provider.apiKey && task.provider.apiKey.length >= 8) vals.add(task.provider.apiKey);
+  let out = String(text);
+  for (const v of [...vals].sort((a, b) => b.length - a.length)) out = out.split(v).join('[hidden]');
+  return out;
+}
+
 function bash(command, seconds, task) {
   return new Promise((resolve) => {
     fs.mkdirSync(WORK, { recursive: true });
-    const child = spawn('bash', ['-lc', command], { cwd: WORK, env: Object.assign({}, process.env, { AURA_GATEWAY_TOKEN: '' }), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    const child = spawn('bash', ['-lc', command], { cwd: WORK, env: taskEnv(task), stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     let out = '';
     const add = (b) => { out += b.toString('utf8'); if (out.length > 200000) out = out.slice(-100000); };
     child.stdout.on('data', add); child.stderr.on('data', add);
@@ -591,12 +620,12 @@ async function runTask(task) {
           msgs.push({ role: 'assistant', content: r.content || null, tool_calls: r.calls });
           for (const c of r.calls) {
             task.log.push({ tool: c.function.name, args: c.function.arguments.slice(0, 300) });
-            const res = await runTool(c.function.name, c.function.arguments, task);
+            const res = hideKeys(await runTool(c.function.name, c.function.arguments, task), task);
             msgs.push({ role: 'tool', tool_call_id: c.id, content: res.slice(0, 16000) });
           }
         } else {
           task.log.push({ tool: textCall.name, args: JSON.stringify(textCall.args).slice(0, 300) });
-          const res = await runTool(textCall.name, textCall.args, task);
+          const res = hideKeys(await runTool(textCall.name, textCall.args, task), task);
           msgs.push({ role: 'assistant', content: r.content });
           msgs.push({ role: 'user', content: `Result of ${textCall.name}:\n${res.slice(0, 16000)}\n\nContinue the task; answer in plain text when you have enough.` });
         }
@@ -638,6 +667,7 @@ async function runTask(task) {
   } finally {
     task.finishedAt = Date.now();
     delete task.provider;     // the key is forgotten the moment the task ends
+    delete task.env;
     delete task.messages;
     delete task.system;
     save(task);
@@ -698,7 +728,12 @@ const server = http.createServer(async (req, res) => {
         sandboxTools: b.sandboxTools === true, activity: 'Starting',
         provider: { baseUrl: p.baseUrl, apiKey: p.apiKey || '', model: p.model, headers: p.headers || {}, fallbackModels: Array.isArray(p.fallbackModels) ? p.fallbackModels.filter((m) => typeof m === 'string').slice(0, 3) : [] },
         system, messages: messages.filter((x) => x.role !== 'system'),
+        env: {},
       };
+      // the user's keys from the app, as environment variables for this task's commands (memory only, never on disk)
+      if (b.env && typeof b.env === 'object') {
+        for (const [k, v] of Object.entries(b.env).slice(0, 100)) if (/^[A-Za-z_][A-Za-z0-9_]{0,127}$/.test(k) && typeof v === 'string' && v && v.length < 20000) task.env[k] = v;
+      }
       tasks.set(id, task); save(task);
       runTask(task);   // runs on its own; the answer is read later with GET
       return send(res, 200, { ok: true, taskId: id });
@@ -729,5 +764,5 @@ if (require.main === module) {
   server.listen(PORT, HOST, () => console.log(`Aura gateway v${VERSION} on http://${HOST}:${PORT} (tasks in ${DIR})`));
 } else {
   // loaded by the tests: the parts that need no server
-  module.exports = { VERSION, splitThink, fakedResult, parseDdg, parseBing, parseRss, realLink, excerpt, searchAll, webSearch, research, readPage, textToolCall };
+  module.exports = { VERSION, splitThink, fakedResult, parseDdg, parseBing, parseRss, realLink, excerpt, searchAll, webSearch, research, readPage, textToolCall, hideKeys, taskEnv };
 }

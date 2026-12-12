@@ -40,12 +40,25 @@ class ExecResult(val exit: Int, val stdout: String, val stderr: String) {
 
 /** Talks to the exec server inside a codespace through its private forwarded port, or a user's own tunnelled sandbox. GitHub authenticates
  * the PAT header for a codespace; a sandbox the user runs themselves can instead require a username and password (HTTP Basic). */
-class CloudClient(private val base: String, private val pat: String, private val basicAuth: Pair<String, String>? = null) {
+class CloudClient(
+    private val base: String, private val pat: String, private val basicAuth: Pair<String, String>? = null,
+    /** the user's keys (GitHub, Vercel, API keys...) as environment variables for every command on their own sandbox: in the request body, never in a command line */
+    private val keyEnv: () -> Map<String, String> = { emptyMap() },
+) {
     companion object {
         /** the exec_server.py shipped inside this app (set by App) */
         @Volatile var bundledScript: (() -> String?)? = null
-        private val updateTried = java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+        /** when an update was last tried per address: a failed one is tried again after a while, not only after an app restart */
+        private val updateTried = java.util.concurrent.ConcurrentHashMap<String, Long>()
+        private const val RETRY_UPDATE_MS = 10 * 60_000L
         fun resetUpdateTries() = updateTried.clear()
+        /** git asks this helper for the GitHub token, so it never goes into a URL, a file or the git config */
+        val GIT_HELPER = mapOf(
+            "GIT_TERMINAL_PROMPT" to "0", "GIT_CONFIG_COUNT" to "2",
+            "GIT_CONFIG_KEY_0" to "credential.https://github.com.helper", "GIT_CONFIG_VALUE_0" to "",
+            "GIT_CONFIG_KEY_1" to "credential.https://github.com.helper",
+            "GIT_CONFIG_VALUE_1" to "!f() { test \"\$1\" = get && echo username=x-access-token && echo \"password=\$GH_TOKEN\"; }; f",
+        )
         @Volatile var lastUpdateError: String? = null
         private const val NEW_SCRIPT = "/tmp/aura-exec-new.py"
         /** run by the old server itself: its own process is the parent of this shell, so its script, folder, interpreter and settings are known */
@@ -93,19 +106,24 @@ class CloudClient(private val base: String, private val pat: String, private val
      * the new one is put in its place and the server restarts itself (same file, folder, port and login settings), so a fix never
      * waits for the user to update it by hand. Tried once per address per app run. True when the sandbox now runs the new version.
      */
-    suspend fun updateServerIfOld(busyHere: Boolean = false, onStatus: suspend (String) -> Unit = {}): Boolean {
+    suspend fun updateServerIfOld(busyHere: Boolean = false, force: Boolean = false, onStatus: suspend (String) -> Unit = {}): Boolean {
         val script = bundledScript?.invoke() ?: run { lastUpdateError = "no bundled script"; return false }
         val want = Regex("VERSION = \"(\\d+)\"").find(script)?.groupValues?.get(1)?.toIntOrNull() ?: run { lastUpdateError = "no version in bundled script"; return false }
         val have = serverVersion() ?: run { lastUpdateError = "the sandbox does not report a version"; return false }
         if (have >= want) { lastUpdateError = "up to date (have v$have, app has v$want)"; return false }
         // a restart would cut off a task that is running there (it lives in the server's memory): the update waits for a quiet moment
-        if (busyHere || (serverBusy() ?: 0) > 0) { lastUpdateError = "the sandbox is busy with a task; updating later"; return false }
-        if (!updateTried.add(base)) { lastUpdateError = "already tried for $base"; return false }
+        // a server that counts its own running tasks is trusted; an older one that does not is asked about through this phone's own rows
+        val running = serverBusy() ?: if (busyHere) 1 else 0
+        if (running > 0) { lastUpdateError = "the sandbox is busy with a task; updating later"; return false }
+        val last = updateTried[base]
+        if (!force && last != null && System.currentTimeMillis() - last < RETRY_UPDATE_MS) { lastUpdateError = "already tried for $base a moment ago"; return false }
+        updateTried[base] = System.currentTimeMillis()
         onStatus("Updating the Aura server on your sandbox (v$have to v$want)...")
         return try {
             upload(NEW_SCRIPT, script.toByteArray())
             // the old server is stopped a moment after it answers; if the answer itself is lost, the polling below still tells
-            val r = try { exec(RESTART, 30) } catch (e: java.io.IOException) { ExecResult(-1, "", e.toString()) }
+            // without the user's keys: the restarted server would otherwise keep them in its own environment for good
+            val r = try { exec(RESTART, 30, withKeys = false) } catch (e: java.io.IOException) { ExecResult(-1, "", e.toString()) }
             var ok = false
             for (i in 0 until 40) { kotlinx.coroutines.delay(750); if ((serverVersion() ?: 0) >= want) { ok = true; break } }
             if (!ok) lastUpdateError = "restart did not come back as v$want (exit ${r.exit}: ${(r.stdout + r.stderr).take(300)}; now ${serverVersion()})"
@@ -189,16 +207,33 @@ class CloudClient(private val base: String, private val pat: String, private val
     suspend fun agentCancel(task: String) { json("/agent/cancel", buildJsonObject { put("task", task) }, 15) }
     suspend fun agentDelete(task: String) { json("/agent/delete", buildJsonObject { put("task", task) }, 15) }
 
-    private fun mask(t: String) = if (pat.length >= 8) t.replace(pat, "***") else t
-
-    /** The user's own Codespace PAT is passed as GH_TOKEN so `gh` and git inside the codespace act as that user. */
-    private fun body(cmd: String, timeoutSec: Int, cwd: String?, env: Map<String, String>) = buildJsonObject {
-        put("cmd", cmd); put("timeout", timeoutSec); cwd?.let { put("cwd", it) }
-        putJsonObject("env") { put("GH_TOKEN", pat); put("GITHUB_TOKEN", pat); env.forEach { (k, v) -> put(k, v) } }
+    /** the token and every key this client sends: none of them is ever shown in an output */
+    private fun secrets(): List<String> = (listOf(pat) + keyEnv().values).filter { it.length >= 8 }.distinct().sortedByDescending { it.length }
+    private fun mask(t: String, s: List<String> = secrets()) = s.fold(t) { acc, v -> acc.replace(v, if (v == pat) "***" else "[hidden]") }
+    /** how much of the end of [masked] could still be the start of a secret (held back until the next piece of output) */
+    private fun heldBack(masked: String, s: List<String>): Int {
+        var keep = 0
+        for (v in s) for (k in minOf(masked.length, v.length - 1) downTo keep + 1) {
+            if (v.startsWith(masked.substring(masked.length - k))) { keep = k; break }
+        }
+        return keep
     }
 
-    suspend fun exec(cmd: String, timeoutSec: Int = 300, cwd: String? = null, env: Map<String, String> = emptyMap()): ExecResult {
-        val j = json("/exec", body(cmd, timeoutSec, cwd, env), timeoutSec + 30L).jsonObject
+    /** The user's own Codespace PAT is passed as GH_TOKEN so `gh` and git inside the codespace act as that user; on the user's own sandbox their keys go along. */
+    private fun body(cmd: String, timeoutSec: Int, cwd: String?, env: Map<String, String>, withKeys: Boolean = true) = buildJsonObject {
+        put("cmd", cmd); put("timeout", timeoutSec); cwd?.let { put("cwd", it) }
+        putJsonObject("env") {
+            // an empty token is never sent: it would blank one the user set on the sandbox
+            if (pat.isNotBlank()) { put("GH_TOKEN", pat); put("GITHUB_TOKEN", pat) }
+            val keys = if (withKeys) keyEnv() else emptyMap()
+            keys.forEach { (k, v) -> put(k, v) }
+            if (!keys["GH_TOKEN"].isNullOrBlank()) GIT_HELPER.forEach { (k, v) -> put(k, v) }
+            env.forEach { (k, v) -> put(k, v) }
+        }
+    }
+
+    suspend fun exec(cmd: String, timeoutSec: Int = 300, cwd: String? = null, env: Map<String, String> = emptyMap(), withKeys: Boolean = true): ExecResult {
+        val j = json("/exec", body(cmd, timeoutSec, cwd, env, withKeys), timeoutSec + 30L).jsonObject
         return ExecResult(
             j["exit"]?.jsonPrimitive?.intOrNull ?: -1, mask(j["stdout"]?.jsonPrimitive?.contentOrNull.orEmpty()),
             mask(j["stderr"]?.jsonPrimitive?.contentOrNull.orEmpty()),
@@ -239,6 +274,7 @@ class CloudClient(private val base: String, private val pat: String, private val
             }
             val full = StringBuilder()
             var pending = StringBuilder()
+            val sec = secrets()
             var offset = 0
             var netFails = 0
             val deadline = System.currentTimeMillis() + (timeoutSec + 60) * 1000L
@@ -259,12 +295,9 @@ class CloudClient(private val base: String, private val pat: String, private val
                 netFails = 0
                 if (poll.output.isNotEmpty()) {
                     offset = poll.offset
-                    // mask first, then hold back only a tail that could still be the start of the token
-                    val masked = mask(pending.toString() + poll.output)
-                    var keep = 0
-                    for (k in minOf(masked.length, pat.length - 1) downTo 1) {
-                        if (pat.startsWith(masked.substring(masked.length - k))) { keep = k; break }
-                    }
+                    // mask first, then hold back only a tail that could still be the start of a key
+                    val masked = mask(pending.toString() + poll.output, sec)
+                    val keep = heldBack(masked, sec)
                     val safe = masked.substring(0, masked.length - keep)
                     pending = StringBuilder(masked.substring(masked.length - keep))
                     if (safe.isNotEmpty()) { full.append(safe); onChunk(safe) }
@@ -272,7 +305,7 @@ class CloudClient(private val base: String, private val pat: String, private val
                 if (poll.done) {
                     // everything is read: the server can forget the job and its output now (best effort, it also expires on its own)
                     runCatching { json("/exec_delete", buildJsonObject { put("job", jobId) }, 15) }
-                    if (pending.isNotEmpty()) { val m = mask(pending.toString()); full.append(m); onChunk(m) }
+                    if (pending.isNotEmpty()) { val m = mask(pending.toString(), sec); full.append(m); onChunk(m) }
                     return@withContext ExecResult(poll.exit ?: -1, full.toString(), "")
                 }
                 delay(700)
@@ -294,24 +327,22 @@ class CloudClient(private val base: String, private val pat: String, private val
                     if (!resp.isSuccessful) throw LlmError("Cloud ${resp.code}: ${resp.body?.string().orEmpty().take(300)}")
                     val full = StringBuilder()
                     var pending = StringBuilder()
+                    val sec = secrets()
                     var exit = -1
                     val src = resp.body!!.source()
                     while (true) {
                         val line = src.readUtf8Line() ?: break
                         val o = runCatching { AppJsonLenient.parseToJsonElement(line) as? JsonObject }.getOrNull() ?: continue
                         o["o"]?.jsonPrimitive?.contentOrNull?.let { chunk ->
-                            val masked = mask(pending.toString() + chunk)
-                            var keep = 0
-                            for (k in minOf(masked.length, pat.length - 1) downTo 1) {
-                                if (pat.startsWith(masked.substring(masked.length - k))) { keep = k; break }
-                            }
+                            val masked = mask(pending.toString() + chunk, sec)
+                            val keep = heldBack(masked, sec)
                             val safe = masked.substring(0, masked.length - keep)
                             pending = StringBuilder(masked.substring(masked.length - keep))
                             if (safe.isNotEmpty()) { full.append(safe); onChunk(safe) }
                         }
                         o["exit"]?.jsonPrimitive?.intOrNull?.let { exit = it }
                     }
-                    if (pending.isNotEmpty()) { val m = mask(pending.toString()); full.append(m); onChunk(m) }
+                    if (pending.isNotEmpty()) { val m = mask(pending.toString(), sec); full.append(m); onChunk(m) }
                     ExecResult(exit, full.toString(), "")
                 }
             } finally { handle.dispose() }

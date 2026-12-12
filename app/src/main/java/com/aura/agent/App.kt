@@ -97,6 +97,7 @@ class App : Application() {
         store, ::codespacePat, ::workspaceFiles, cloudApi, cloudPortUrl, cloudPollMs,
         sandboxUrlProvider = { extras.sandboxUrl.value },
         sandboxAuthProvider = { extras.sandboxUser.value.takeIf { it.isNotBlank() }?.let { it to extras.sandboxPass.value } },
+        sandboxKeysProvider = { com.aura.agent.agent.SandboxKeys.env(com.aura.agent.agent.SandboxKeys.of(this)) },
     )
 
     private val refreshing = AtomicBoolean(false)

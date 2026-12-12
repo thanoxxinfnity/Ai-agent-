@@ -100,9 +100,11 @@ class CloudTasks(private val app: App) {
             app.store.thinkMode.value.let { m -> if (m.thinks) " " + m.prompt + " " + ThinkMode.TAG_PROMPT else " " + m.prompt }
         // the search and browser addresses come from the three Settings fields, nothing is built in
         val own = isOwnSandbox()
+        val keys = if (own) SandboxKeys.of(app) else emptyList()
         val sys = if (own) system + " You run on the user's own sandbox machine and can use bash, read_file, write_file, edit_file and list_dir there " +
-            "(work folder ~/aura-work): plan, write the code, run it, read errors and fix them until it works, then report what you did and the result." else system
-        return Gateway.body(listOf("system" to sys) + chat, p, model, app.extras.searchUrl.value.trim(), app.extras.cloudMcpUrl.value.trim(), sandboxTools = own)
+            "(work folder ~/aura-work): plan, write the code, run it, read errors and fix them until it works, then report what you did and the result." +
+            SandboxKeys.promptNote(keys).let { if (it.isBlank()) "" else "\n\n" + it } else system
+        return Gateway.body(listOf("system" to sys) + chat, p, model, app.extras.searchUrl.value.trim(), app.extras.cloudMcpUrl.value.trim(), sandboxTools = own, env = SandboxKeys.env(keys))
     }
 
     /**

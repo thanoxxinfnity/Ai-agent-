@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "13"
+VERSION = "14"
 
 import base64, hmac, json, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -167,10 +167,91 @@ class Mcp:
 MCP = Mcp()
 
 
-def child_env(data):
+# ---------- the user's own variables: what their shell files set, not only what this server was started with ----------
+# A command this server runs is a plain bash, not a login shell, so a token the user exported in ~/.bashrc (or ~/.profile,
+# ~/.env, /etc/environment...) would be missing. These files are read again whenever one of them changes.
+_PROFILE_FILES = ("/etc/environment", "~/.profile", "~/.bash_profile", "~/.bash_login", "~/.bashrc", "~/.zshenv", "~/.zprofile",
+                  "~/.zshrc", "~/.env", "~/.aura.env")
+_ASSIGN = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=")
+_ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+_SHELL_SKIP = {"PS1", "PS2", "PS3", "PS4", "PROMPT_COMMAND", "SHLVL", "PWD", "OLDPWD", "_", "HISTFILE", "HISTSIZE", "HISTFILESIZE",
+               "HISTCONTROL", "HISTTIMEFORMAT", "AURA_USER", "AURA_PASS", "AURA_PORT"}
+# names that hold a key, a token or a password: their values are hidden from the agent and from every output
+_SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|_KEY$|^KEY$|_PAT$|CREDENTIAL|AUTH|"
+                          r"DATABASE_URL|_DSN$|WEBHOOK", re.I)
+_NOT_SECRET = re.compile(r"PATH|SOCK|_DIR$|_FILE$|_HOME$|XAUTHORITY", re.I)
+_SHELL_ENV = {"sig": None, "env": {}}
+_SHELL_LOCK = threading.Lock()
+
+
+def _secret_name(k):
+    return bool(_SECRET_NAME.search(k)) and not _NOT_SECRET.search(k)
+
+
+def _shell_env():
+    files = [os.path.expanduser(f) for f in _PROFILE_FILES]
+    sig = []
+    for f in files:
+        try:
+            st = os.stat(f)
+            sig.append((f, st.st_mtime, st.st_size))
+        except OSError:
+            pass
+    sig = tuple(sig)
+    with _SHELL_LOCK:
+        if sig == _SHELL_ENV["sig"]:
+            return _SHELL_ENV["env"]
+        lines = []
+        for f in files:
+            try:
+                with open(f, errors="replace") as fh:
+                    for ln in fh:
+                        if len(ln) < 8000 and _ASSIGN.match(ln):
+                            lines.append(ln.strip())
+            except OSError:
+                pass
+        env = {}
+        if lines:
+            # each line on its own: one broken line (or one inside an if-block of .bashrc) does not lose the others
+            script = "set -a\n" + "\n".join("eval '%s' >/dev/null 2>&1 </dev/null" % ln.replace("'", "'\\''") for ln in lines[:500]) + "\nenv -0\n"
+            try:
+                r = subprocess.run(["bash", "-c", script], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   timeout=10, env=dict(os.environ))
+                for item in r.stdout.split(b"\0"):
+                    k, sep, v = item.decode("utf-8", "replace").partition("=")
+                    if sep and _ENV_NAME.match(k) and k not in _SHELL_SKIP and os.environ.get(k) != v:
+                        env[k] = v
+            except Exception:
+                env = {}
+        _SHELL_ENV.update(sig=sig, env=env)
+        return env
+
+
+def _base_env():
+    """This server's environment plus what the user's shell files set. A key or token from the files wins (that is where a user
+    changes one); other settings the server already has stay; PATH keeps every folder and adds the files' own."""
     env = dict(os.environ)
+    for k, v in _shell_env().items():
+        if k == "PATH":
+            have = env.get("PATH", "").split(":")
+            extra = [x for x in v.split(":") if x and x not in have]
+            if extra:
+                env["PATH"] = ":".join(extra + [x for x in have if x])
+        elif not env.get(k) or _secret_name(k):
+            env[k] = v
+    return env
+
+
+def _env_secrets(env):
+    """Values in an environment that are keys or passwords (by their name), long enough to hide safely."""
+    return [v for k, v in env.items() if _secret_name(k) and len(v) >= 8 and not v.startswith("/") and "\n" not in v[:200]]
+
+
+def child_env(data):
+    env = _base_env()
     for k, v in (data.get("env") or {}).items():
-        if isinstance(k, str) and isinstance(v, str):
+        # an empty value from the app never blanks a key or token the user set on this machine
+        if isinstance(k, str) and isinstance(v, str) and (v != "" or not _secret_name(k)):
             env[k] = v
     return env
 
@@ -693,7 +774,8 @@ def _hide(text, secrets):
 
 
 def _task_secrets(task):
-    """Keys this task knows (the provider key from the request headers, the GitHub token): never shown in any output."""
+    """Keys this task knows (the provider key from the request headers, the GitHub token, the keys the app sent, the keys and
+    tokens set on this machine, this server's own password): never shown in any output."""
     out = []
     for v in ((task.get("spec") or {}).get("headers") or {}).values():
         v = str(v)
@@ -703,15 +785,63 @@ def _task_secrets(task):
     tok = (task.get("gh") or {}).get("token")
     if tok:
         out.append(tok)
-    return [s for s in out if len(s) >= 8]
+    out += [v for v in (task.get("keys") or {}).values() if "\n" not in v[:200]]
+    out += _env_secrets(_base_env())
+    if AURA_PASS:
+        out.append(AURA_PASS)
+    return sorted({s for s in out if len(s) >= 8}, key=len, reverse=True)
+
+
+def _gh_token(task):
+    """The GitHub token: the one connected in the app, else one the app sent as a key, else one set on this machine."""
+    tok = (task.get("gh") or {}).get("token")
+    if tok:
+        return tok
+    keys = task.get("keys") or {}
+    env = _base_env()
+    for k in ("GH_TOKEN", "GITHUB_TOKEN"):
+        if keys.get(k):
+            return keys[k]
+    for k in ("GH_TOKEN", "GITHUB_TOKEN", "GITHUB_PAT", "GH_PAT"):
+        if env.get(k):
+            return env[k]
+    return ""
+
+
+def _keys_note(task):
+    """What the model is told about the keys it can use: names only, never a value."""
+    rows, seen = [], set()
+    for k in task.get("key_info") or []:
+        n = str((k or {}).get("name") or "")
+        if _ENV_NAME.match(n) and n not in seen and (task.get("keys") or {}).get(n):
+            seen.add(n)
+            about = str((k or {}).get("about") or "")[:160]
+            rows.append("- $%s%s" % (n, (": " + about) if about else ""))
+    env = _base_env()
+    own = sorted(k for k, v in env.items() if _secret_name(k) and v and k not in seen and k not in ("AURA_PASS", "AURA_USER")
+                 and not k.startswith(("GIT_CONFIG_", "AURA_GATEWAY")))
+    for k in own[:40]:
+        seen.add(k)
+        rows.append("- $%s: set on this machine" % k)
+    if _gh_token(task) and not seen & {"GH_TOKEN", "GITHUB_TOKEN"}:
+        rows.append("- $GH_TOKEN, $GITHUB_TOKEN: GitHub (git push, gh and the github_* tools work as the user)")
+    if not rows:
+        return ""
+    return ("\n\nKeys and tokens you can use. They are already set as environment variables in every command you run; their values "
+            "are hidden from you and from every output. Write $NAME in a command (for example curl -H \"Authorization: Bearer $NAME\"), "
+            "never the value; never print them, write them into a file or commit them. When the work needs one of these services, use "
+            "the key; do not ask the user for a key listed here.\n" + "\n".join(rows))
 
 
 def _agent_env(task):
     """The environment of the agent's commands. With GitHub connected in the app, git and gh work at once (git asks this
     helper for the token, so it is never written into a URL, a file or the git config)."""
-    env = dict(os.environ)
+    env = _base_env()
+    for k in ("AURA_PASS", "AURA_USER", "AURA_GATEWAY_TOKEN"):   # this server's own login is not the agent's business
+        env.pop(k, None)
+    env.update(task.get("keys") or {})
     gh = task.get("gh") or {}
-    tok = gh.get("token")
+    tok = _gh_token(task)
     if tok:
         env.update({"GH_TOKEN": tok, "GITHUB_TOKEN": tok, "GIT_TERMINAL_PROMPT": "0", "GIT_CONFIG_COUNT": "2",
                     "GIT_CONFIG_KEY_0": "credential.https://github.com.helper", "GIT_CONFIG_VALUE_0": "",
@@ -737,9 +867,9 @@ GH_POLL_SEC = int(os.environ.get("AURA_GH_POLL", "15"))
 
 
 def _gh(task, method, path, body=None, raw=False, timeout=40):
-    tok = (task.get("gh") or {}).get("token")
+    tok = _gh_token(task)
     if not tok:
-        raise ValueError("GitHub is not connected in the app (Settings > GitHub), so the sandbox has no GitHub access here")
+        raise ValueError("no GitHub token: connect GitHub in the app (Settings > GitHub) or set GITHUB_TOKEN on this machine")
     url = path if path.startswith(("https://", "http://")) else GH_API + path
     req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), method=method,
                                  headers={"Authorization": "Bearer " + tok, "Accept": "application/vnd.github+json",
@@ -937,7 +1067,7 @@ SKILL_TOOL = _fn("use_skill", "Load the full instructions of one of the skills l
 
 def _task_tools(task):
     tools = list(AGENT_TOOLS) + BG_TOOLS
-    if (task.get("gh") or {}).get("token"):
+    if _gh_token(task):
         tools += GH_TOOLS
     if task.get("skills"):
         tools.append(SKILL_TOOL)
@@ -1240,7 +1370,7 @@ def _work_summary(task, msgs, tools_used):
 
 def _agent_run(tid):
     task = AGENTS[tid]
-    spec, system, msgs = task["spec"], task["system"], list(task["messages"])
+    spec, system, msgs = task["spec"], task["system"] + _keys_note(task), list(task["messages"])
     tools_used = 0
     finished = False
     try:
@@ -1341,6 +1471,8 @@ def _agent_run(tid):
             task["spec"] = None
             task["messages"] = None
             task["gh"] = None
+            task["keys"] = None
+            task["key_info"] = None
             task["skills"] = None
             task["tools"] = None
             task["done"] = True
@@ -1361,9 +1493,15 @@ def _agent_start(data):
                 del AGENTS[k]
         gh = data.get("github") if isinstance(data.get("github"), dict) else {}
         skills = [x for x in (data.get("skills") or []) if isinstance(x, dict) and x.get("name")][:40]
+        # the user's keys from the app (GitHub, Vercel, API keys...): in this task's memory only, as environment variables
+        keys = {k: v for k, v in (data.get("env") or {}).items()
+                if isinstance(k, str) and isinstance(v, str) and v and _ENV_NAME.match(k) and len(v) < 20000}
+        keys = dict(list(keys.items())[:100])
+        info = [x for x in (data.get("keys") or []) if isinstance(x, dict)][:100]
         AGENTS[tid] = {"events": [], "done": False, "cancel": False, "proc": None, "finished_at": None, "spec": spec, "inbox": [], "live": "Starting",
                        "system": data.get("system") or "", "messages": data.get("messages") or [], "chat": str(data.get("chat") or ""),
-                       "gh": {"token": str(gh.get("token") or ""), "user": str(gh.get("user") or "")}, "skills": skills}
+                       "gh": {"token": str(gh.get("token") or ""), "user": str(gh.get("user") or "")}, "skills": skills,
+                       "keys": keys, "key_info": info}
     threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()
     return tid
 
@@ -1425,7 +1563,7 @@ def _gateway_start():
     node = shutil.which("node") or shutil.which("nodejs")
     if not node:
         return "Node.js is not installed on this sandbox; install it (for example: apt-get install -y nodejs) so the Cloud Gateway can run"
-    env = dict(os.environ, AURA_GATEWAY_PORT=str(GATEWAY_PORT), AURA_GATEWAY_HOST="127.0.0.1")
+    env = dict(_base_env(), AURA_GATEWAY_PORT=str(GATEWAY_PORT), AURA_GATEWAY_HOST="127.0.0.1")
     with open(os.path.expanduser("~/aura-gateway.log"), "ab") as log:
         p = subprocess.Popen([node, js], stdout=log, stderr=log, stdin=subprocess.DEVNULL, env=env, start_new_session=True,
                              cwd=os.path.expanduser("~"))

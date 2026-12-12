@@ -136,6 +136,15 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         if (currentId.value == id) bgJobs.value = list
         return list.any { it.running }
     }
+    /** the variable names the user's keys get on the sandbox (Settings shows them; never the values) */
+    fun sandboxKeyNames(): List<String> = com.aura.agent.agent.SandboxKeys.of(a).map { it.env }
+
+    /** Settings > Update the sandbox server */
+    fun updateSandboxServer(done: (String) -> Unit) = viewModelScope.launch(Dispatchers.IO) {
+        val msg = runCatching { a.window.updateServerNow() }.getOrElse { "Could not reach your sandbox: ${it.message}" }
+        withContext(Dispatchers.Main) { done(msg) }
+    }
+
     fun stopBgJob(jobId: String) = viewModelScope.launch(Dispatchers.IO) { runCatching { a.window.client().bgStop(jobId) }; refreshBgJobs() }
     val scheduled get() = a.extras.scheduled
     fun cancelScheduled(checkId: String) = a.extras.removeScheduled(checkId)

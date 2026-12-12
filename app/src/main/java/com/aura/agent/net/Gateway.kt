@@ -81,7 +81,7 @@ object Gateway {
     }
 
     /** The body the gateway expects. Only chat roles are sent; the provider key goes to this server for the task and is not stored by Aura anywhere new. */
-    fun body(messages: List<Pair<String, String>>, p: com.aura.agent.data.Provider, model: String, searchUrl: String, mcpUrl: String, sandboxTools: Boolean = false): JsonObject = buildJsonObject {
+    fun body(messages: List<Pair<String, String>>, p: com.aura.agent.data.Provider, model: String, searchUrl: String, mcpUrl: String, sandboxTools: Boolean = false, env: Map<String, String> = emptyMap()): JsonObject = buildJsonObject {
         putJsonArray("messages") { messages.forEach { (r, c) -> add(buildJsonObject { put("role", r); put("content", c) }) } }
         putJsonObject("provider") {
             put("baseUrl", p.baseUrl); put("apiKey", p.apiKey); put("model", model)
@@ -96,6 +96,8 @@ object Gateway {
         put("stream", true); put("autoContinue", true); put("maxContinues", 4)
         // the user's own sandbox: the cloud may also run commands and edit files there (bash, read/write/edit files)
         if (sandboxTools) put("sandboxTools", true)
+        // the user's keys, as environment variables for the commands on their own sandbox (kept in memory there, never on disk)
+        if (sandboxTools && env.isNotEmpty()) putJsonObject("env") { env.forEach { (k, v) -> put(k, v) } }
     }
 
     private suspend fun <T> guard(block: suspend () -> T): T = try { block() } catch (e: IOException) {

@@ -28,6 +28,7 @@ class CloudSession(
     private val sandboxUrlProvider: () -> String = { "" },
     /** optional username/password the sandbox itself checks (HTTP Basic), so a guessed tunnel URL cannot run commands on it */
     private val sandboxAuthProvider: () -> Pair<String, String>? = { null },
+    private val sandboxKeysProvider: () -> Map<String, String> = { emptyMap() },
 ) {
     private var cs: Codespaces? = null
     private var name: String? = null
@@ -57,7 +58,7 @@ class CloudSession(
             val cl = if (sandbox.isNotEmpty()) {
                 // the user already has a machine running: just connect, no GitHub Codespace to provision or own
                 progress("Connecting to your sandbox...")
-                val c = CloudClient(sandbox, patProvider()?.trim().orEmpty(), sandboxAuthProvider())
+                val c = CloudClient(sandbox, patProvider()?.trim().orEmpty(), sandboxAuthProvider(), sandboxKeysProvider)
                 // the user's own machine is already running: if it does not answer within seconds say exactly why instead of waiting minutes
                 var why = c.healthProblem()
                 var tries = 0

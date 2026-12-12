@@ -37,7 +37,30 @@ class SandboxWindow(private val app: App) {
     suspend fun pending(chatId: String): MessageEntity? = dao.messagesOnce(chatId).lastOrNull { it.role == "switch" && it.toolName == WINDOW }
 
     fun client(): CloudClient =
-        CloudClient(app.extras.sandboxUrl.value, "", app.extras.sandboxUser.value.takeIf { it.isNotBlank() }?.let { it to app.extras.sandboxPass.value })
+        CloudClient(app.extras.sandboxUrl.value, "", app.extras.sandboxUser.value.takeIf { it.isNotBlank() }?.let { it to app.extras.sandboxPass.value }) { SandboxKeys.env(SandboxKeys.of(app)) }
+
+    /**
+     * Settings > Update the sandbox server: brings the server on the sandbox up to the app's version now. Never while a task runs there.
+     * Returns a line for the user.
+     */
+    suspend fun updateServerNow(): String {
+        val c = client()
+        c.healthProblem()?.let { return "Your sandbox did not answer: $it." }
+        val before = c.serverVersion()
+        val ok = c.updateServerIfOld(busyHere = busyElsewhere(null), force = true)
+        val after = c.serverVersion()
+        return when {
+            ok -> "Updated: your sandbox now runs Aura server v$after (it was v$before)."
+            before != null && after != null && CloudClient.lastUpdateError?.startsWith("up to date") == true -> "Your sandbox already runs the newest Aura server (v$after)."
+            else -> "Not updated: ${CloudClient.lastUpdateError ?: "unknown reason"}."
+        }
+    }
+
+    /** another chat's task that this phone still waits for (recent ones only: a row left from days ago does not block updates) */
+    private suspend fun busyElsewhere(rowId: String?): Boolean {
+        val since = System.currentTimeMillis() - 6 * 3600_000L
+        return dao.windowPending().any { it.id != rowId && it.toolCallId != null && it.createdAt > since }
+    }
 
     /** status rows the user stopped: a poll that was already on its way must not bring them back */
     private val stopped = ConcurrentHashMap.newKeySet<String>()
@@ -81,8 +104,7 @@ class SandboxWindow(private val app: App) {
         try {
             // an older server on the sandbox is brought up to the app's version first, so new fixes reach it without the user doing
             // anything; never while another chat's task runs there, because a restart would cut it off
-            val busyHere = dao.windowPending().any { it.id != row.id && it.toolCallId != null }
-            client().updateServerIfOld(busyHere) { setStatus(row, it) }
+            client().updateServerIfOld(busyElsewhere(row.id)) { setStatus(row, it) }
             val id = client().agentStart(body)
             setStatus(row, if (resume) RESUMED else WORKING, id, "0")
             // every queued message that was in the conversation went with this task
@@ -109,6 +131,12 @@ class SandboxWindow(private val app: App) {
             // the sandbox is the user's own machine: with GitHub connected, git push and the build tools work there too.
             // The token stays in that task's memory only and is hidden from every output.
             if (ghToken.isNotBlank()) putJsonObject("github") { put("token", ghToken); put("user", app.store.githubUser.value) }
+            // every key the user gave the app, as environment variables for this task's commands (values hidden from the model and outputs)
+            val keys = SandboxKeys.of(app)
+            if (keys.isNotEmpty()) {
+                putJsonObject("env") { keys.forEach { put(it.env, it.value) } }
+                put("keys", SandboxKeys.info(keys))
+            }
             putJsonArray("skills") {
                 for (sk in app.store.enabledSkills()) add(buildJsonObject { put("name", sk.name); put("description", sk.description); put("content", sk.instructions.take(30_000)) })
             }

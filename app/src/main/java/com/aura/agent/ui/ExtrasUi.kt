@@ -720,6 +720,32 @@ fun CloudServicesSection(vm: MainVM) {
             }
             AuraSwitch(windowMode, "window-mode") { vm.extras.setWindowMode(it) }
         }
+        val useKeys by vm.extras.sandboxKeys.collectAsState()
+        val vaultKeys by vm.extras.vault.collectAsState()
+        val ghToken by vm.store.githubToken.collectAsState()
+        val vercel by vm.store.vercelToken.collectAsState()
+        val provs by vm.store.providers.collectAsState()
+        val keyNames = remember(useKeys, vaultKeys, ghToken, vercel, provs) { vm.sandboxKeyNames() }
+        CardRow {
+            Column(Modifier.weight(1f)) {
+                Text("Use my keys on the sandbox", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text("On: your GitHub token, Vercel token, API keys and AI provider keys are set as environment variables for every command on your sandbox, so git push, gh, vercel and API calls work there. The AI only sees the names (like \$GITHUB_TOKEN), never the values, and they are hidden from every output. Keys set on the sandbox itself (in ~/.bashrc, ~/.profile, ~/.env or the host's settings) are used too.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+                if (useKeys) Text(
+                    if (keyNames.isEmpty()) "No keys in the app yet." else "Set on the sandbox: " + keyNames.joinToString(", ") { "\$$it" },
+                    color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 4.dp).testTag("sandbox-key-names"),
+                )
+            }
+            AuraSwitch(useKeys, "sandbox-keys") { vm.extras.setSandboxKeys(it) }
+        }
+        var updating by remember { mutableStateOf(false) }
+        if (savedSandbox.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PillButton(if (updating) "Updating..." else "Update the sandbox server", {
+                if (!updating) { updating = true; note = ""
+                    vm.updateSandboxServer { msg -> updating = false; bad = msg.startsWith("Not") || msg.startsWith("Could not") || msg.startsWith("Your sandbox did not"); note = msg }
+                }
+            }, primary = false, modifier = Modifier.testTag("sandbox-update"))
+            Text("Puts the newest Aura server on your sandbox now (it waits while a task runs there).", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.weight(1f))
+        }
         if (note.isNotBlank()) Text(note, color = if (bad) A.danger else A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("cloud-note"))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PillButton(if (busy) "Testing..." else "Test search", {

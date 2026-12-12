@@ -140,6 +140,11 @@ class Extras(ctx: Context) {
     val toolRules: StateFlow<String> = _toolRules.asStateFlow()
     fun setToolRules(t: String) { _toolRules.value = t.trim(); prefs.edit().putString("toolRules", _toolRules.value).apply() }
 
+    /** the user's keys (GitHub, Vercel, API keys, provider keys) are set as environment variables for commands on their own sandbox */
+    private val _sandboxKeys = MutableStateFlow(prefs.getBoolean("sandboxKeys", true))
+    val sandboxKeys: StateFlow<Boolean> = _sandboxKeys.asStateFlow()
+    fun setSandboxKeys(on: Boolean) { _sandboxKeys.value = on; prefs.edit().putBoolean("sandboxKeys", on).apply() }
+
     /** window mode: the sandbox runs the whole agent for a task and the phone only shows it; needs a sandbox address */
     private val _windowMode = MutableStateFlow(prefs.getBoolean("windowMode", false))
     val windowMode: StateFlow<Boolean> = _windowMode.asStateFlow()
