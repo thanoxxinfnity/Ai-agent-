@@ -735,6 +735,7 @@ fun CloudServicesSection(vm: MainVM) {
         Field("Your sandbox (tunnel URL)", sandbox, { sandbox = it; note = "" }, placeholder = "https://your-tunnel.example.com", mono = true, tag = "sandbox-url")
         Field("Sandbox username (optional)", sandboxUser, { sandboxUser = it; note = "" }, placeholder = "username", mono = true, tag = "sandbox-user")
         Field("Sandbox password (optional)", sandboxPass, { sandboxPass = it; note = "" }, placeholder = "password", secret = true, mono = true, tag = "sandbox-pass")
+        Text("Any sandbox address works, in any form (with or without https://, with user:pass@ in it, or a link copied from the browser): Aura's own server behind a tunnel (ngrok, cloudflared, localtunnel, pinggy and others), or a web terminal the host gives you (ttyd as on Daytona, GoTTY, or a Jupyter link with its token). For a web terminal Aura types in its own server by itself and works through it; it needs python3 there and a terminal that can be typed into.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
         Text("If you have your own server or VPS: run app/src/main/assets/cloud/exec_server.py on it, open a tunnel with ngrok or cloudflared, and enter the https address here. No GitHub Codespace is needed then; the cloud_* tools use this sandbox directly. If the tunnel has a login (for example ngrok --basic-auth user:pass), enter the same username and password here (the username is case-sensitive); nobody who guesses the tunnel address can then use it. Both are stored encrypted on this phone. Left empty, Aura uses a GitHub Codespace as before.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
         // more machines: each chat works on one of them, and with more than one Aura asks which (or takes a free one)
         MoreSandboxes(vm)
@@ -802,11 +803,11 @@ fun CloudServicesSection(vm: MainVM) {
                 val problem = com.aura.agent.net.Gateway.problem(gw)
                     ?: com.aura.agent.net.Gateway.problem(mcp)?.replace("gateway address", "browser MCP address")
                     ?: search.trim().takeIf { it.isNotBlank() && !(it.startsWith("https://") || it.startsWith("http://")) }?.let { "The search address must start with https://" }
-                    ?: sandbox.trim().takeIf { it.isNotBlank() && !(it.startsWith("https://") || it.startsWith("http://")) }?.let { "The sandbox address must start with https://" }
+                    ?: com.aura.agent.net.SandboxAddress.problem(sandbox)
                     ?: headerProblem
                 if (problem != null) { bad = true; note = problem }
                 else {
-                    vm.extras.setGatewayUrl(gw); vm.extras.setSearch(search, headers); vm.extras.setCloudMcpUrl(mcp); vm.extras.setSandboxUrl(sandbox); vm.extras.setSandboxAuth(sandboxUser, sandboxPass); vm.extras.setSandboxName(sandboxName)
+                    vm.extras.setGatewayUrl(gw); vm.extras.setSearch(search, headers); vm.extras.setCloudMcpUrl(mcp); vm.extras.setSandboxUrl(com.aura.agent.net.SandboxAddress.tidy(sandbox)); vm.extras.setSandboxAuth(sandboxUser, sandboxPass); vm.extras.setSandboxName(sandboxName)
                     bad = false
                     note = if (gw.isBlank()) "Saved. Messages go to the provider directly." else "Saved. New messages now go through your gateway."
                 }

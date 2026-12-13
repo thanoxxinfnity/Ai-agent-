@@ -169,7 +169,8 @@ class SandboxPool(private val app: App) {
     companion object {
         const val FREE = "free"
         const val PICKING = "Choose a sandbox for this task"
-        const val PROBE_MS = 8_000L
+        /** a web terminal is opened (and Aura's server started in it) at the first look, which can take a while */
+        const val PROBE_MS = 25_000L
 
         private fun bestFree(opts: List<Option>): SandboxConn =
             (opts.firstOrNull { it.mine && it.free } ?: opts.firstOrNull { it.free }

@@ -41,10 +41,16 @@ class ExecResult(val exit: Int, val stdout: String, val stderr: String) {
 /** Talks to the exec server inside a codespace through its private forwarded port, or a user's own tunnelled sandbox. GitHub authenticates
  * the PAT header for a codespace; a sandbox the user runs themselves can instead require a username and password (HTTP Basic). */
 class CloudClient(
-    private val base: String, private val pat: String, private val basicAuth: Pair<String, String>? = null,
+    address: String, private val pat: String, login: Pair<String, String>? = null,
     /** the user's keys (GitHub, Vercel, API keys...) as environment variables for every command on their own sandbox: in the request body, never in a command line */
     private val keyEnv: () -> Map<String, String> = { emptyMap() },
 ) {
+    /** the address in whatever form it was typed: a login or token written into it is taken out and sent the proper way */
+    private val parsed = SandboxAddress.parse(address)
+    private val base: String = parsed.base.ifBlank { address.trim().trimEnd('/') }
+    private val basicAuth: Pair<String, String>? = login ?: parsed.basic
+    private val token: String? = parsed.token
+
     companion object {
         /** the exec_server.py shipped inside this app (set by App) */
         @Volatile var bundledScript: (() -> String?)? = null
@@ -69,11 +75,14 @@ class CloudClient(
     }
 
     private fun req(path: String): Request.Builder {
-        val b = Request.Builder().url(base.trimEnd('/') + path).header("X-Github-Token", pat)
+        // tagged with the address and path, so a sandbox that is a web terminal can be answered through it (TermBridges)
+        val b = Request.Builder().url(base.trimEnd('/') + path).header("X-Github-Token", pat).tag(SandboxBase::class.java, SandboxBase(base.trimEnd('/'), path, token))
+        // the free plans of common tunnels show a warning page instead of the sandbox unless told not to
+        for ((k, v) in TermBridges.TUNNEL_HEADERS) b.header(k, v)
         return basicAuth?.let { (u, p) -> b.header("Authorization", okhttp3.Credentials.basic(u, p)) } ?: b
     }
 
-    private fun client(readSeconds: Long) = Http.client.newBuilder().readTimeout(readSeconds, TimeUnit.SECONDS).build()
+    private fun client(readSeconds: Long) = Http.client.newBuilder().readTimeout(readSeconds, TimeUnit.SECONDS).addInterceptor(TermBridges.interceptor).build()
 
     suspend fun health(): Boolean = withContext(Dispatchers.IO) {
         runCatching {
@@ -151,13 +160,16 @@ class CloudClient(
                     "ERR_NGROK" in t || r.code in setOf(502, 503, 504) -> "the tunnel is up but nothing answers behind it (HTTP ${r.code}): exec_server.py is not running on your machine, or it listens on another port"
                     r.code == 404 -> {
                         val other = r.header("Server").orEmpty().takeIf { it.isNotBlank() }
-                        "this address is not the Aura exec server (HTTP 404${other?.let { ", it is answering as $it" }.orEmpty()}): the tunnel points at another program. Run exec_server.py (the one inside the Aura app files) and point the tunnel at its port (8787 unless AURA_PORT is set)"
+                        "this address is not the Aura exec server (HTTP 404${other?.let { ", it is answering as $it" }.orEmpty()}): the tunnel points at another program. Aura works with its own server and with web terminals (ttyd, GoTTY, Jupyter); for anything else run exec_server.py (the one inside the Aura app files) and point the tunnel at its port (8787 unless AURA_PORT is set)"
                     }
                     else -> "unexpected answer (HTTP ${r.code}): ${t.take(120).trim()}"
                 }
             }
+        } catch (e: TermBridgeError) {
+            e.message
         } catch (e: Exception) {
-            "no connection to the tunnel (${e.javaClass.simpleName}: ${e.message?.take(100)}): check the address and that your phone has internet to reach it"
+            if (TermBridges.isTerminal(base)) "the web terminal at this address could not be used (${e.javaClass.simpleName}: ${e.message?.take(160)})"
+            else "no connection to the tunnel (${e.javaClass.simpleName}: ${e.message?.take(100)}): check the address and that your phone has internet to reach it"
         }
     }
 

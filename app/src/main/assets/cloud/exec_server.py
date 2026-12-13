@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "19"
+VERSION = "20"
 
 import base64, hmac, json, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -175,7 +175,7 @@ _PROFILE_FILES = ("/etc/environment", "~/.profile", "~/.bash_profile", "~/.bash_
 _ASSIGN = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=")
 _ENV_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 _SHELL_SKIP = {"PS1", "PS2", "PS3", "PS4", "PROMPT_COMMAND", "SHLVL", "PWD", "OLDPWD", "_", "HISTFILE", "HISTSIZE", "HISTFILESIZE",
-               "HISTCONTROL", "HISTTIMEFORMAT", "AURA_USER", "AURA_PASS", "AURA_PORT"}
+               "HISTCONTROL", "HISTTIMEFORMAT", "AURA_USER", "AURA_PASS", "AURA_PORT", "AURA_HOST"}
 # names that hold a key, a token or a password: their values are hidden from the agent and from every output
 _SECRET_NAME = re.compile(r"TOKEN|SECRET|PASSW|PASSPHRASE|API_?KEY|ACCESS_?KEY|PRIVATE_?KEY|_KEY$|^KEY$|_PAT$|CREDENTIAL|AUTH|"
                           r"DATABASE_URL|_DSN$|WEBHOOK", re.I)
@@ -2324,4 +2324,5 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
+    # AURA_HOST=127.0.0.1 when the phone reaches this server through a web terminal on the same machine (aura_relay.py)
+    ThreadingHTTPServer((os.environ.get("AURA_HOST", "0.0.0.0"), PORT), H).serve_forever()

@@ -145,10 +145,11 @@ private fun SandboxForm(vm: MainVM, start: SandboxConn, onDone: () -> Unit) {
     val isNew = vm.extras.extraSandboxes.value.none { it.id == start.id }
     fun problem(): String? {
         val u = url.trim()
+        val here = com.aura.agent.net.SandboxAddress.parse(u).base
         return when {
             u.isBlank() -> "Type the sandbox address first."
-            !(u.startsWith("https://") || u.startsWith("http://")) -> "The sandbox address must start with https://"
-            vm.extras.allSandboxes().any { it.id != start.id && it.url.trimEnd('/').equals(u.trimEnd('/'), ignoreCase = true) } -> "This sandbox is already connected."
+            com.aura.agent.net.SandboxAddress.problem(u) != null -> com.aura.agent.net.SandboxAddress.problem(u)
+            vm.extras.allSandboxes().any { it.id != start.id && com.aura.agent.net.SandboxAddress.parse(it.url).base.equals(here, ignoreCase = true) } -> "This sandbox is already connected."
             else -> null
         }
     }
@@ -161,14 +162,14 @@ private fun SandboxForm(vm: MainVM, start: SandboxConn, onDone: () -> Unit) {
         Field("Sandbox (tunnel URL)", url, { url = it; note = "" }, placeholder = "https://your-tunnel.example.com", mono = true, tag = "sandbox-new-url")
         Field("Username (optional)", user, { user = it; note = "" }, placeholder = "only if the tunnel has a login", mono = true, tag = "sandbox-new-user")
         Field(if (!isNew && start.pass.isNotEmpty()) "Password (optional, leave empty to keep the saved one)" else "Password (optional)", pass, { pass = it; note = "" }, placeholder = "password", secret = true, mono = true, tag = "sandbox-new-pass")
-        Text("Run the same exec_server.py on that machine and open a tunnel to it. Most tunnels have no login: leave the username and password empty.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+        Text("Any address works: Aura's server behind any tunnel, or a web terminal from your host (ttyd, GoTTY, a Jupyter link). Most tunnels have no login: leave the username and password empty.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
         if (note.isNotBlank()) Text(note, color = if (bad) A.danger else A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("sandbox-form-note"))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             PillButton(if (testing) "Testing..." else "Test", {
                 val p = problem()
                 if (p != null) { bad = true; note = p; return@PillButton }
                 testing = true; note = ""
-                val conn = SandboxConn(start.id, name, url.trim(), user.trim(), pass.ifEmpty { start.pass })
+                val conn = SandboxConn(start.id, name, com.aura.agent.net.SandboxAddress.tidy(url), user.trim(), pass.ifEmpty { start.pass })
                 scope.launch {
                     val c = vm.sandboxes.client(conn, withKeys = false)
                     val why = runCatching { c.healthProblem() }.getOrElse { it.message ?: "it did not answer" }
@@ -176,13 +177,14 @@ private fun SandboxForm(vm: MainVM, start: SandboxConn, onDone: () -> Unit) {
                     val busy = if (why == null) runCatching { c.serverBusy() }.getOrNull() else null
                     testing = false
                     bad = why != null
-                    note = why?.let { "It did not answer: $it." } ?: ("It works" + (v?.let { ": Aura server v$it" } ?: "") + (if (busy != null && busy > 0) ", busy with $busy task(s) now." else ", free now."))
+                    val term = com.aura.agent.net.TermBridges.kindOf(com.aura.agent.net.SandboxAddress.parse(conn.url).base)
+                    note = why?.let { "It did not answer: $it." } ?: ("It works" + (term?.let { " (a ${it.label} web terminal: Aura runs its own server inside it)" } ?: "") + (v?.let { ": Aura server v$it" } ?: "") + (if (busy != null && busy > 0) ", busy with $busy task(s) now." else ", free now."))
                 }
             }, primary = false, modifier = Modifier.testTag("sandbox-new-test"))
             PillButton("Save", {
                 val p = problem()
                 if (p != null) { bad = true; note = p; return@PillButton }
-                vm.extras.saveSandbox(SandboxConn(start.id, name, url.trim(), user.trim(), pass))
+                vm.extras.saveSandbox(SandboxConn(start.id, name, com.aura.agent.net.SandboxAddress.tidy(url), user.trim(), pass))
                 onDone()
             }, modifier = Modifier.testTag("sandbox-new-save"))
             Text("Cancel", color = A.dim, fontSize = 13.sp, modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { onDone() }.padding(8.dp).testTag("sandbox-new-cancel"))
