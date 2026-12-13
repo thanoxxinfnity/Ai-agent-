@@ -43,10 +43,12 @@ class AgentService : Service() {
             // an alarm the agent set for itself rang: wake the chats whose check is due before watching for work
             if (intent?.getBooleanExtra(EXTRA_SCHEDULED, false) == true) withContext(Dispatchers.IO) { runCatching { Scheduler.fireDue(app) } }
             var seen = app.runner.active.value.isNotEmpty()
-            combine(app.runner.active, app.runner.status) { a, s -> a to s }.collect { (active, status) ->
-                if (active.isNotEmpty()) {
+            // a sandbox task that needs this phone for its model calls keeps the service too
+            combine(app.runner.active, app.runner.status, app.window.relayChats) { a, s, r -> Triple(a, s, r) }.collect { (active, status, relay) ->
+                if (active.isNotEmpty() || relay.isNotEmpty()) {
                     seen = true
-                    val n = buildNotification(if (status.isBlank()) "Aura is working" else status, if (active.size > 1) "${active.size} chats running" else "")
+                    val n = if (active.isEmpty()) buildNotification("Aura is working on your sandbox", "Your phone reaches the model for it")
+                        else buildNotification(if (status.isBlank()) "Aura is working" else status, if (active.size > 1) "${active.size} chats running" else "")
                     getSystemService(android.app.NotificationManager::class.java).notify(NOTIF_ID, n)
                 } else {
                     stopForeground(STOP_FOREGROUND_REMOVE)

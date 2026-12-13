@@ -6,7 +6,10 @@ import com.aura.agent.data.MessageEntity
 import com.aura.agent.net.CloudClient
 import com.aura.agent.net.Llm
 import com.aura.agent.net.LlmError
+import com.aura.agent.net.RelayAsk
 import com.aura.agent.net.TaskGone
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.*
@@ -166,6 +169,9 @@ class SandboxWindow(private val app: App) {
             if (team != null) put("team", Teams.forWindow(team, app.store, dao.chat(chatId)?.repo.orEmpty(), TEAM_NOTE))
             put("messages", history(dao.messagesOnce(chatId), resume, saveAttachments(chatId, dao.messagesOnce(chatId).filter { it.role == "user" && !it.compacted }.takeLast(12))))
             put("chat", chatId)
+            // a sandbox that cannot reach the model's provider (a host that lets only a few sites through) gives its model calls to this
+            // phone, which makes them with the user's key and hands the answers back
+            put("relay", true)
             // the sandbox is the user's own machine: with GitHub connected, git push and the build tools work there too.
             // The token stays in that task's memory only and is hidden from every output.
             if (ghToken.isNotBlank()) putJsonObject("github") { put("token", ghToken); put("user", app.store.githubUser.value) }
@@ -283,10 +289,70 @@ class SandboxWindow(private val app: App) {
                 "error" -> failedText = s("d")
             }
         }
+        if (p.asks.isNotEmpty() && !p.done) relay(chatId, id, p.asks)
         val live = LiveStatus.fromServer(p.live).ifBlank { WORKING }
         val after = setStatus(row, live, id, p.next.toString(), at = t + 1)
         if (p.done) { deliver(after, id, failedText); return true }
         return false
+    }
+
+    /** model calls this phone is making for a sandbox that cannot reach the provider: "<task>|<call id>" */
+    private val relaying: MutableSet<String> = ConcurrentHashMap.newKeySet()
+    private val followers = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+
+    /** chats whose sandbox task needs this phone for its model calls: followed every 2 seconds, open or not, until the task ends */
+    val relayChats = MutableStateFlow<Set<String>>(emptySet())
+
+    /** tests replace this: how often a followed chat is read */
+    @Volatile var followMs = 2000L
+
+    private fun relay(chatId: String, task: String, asks: List<RelayAsk>) {
+        for (a in asks) {
+            val key = "$task|${a.id}"
+            if (!relaying.add(key)) continue
+            app.background { try { relayOne(chatId, task, a) } finally { relaying.remove(key) } }
+        }
+        follow(chatId)
+    }
+
+    private suspend fun relayOne(chatId: String, task: String, a: RelayAsk) {
+        val c = client(chatId)
+        val p = Llm.providerAt(app.store.providers.value, a.url)
+        if (p == null) {
+            val host = runCatching { java.net.URI(a.url).host }.getOrNull() ?: a.url.take(60)
+            runCatching { c.llmAnswer(task, a.id, 0, null, "this phone has no provider at $host any more") }
+            return
+        }
+        // the request is read now (an answered or ended one is gone); a network drop is tried again at the next look
+        val req = try { c.llmRequest(task, a.id) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null } ?: return
+        val body = req["body"]?.toString() ?: return
+        var code = 0; var text: String? = null; var err: String? = null
+        try { val (cd, t) = Llm.relayPost(p, a.url, body); code = cd; text = t }
+        catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: Exception) { err = e.message ?: e.javaClass.simpleName }
+        repeat(4) { i ->
+            try { c.llmAnswer(task, a.id, code, text, err); return }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { kotlinx.coroutines.delay(3000L * (i + 1)) }
+        }
+    }
+
+    /** keeps reading this chat's task while it needs the phone, also when another chat (or no chat) is open */
+    private fun follow(chatId: String) {
+        if (followers[chatId]?.isActive == true) return
+        relayChats.update { it + chatId }
+        AgentService.start(app)   // the phone stays awake for it in the background
+        followers[chatId] = app.launch {
+            try {
+                while (pending(chatId) != null) {
+                    kotlinx.coroutines.delay(followMs)
+                    try { poll(chatId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
+                }
+            } finally {
+                followers.remove(chatId)
+                relayChats.update { it - chatId }
+            }
+        }
     }
 
     /** Downloads a file the sandbox agent sent into the app's own folder; null when it cannot be fetched (after a few tries). */

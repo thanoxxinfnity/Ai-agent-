@@ -16,7 +16,11 @@ class TerminalLink(val client: CloudClient, val dir: String, val keep: Boolean) 
 
 class TaskGone : Exception("the sandbox does not know this task (it probably restarted)")
 /** [live] = what the sandbox's agent is doing right now ("Running npm test", "Planning the layout"); [unread] = messages it got too late to read */
-class AgentPoll(val events: List<JsonObject>, val done: Boolean, val next: Int, val live: String = "", val unread: List<String> = emptyList())
+class AgentPoll(val events: List<JsonObject>, val done: Boolean, val next: Int, val live: String = "", val unread: List<String> = emptyList(),
+                val asks: List<RelayAsk> = emptyList())
+
+/** a model call the sandbox could not make itself (it cannot reach the provider) and waits for the phone to make: [url] is the provider's */
+data class RelayAsk(val id: String, val url: String)
 
 /** A command the agent left running on the sandbox (a dev server, a watcher, a long build). [tail] = its last lines, secrets hidden. */
 data class BgJob(val id: String, val cmd: String, val running: Boolean, val exit: Int?, val started: Long, val ended: Long, val tail: String) {
@@ -193,9 +197,32 @@ class CloudClient(
             if (!r.isSuccessful) throw LlmError("Cloud ${r.code}: ${t.take(300)}", r.code)
             val o = AppJsonLenient.parseToJsonElement(t).jsonObject
             AgentPoll((o["events"] as? JsonArray).orEmpty().map { it.jsonObject }, o["done"]?.jsonPrimitive?.booleanOrNull == true, o["next"]?.jsonPrimitive?.intOrNull ?: after,
-                o["live"]?.jsonPrimitive?.contentOrNull.orEmpty(), (o["unread"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull })
+                o["live"]?.jsonPrimitive?.contentOrNull.orEmpty(), (o["unread"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull },
+                (o["asks"] as? JsonArray).orEmpty().mapNotNull { a ->
+                    val j = a as? JsonObject ?: return@mapNotNull null
+                    val id = j["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
+                    RelayAsk(id, j["url"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                })
         }
     }
+
+    /** the request body of a model call the sandbox waits for the phone to make; null when it was answered or the task ended */
+    suspend fun llmRequest(task: String, id: String): JsonObject? = withContext(Dispatchers.IO) {
+        val enc = java.net.URLEncoder.encode(task, "UTF-8"); val i = java.net.URLEncoder.encode(id, "UTF-8")
+        client(120).newCall(req("/agent/llm_req?task=$enc&id=$i").get().build()).execute().use { r ->
+            if (r.code == 404) return@use null
+            val t = r.body?.string().orEmpty()
+            if (!r.isSuccessful) throw LlmError("Cloud ${r.code}: ${t.take(300)}", r.code)
+            AppJsonLenient.parseToJsonElement(t).jsonObject
+        }
+    }
+
+    /** the provider's answer (status and body as it came) or why the phone could not get one */
+    suspend fun llmAnswer(task: String, id: String, code: Int, text: String?, error: String?): Boolean =
+        json("/agent/llm_answer", buildJsonObject {
+            put("task", task); put("id", id); put("code", code)
+            text?.let { put("text", it) }; error?.let { put("error", it) }
+        }, 120).jsonObject["ok"]?.jsonPrimitive?.booleanOrNull == true
 
     /** The background jobs the agent started in this chat (dev servers, long builds): running or recently finished. Empty on an older server. */
     suspend fun bgList(chat: String): List<BgJob> = withContext(Dispatchers.IO) {

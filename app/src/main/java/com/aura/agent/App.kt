@@ -121,6 +121,9 @@ class App : Application() {
     /** Work that should finish even when the screen that asked for it is closed (titles, summaries). */
     fun background(block: suspend () -> Unit) { appScope.launch { block() } }
 
+    /** the same, with the job, for work that is followed or stopped later */
+    fun launch(block: suspend () -> Unit): kotlinx.coroutines.Job = appScope.launch { block() }
+
     /** Re-reads every provider's model list so new or removed models show up without manual work. */
     fun refreshModels(force: Boolean) {
         if (!force && System.currentTimeMillis() - store.modelsRefreshedAt < 6 * 3600_000L) return

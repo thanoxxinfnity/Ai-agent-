@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "20"
+VERSION = "21"
 
 import base64, hmac, json, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -699,6 +699,119 @@ def _sse_to_message(text):
     return {"choices": [{"message": msg, "finish_reason": finish}]}
 
 
+# ---------- model calls through the phone ----------
+# Some machines cannot reach the model's provider at all (a sandbox host that only lets a few sites through, a firewall that
+# resets the connection). Then the phone makes the call: the request waits here, the app reads it while it follows the task,
+# sends it to the provider with its own key and gives the answer back. Only a task from an app that can do this is relayed.
+RELAY_LOCK = threading.Lock()
+RELAY_HOSTS = {}    # provider host -> since when this machine cannot reach it
+RELAY_FAILS = {}    # provider host -> (failures in a row, last failure)
+RELAY_FOR = 30 * 60
+RELAY_WAIT = 3 * 3600
+_RELAY_SEQ = [0]
+
+
+class RelayError(Exception):
+    pass
+
+
+def _root(task):
+    return getattr(task, "parent", None) or task
+
+
+def _host(url):
+    try:
+        return urlparse(url).netloc.lower()
+    except Exception:
+        return ""
+
+
+def _blocked(e):
+    """an answer that comes from a firewall between this machine and the provider, not from the provider"""
+    b = (e.body or "").lower().strip()
+    if e.code != 403 or b.startswith("{"):   # the provider's own refusals come as JSON
+        return False
+    return "error code: 1010" in b or "error code: 1020" in b or "blocked" in b or "not allowed" in b or "access denied" in b
+
+
+def _relay(root, task, url, payload):
+    with RELAY_LOCK:
+        _RELAY_SEQ[0] += 1
+        rid = "m%d" % _RELAY_SEQ[0]
+    ask = {"id": rid, "url": url, "body": payload, "ev": threading.Event(), "answer": None, "taken": 0}
+    with AGENTS_LOCK:
+        root.setdefault("asks", {})[rid] = ask
+    task["live"] = "Thinking (your phone reaches the model for this machine)"
+    try:
+        end = time.time() + RELAY_WAIT
+        while not ask["ev"].wait(0.25):
+            if task.get("cancel"):
+                raise Cancelled()
+            if time.time() > end:
+                raise RelayError("this machine cannot reach the model's provider, and the phone did not make the call for it "
+                                 "(open Aura so it can, or use a model whose provider this machine can reach)")
+    finally:
+        with AGENTS_LOCK:
+            (root.get("asks") or {}).pop(rid, None)
+    a = ask["answer"] or {}
+    if a.get("error"):
+        raise RelayError("this machine cannot reach the model's provider, and the phone could not either: %s" % str(a["error"])[:300])
+    code = int(a.get("code") or 200)
+    text = str(a.get("text") or "")
+    if code >= 400:
+        raise ProviderHTTPError(code, text)
+    return text
+
+
+def _model_post(url, headers, payload, task):
+    """One streamed model request: straight from this machine, or through the phone when this machine cannot reach the provider."""
+    root = _root(task) if task is not None else None
+    can_relay = bool(root is not None and root.get("relay"))
+    h = _host(url)
+    if can_relay and time.time() - RELAY_HOSTS.get(h, 0) < RELAY_FOR:
+        return _relay(root, task, url, payload)
+    try:
+        out = _stream_post(url, headers, payload, 600, task, _Live(task))
+        RELAY_FAILS.pop(h, None)
+        return out
+    except Cancelled:
+        raise
+    except ProviderHTTPError as e:
+        if not (can_relay and _blocked(e)):
+            raise
+        why = "HTTP %d" % e.code
+    except Exception as e:
+        if not can_relay:
+            raise
+        # one dropped connection can be the network; a second one in a row means this machine is kept away from the provider
+        n, last = RELAY_FAILS.get(h, (0, 0))
+        n = n + 1 if time.time() - last < 300 else 1
+        RELAY_FAILS[h] = (n, time.time())
+        if n < 2:
+            raise
+        why = str(e)
+    RELAY_HOSTS[h] = time.time()
+    RELAY_FAILS.pop(h, None)
+    sys.stderr.write("aura: this machine cannot reach %s (%s); the phone makes the model calls\n" % (h, why[:200]))
+    return _relay(root, task, url, payload)
+
+
+def _llm_answer(data):
+    """the phone's answer to a model call it made for a task"""
+    with AGENTS_LOCK:
+        t = AGENTS.get(str(data.get("task") or ""))
+        ask = ((t or {}).get("asks") or {}).get(str(data.get("id") or ""))
+    if ask is None:
+        return False
+    ask["answer"] = {"code": data.get("code"), "text": data.get("text"), "error": data.get("error")}
+    ask["ev"].set()
+    return True
+
+
+def _asks(t):
+    return [{"id": a["id"], "url": a["url"]} for a in list((t.get("asks") or {}).values()) if a["answer"] is None]
+
+
 def _llm_call(spec, system, messages, task=None, tools=True):
     """One model turn, streamed: the provider sends the answer in pieces as it writes, so a slow free model never hits a
     proxy's 100-second limit (Cloudflare 524). Busy or failing models fall back to the backup models the app sent."""
@@ -715,11 +828,12 @@ def _llm_call(spec, system, messages, task=None, tools=True):
     last = None
     dropped = set()
     which = 0
-    for attempt in range(6):
+    busy = 0
+    for attempt in range(14):
         try:
             payload = {k: v for k, v in body.items() if k not in dropped}
             payload["model"] = models[which]
-            out = _sse_to_message(_stream_post(spec["url"], headers, payload, 600, task, _Live(task)))
+            out = _sse_to_message(_model_post(spec["url"], headers, payload, task))
             if which:   # the backup that answered stays first for the rest of this task
                 spec["model"], spec["fallbacks"] = models[which], [m for m in models if m != models[which]]
             return out
@@ -748,11 +862,21 @@ def _llm_call(spec, system, messages, task=None, tools=True):
             if not openrouter and which + 1 < len(models):
                 which += 1
                 continue
+            busy += 1
         except Cancelled:
             raise
+        except RelayError as e:
+            last = str(e)
+            break
         except Exception as e:
             last = "could not reach the provider from this machine: %s" % e
-        for _ in range(int(min(2 * (2 ** attempt), 20) * 4)):
+        if attempt == 13:
+            break
+        # a busy provider ("try again shortly") is waited for a few minutes in all, with the wait shown to the user
+        wait = min(2 * (2 ** attempt), 30)
+        if task is not None and busy:
+            task["live"] = "The model is busy, trying again in %ds (try %d)" % (wait, attempt + 2)
+        for _ in range(int(wait * 4)):
             if task is not None and task.get("cancel"):
                 raise Cancelled()
             time.sleep(0.25)
@@ -1990,7 +2114,7 @@ def _agent_start(data):
         AGENTS[tid] = {"events": [], "done": False, "cancel": False, "proc": None, "finished_at": None, "spec": spec, "inbox": [], "live": "Starting",
                        "system": data.get("system") or "", "messages": data.get("messages") or [], "chat": str(data.get("chat") or ""),
                        "gh": {"token": str(gh.get("token") or ""), "user": str(gh.get("user") or "")}, "skills": skills,
-                       "keys": keys, "key_info": info, "team": _team_clean(data.get("team"))}
+                       "keys": keys, "key_info": info, "team": _team_clean(data.get("team")), "relay": bool(data.get("relay")), "asks": {}}
     threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()
     return tid
 
@@ -2165,6 +2289,14 @@ class H(BaseHTTPRequestHandler):
                     return self._send(200, f.read(), "application/octet-stream")
             if u.path == "/mcp/tools":
                 return self._send(200, MCP.tools())
+            if u.path == "/agent/llm_req":
+                with AGENTS_LOCK:
+                    t = AGENTS.get((q.get("task") or [""])[0])
+                    ask = ((t or {}).get("asks") or {}).get((q.get("id") or [""])[0])
+                if ask is None:
+                    return self._send(404, {"error": "no such model call (it was answered or the task ended)"})
+                ask["taken"] = time.time()
+                return self._send(200, {"url": ask["url"], "body": ask["body"]})
             if u.path == "/agent/events":
                 tid = (q.get("task") or [""])[0]
                 after = int((q.get("after") or ["0"])[0])
@@ -2173,7 +2305,7 @@ class H(BaseHTTPRequestHandler):
                     if t is None:
                         return self._send(404, {"error": "unknown task (the server may have restarted)"})
                     return self._send(200, {"events": t["events"][after:], "done": t["done"], "next": len(t["events"]),
-                                            "live": t.get("live") or "", "unread": [x.get("text", "") if isinstance(x, dict) else x for x in (t.get("inbox") or [])] if t["done"] else []})
+                                            "live": t.get("live") or "", "asks": [] if t["done"] else _asks(t), "unread": [x.get("text", "") if isinstance(x, dict) else x for x in (t.get("inbox") or [])] if t["done"] else []})
             if u.path == "/bg/list":
                 chat = (q.get("chat") or [""])[0]
                 with BG_LOCK:
@@ -2270,6 +2402,8 @@ class H(BaseHTTPRequestHandler):
             data = json.loads(body or b"{}")
             if u.path == "/agent/start":
                 return self._send(200, {"task": _agent_start(data)})
+            if u.path == "/agent/llm_answer":
+                return self._send(200, {"ok": _llm_answer(data)})
             if u.path == "/agent/say":
                 # a message typed while the task runs: the task reads it after its current step
                 with AGENTS_LOCK:

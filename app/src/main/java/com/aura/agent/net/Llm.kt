@@ -501,6 +501,25 @@ object Llm {
         return pool.take(3)
     }
 
+    /** the user's provider whose chat address is [url] (as [windowSpec] gave it to the sandbox), or null */
+    fun providerAt(providers: List<Provider>, url: String): Provider? =
+        providers.firstOrNull { WireBodies.detect(it) == WireBodies.CHAT && it.baseUrl.trimEnd('/') + "/chat/completions" == url.trimEnd('/') }
+
+    private val relayClient by lazy { Http.client.newBuilder().readTimeout(10, TimeUnit.MINUTES).build() }
+
+    /**
+     * A model call the sandbox built but cannot make (its network does not reach the provider): this phone sends it as it is, with the
+     * key of the user's provider [p] at that address, so a key only ever goes to the provider it belongs to. Returns the status and the
+     * whole answer (a stream of events or one JSON body) as the provider sent it; the sandbox reads it as if it had called itself.
+     */
+    suspend fun relayPost(p: Provider, url: String, body: String): Pair<Int, String> = withContext(Dispatchers.IO) {
+        RateLimiter.acquire(p)
+        val req = Request.Builder().url(url).post(body.toRequestBody(Http.JSON)).header("Accept", "text/event-stream, application/json").auth(p, WireBodies.CHAT).build()
+        val call = relayClient.newCall(req)
+        val h = coroutineContext[Job]?.invokeOnCompletion { if (it != null) call.cancel() }
+        try { call.execute().use { r -> r.code to r.body?.string().orEmpty() } } finally { h?.dispose() }
+    }
+
     fun windowSpec(p: Provider, model: String): JsonObject? {
         val fmt = WireBodies.detect(p)
         if (fmt != WireBodies.CHAT) return null
