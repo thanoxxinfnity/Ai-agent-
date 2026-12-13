@@ -33,6 +33,7 @@ import com.aura.agent.agent.Teams
 import com.aura.agent.data.AiTeam
 import com.aura.agent.data.Ids
 import com.aura.agent.data.TeamMember
+import kotlinx.coroutines.launch
 
 /** The team the AI leads now, in a few words: for the model sheet row and the chip beside the model. */
 fun teamName(active: String, teams: List<AiTeam>): String? = when (active) {
@@ -43,7 +44,7 @@ fun teamName(active: String, teams: List<AiTeam>): String? = when (active) {
 
 /** The row in the model sheet: which team the AI leads. Tapping it opens the team sheet. */
 @Composable
-internal fun TeamRow(name: String?, members: Int, onClick: () -> Unit) {
+internal fun TeamRow(name: String?, members: Int, lead: String? = null, onClick: () -> Unit) {
     Row(
         Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp)).background(if (name != null) A.bubble else Color.Transparent)
             .border(1.dp, if (name != null) A.accent.copy(alpha = 0.6f) else A.border, RoundedCornerShape(14.dp))
@@ -56,7 +57,7 @@ internal fun TeamRow(name: String?, members: Int, onClick: () -> Unit) {
             Text("Team", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             Text(
                 if (name == null) "Off: one AI does everything. Tap to let it lead a team of AIs on big tasks."
-                else "$name · $members member${if (members == 1) "" else "s"}, led by the AI",
+                else "$name · $members member${if (members == 1) "" else "s"}, led by ${lead ?: "the AI"}",
                 color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.testTag("team-row-sub"),
             )
         }
@@ -97,7 +98,7 @@ fun TeamSheet(vm: MainVM, onDismiss: () -> Unit) {
                 item(key = "auto") {
                     val auto = remember(providers) { Teams.autoTeam(vm.store) }
                     TeamChoice(R.drawable.ic_sparkle, "Auto team", "The AI forms its own team from your strongest models and leads it. It may add a specialist when a task needs one.", active == Teams.AUTO, "team-auto",
-                        members = auto.members.map { it.name to Teams.modelLabel(it, vm.store) }) { vm.extras.setActiveTeam(Teams.AUTO); onDismiss() }
+                        members = listOf("Lead" to "the chat's model") + auto.members.map { it.name to Teams.modelLabel(it, vm.store) }) { vm.extras.setActiveTeam(Teams.AUTO); onDismiss() }
                 }
                 item(key = "mine-h") {
                     Text("YOUR TEAMS", color = A.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, start = 4.dp))
@@ -108,7 +109,7 @@ fun TeamSheet(vm: MainVM, onDismiss: () -> Unit) {
                 }
                 items(teams, key = { it.id }) { t ->
                     TeamChoice(R.drawable.ic_team, t.name, t.goal.ifBlank { "${t.members.size} member${if (t.members.size == 1) "" else "s"}" }, active == t.id, "team-" + t.name,
-                        members = t.members.map { it.name to Teams.modelLabel(it, vm.store) },
+                        members = listOf("Lead" to Teams.leadLabel(t, vm.store)) + t.members.map { it.name to Teams.modelLabel(it, vm.store) },
                         onEdit = { isNew = false; editing = t }) { vm.extras.setActiveTeam(t.id); onDismiss() }
                 }
                 item(key = "new") {
@@ -138,7 +139,7 @@ private fun TeamChoice(icon: Int, title: String, sub: String, selected: Boolean,
             if (onEdit != null) IconBtn(R.drawable.ic_edit, onEdit, tint = A.dim, size = 38.dp, modifier = Modifier.testTag("$tag-edit"))
         }
         if (members.isNotEmpty()) Column(Modifier.padding(start = 32.dp, top = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-            members.take(Teams.MAX_MEMBERS).forEach { (n, model) ->
+            members.take(Teams.MAX_MEMBERS + 1).forEach { (n, model) ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(Modifier.size(5.dp).clip(CircleShape).background(A.dim))
                     Spacer(Modifier.width(8.dp))
@@ -150,70 +151,128 @@ private fun TeamChoice(icon: Int, title: String, sub: String, selected: Boolean,
     }
 }
 
-/** Make or change a team: its name and purpose, then each member's name, role, instructions, model and whether they may change things. */
+/** Examples for the empty fields of each new member, so a second member's card does not look like a copy of the first. */
+private val EXAMPLES = listOf(
+    Triple("Coder", "Android developer", "Writes the Kotlin code, builds it and fixes errors."),
+    Triple("Tester", "Quality checker", "Runs the tests, looks for bugs and says exactly what to fix."),
+    Triple("Researcher", "Researcher", "Finds facts in the docs and on the web, with links."),
+    Triple("Designer", "UI designer", "Plans the screens, colours and layout."),
+    Triple("Reviewer", "Code reviewer", "Checks every change for bugs and security problems."),
+    Triple("Writer", "Writer", "Writes the texts, the README and the release notes."),
+    Triple("Planner", "Architect", "Splits the work into steps and picks the structure."),
+    Triple("Helper", "Assistant", "Does the small jobs the lead gives."),
+)
+
+/**
+ * Make or change a team: its name and purpose, then who leads it (the lead's model and how it should lead) in a box of its own,
+ * then the members who do the work, each with a name, role, instructions, model and whether they may change things. Members show
+ * as short rows; tap one to change it. A new member opens on its own.
+ */
 @Composable
 private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, onBack: () -> Unit, onSaved: (AiTeam) -> Unit, onDelete: () -> Unit) {
     var draft by remember(start.id) { mutableStateOf(start) }
-    var modelFor by remember { mutableStateOf<String?>(null) }   // the member whose model list is open
+    var modelFor by remember { mutableStateOf<String?>(null) }   // whose model list is open: a member's id, or LEAD
+    var open by remember(start.id) { mutableStateOf(if (isNew && start.members.size == 1) start.members.first().id else "") }   // the member card that is open
     var confirmDelete by remember { mutableStateOf(false) }
+    val list = androidx.compose.foundation.lazy.rememberLazyListState()
+    val scope = rememberCoroutineScope()
     fun member(id: String, f: (TeamMember) -> TeamMember) { draft = draft.copy(members = draft.members.map { if (it.id == id) f(it) else it }) }
     val ok = draft.name.isNotBlank() && draft.members.any { it.name.isNotBlank() }
+    // a member without a model of its own works on the lead's: say which one that is
+    val leadModel = Teams.leadOf(draft, vm.store)?.second
+    fun memberModel(m: TeamMember) = Teams.modelOf(m, vm.store)?.second ?: ("the lead's model" + (leadModel?.let { " ($it)" } ?: ""))
     Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBtn(R.drawable.ic_back, onBack, tint = A.text, size = 40.dp, modifier = Modifier.testTag("team-back"))
         Text(if (isNew) "New team" else "Edit team", color = A.text, fontFamily = FontFamily.Serif, fontSize = 22.sp, modifier = Modifier.weight(1f))
         PillButton("Save", { onSaved(draft) }, Modifier.testTag("team-save"), enabled = ok)
     }
-    LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("team-editor"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+    LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("team-editor"), state = list, verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (isNew) item(key = "tpl") {
             Column {
                 Text("START FROM", color = A.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp, start = 4.dp, bottom = 6.dp))
                 Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Teams.TEMPLATES.forEach { tpl ->
                         Text(tpl.name, color = A.text, fontSize = 13.sp, modifier = Modifier.clip(CircleShape).border(1.dp, A.border, CircleShape)
-                            .clickable { draft = tpl.copy(id = draft.id, members = tpl.members.map { it.copy(id = Ids.id()) }) }
+                            .clickable { draft = tpl.copy(id = draft.id, members = tpl.members.map { it.copy(id = Ids.id()) }, leadProviderId = draft.leadProviderId, leadModel = draft.leadModel, leadNote = draft.leadNote); open = "" }
                             .padding(horizontal = 14.dp, vertical = 8.dp).testTag("team-tpl-" + tpl.id))
                     }
                 }
             }
         }
         item(key = "name") { Field("Team name", draft.name, { draft = draft.copy(name = it.take(40)) }, placeholder = "App builders", tag = "team-name") }
-        item(key = "goal") { Field("What the team is for (optional)", draft.goal, { draft = draft.copy(goal = it.take(400)) }, placeholder = "Build and ship Android apps", tag = "team-goal") }
+        item(key = "goal") { Field("What the team is for (optional)", draft.goal, { draft = draft.copy(goal = it.take(400)) }, placeholder = "Build and ship Android apps", singleLine = false, minLines = 2, tag = "team-goal") }
+
+        // who leads: a box of its own, apart from the members
+        item(key = "lead-h") { SectionHead("WHO LEADS") }
+        item(key = "lead") {
+            Column(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(A.bubble).border(1.dp, A.accent.copy(alpha = 0.6f), RoundedCornerShape(16.dp)).padding(12.dp).testTag("team-lead"),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 18.dp)
+                    Spacer(Modifier.width(8.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text("Team lead", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text("Plans the work, gives each member their part, checks it and answers you.", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp)
+                    }
+                }
+                ModelRow(leadModel ?: "the chat's model", modelFor == LEAD, "lead-model") { modelFor = if (modelFor == LEAD) null else LEAD }
+                if (modelFor == LEAD) ModelList(vm, draft.leadProviderId, draft.leadModel, "The chat's model", "The model picked for the chat leads") { pid, model ->
+                    draft = draft.copy(leadProviderId = pid, leadModel = model); modelFor = null
+                }
+                Field("How the lead works (optional)", draft.leadNote, { draft = draft.copy(leadNote = it.take(2000)) },
+                    placeholder = "Plan first, give the code to Coder and have Tester check every change.", singleLine = false, minLines = 2, tag = "lead-note")
+            }
+        }
+
         item(key = "mh") {
-            Text("MEMBERS  ${draft.members.size}/${Teams.MAX_MEMBERS}", color = A.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 8.dp, start = 4.dp))
+            Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                SectionHead("MEMBERS  ${draft.members.size}/${Teams.MAX_MEMBERS}", Modifier.weight(1f))
+                Text("They do the work the lead gives them", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp, end = 4.dp))
+            }
         }
         itemsIndexed(draft.members, key = { _, m -> m.id }) { i, m ->
-            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.dp, A.border, RoundedCornerShape(16.dp)).padding(12.dp).testTag("team-member"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("Member ${i + 1}", color = A.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                    if (draft.members.size > 1) IconBtn(R.drawable.ic_trash, { draft = draft.copy(members = draft.members.filterNot { it.id == m.id }) }, tint = A.dim, size = 36.dp, modifier = Modifier.testTag("member-remove"))
-                }
-                Field("Name", m.name, { v -> member(m.id) { it.copy(name = v.take(40)) } }, placeholder = "Coder", tag = "member-name-$i")
-                Field("Role", m.role, { v -> member(m.id) { it.copy(role = v.take(80)) } }, placeholder = "Android developer", tag = "member-role-$i")
-                Field("What they do", m.instructions, { v -> member(m.id) { it.copy(instructions = v.take(2000)) } }, placeholder = "Writes the Kotlin code, builds it and fixes errors.", singleLine = false, minLines = 2, tag = "member-what-$i")
-                Row(
-                    Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(A.surface).clickable { modelFor = if (modelFor == m.id) null else m.id }.padding(horizontal = 12.dp, vertical = 11.dp).testTag("member-model-$i"),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    AIcon(R.drawable.ic_chip, tint = A.dim, size = 16.dp)
-                    Spacer(Modifier.width(8.dp))
-                    Text("Model", color = A.dim, fontSize = 13.sp)
-                    Spacer(Modifier.width(10.dp))
-                    Text(Teams.modelLabel(m, vm.store), color = A.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                    AIcon(R.drawable.ic_chevron_down, tint = A.dim, size = 14.dp, modifier = Modifier.rotate(if (modelFor == m.id) 180f else 0f))
-                }
-                if (modelFor == m.id) MemberModels(vm, m) { pid, model -> member(m.id) { it.copy(providerId = pid, model = model) }; modelFor = null }
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Can make changes", color = A.text, fontSize = 14.sp)
-                        Text(if (m.canChange) "Edits files and runs commands (members who change things take turns)." else "Reads and researches only.", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp)
+            val ex = EXAMPLES[i % EXAMPLES.size]
+            val isOpen = open == m.id
+            Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.dp, if (isOpen) A.accent.copy(alpha = 0.5f) else A.border, RoundedCornerShape(16.dp)).testTag("team-member")) {
+                // the short row: name, role and model; a tap opens or closes the card
+                Row(Modifier.fillMaxWidth().clickable { open = if (isOpen) "" else m.id; modelFor = null }.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp).testTag("member-head-$i"), verticalAlignment = Alignment.CenterVertically) {
+                    Box(Modifier.size(28.dp).clip(CircleShape).background(A.surface), contentAlignment = Alignment.Center) {
+                        Text("${i + 1}", color = A.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                     }
-                    AuraSwitch(m.canChange, "member-change-$i") { v -> member(m.id) { it.copy(canChange = v) } }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(m.name.ifBlank { "Member ${i + 1}" } + (m.role.takeIf { it.isNotBlank() && !it.equals(m.name, true) }?.let { " · $it" } ?: ""),
+                            color = A.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(memberModel(m) + if (m.canChange) " · can make changes" else " · reads only", color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (draft.members.size > 1) IconBtn(R.drawable.ic_trash, { draft = draft.copy(members = draft.members.filterNot { it.id == m.id }); if (isOpen) open = "" }, tint = A.dim, size = 36.dp, modifier = Modifier.testTag("member-remove"))
+                    AIcon(R.drawable.ic_chevron_down, tint = A.dim, size = 14.dp, modifier = Modifier.padding(end = 8.dp).rotate(if (isOpen) 180f else 0f))
+                }
+                if (isOpen) Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Field("Name", m.name, { v -> member(m.id) { it.copy(name = v.take(40)) } }, placeholder = ex.first, tag = "member-name-$i")
+                    Field("Role", m.role, { v -> member(m.id) { it.copy(role = v.take(80)) } }, placeholder = ex.second, tag = "member-role-$i")
+                    Field("What they do", m.instructions, { v -> member(m.id) { it.copy(instructions = v.take(2000)) } }, placeholder = ex.third, singleLine = false, minLines = 2, tag = "member-what-$i")
+                    ModelRow(memberModel(m), modelFor == m.id, "member-model-$i") { modelFor = if (modelFor == m.id) null else m.id }
+                    if (modelFor == m.id) ModelList(vm, m.providerId, m.model, "The lead's model", "Works on the same model as the lead") { pid, model -> member(m.id) { it.copy(providerId = pid, model = model) }; modelFor = null }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Can make changes", color = A.text, fontSize = 14.sp)
+                            Text(if (m.canChange) "Edits files and runs commands (members who change things take turns)." else "Reads and researches only.", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp)
+                        }
+                        AuraSwitch(m.canChange, "member-change-$i") { v -> member(m.id) { it.copy(canChange = v) } }
+                    }
                 }
             }
         }
         item(key = "add") {
-            PillButton("Add a member", { draft = draft.copy(members = draft.members + TeamMember(Ids.id(), "", "")) }, Modifier.fillMaxWidth().testTag("member-add"),
-                primary = false, enabled = draft.members.size < Teams.MAX_MEMBERS, icon = R.drawable.ic_plus)
+            PillButton("Add a member", {
+                val fresh = TeamMember(Ids.id(), "", "")
+                draft = draft.copy(members = draft.members + fresh); open = fresh.id; modelFor = null
+                // the new member's card comes into view, open, with the others folded
+                scope.launch { list.animateScrollToItem(list.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) }
+            }, Modifier.fillMaxWidth().testTag("member-add"), primary = false, enabled = draft.members.size < Teams.MAX_MEMBERS, icon = R.drawable.ic_plus)
         }
         if (!isNew) item(key = "del") {
             // asked once more in place: the second tap deletes
@@ -224,9 +283,30 @@ private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, on
     }
 }
 
-/** The model one member runs on, chosen in place: the lead's model, or any usable model, strongest first, with a search. */
+private const val LEAD = "lead"
+
 @Composable
-private fun MemberModels(vm: MainVM, m: TeamMember, onPick: (String, String) -> Unit) {
+private fun SectionHead(text: String, modifier: Modifier = Modifier) =
+    Text(text, color = A.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = modifier.padding(top = 8.dp, start = 4.dp))
+
+@Composable
+private fun ModelRow(label: String, expanded: Boolean, tag: String, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(A.surface).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 11.dp).testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        AIcon(R.drawable.ic_chip, tint = A.dim, size = 16.dp)
+        Spacer(Modifier.width(8.dp))
+        Text("Model", color = A.dim, fontSize = 13.sp)
+        Spacer(Modifier.width(10.dp))
+        Text(label, color = A.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        AIcon(R.drawable.ic_chevron_down, tint = A.dim, size = 14.dp, modifier = Modifier.rotate(if (expanded) 180f else 0f))
+    }
+}
+
+/** A model chosen in place: the default ([noneTitle]), or any usable model, strongest first, with a search. */
+@Composable
+private fun ModelList(vm: MainVM, providerId: String, model: String, noneTitle: String, noneSub: String, onPick: (String, String) -> Unit) {
     val ranked = remember { Teams.ranked(vm.store) }
     var q by remember { mutableStateOf("") }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, A.border, RoundedCornerShape(12.dp)).padding(8.dp).testTag("member-model-list")) {
@@ -238,10 +318,10 @@ private fun MemberModels(vm: MainVM, m: TeamMember, onPick: (String, String) -> 
                 BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 14.sp), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth().testTag("member-model-search"))
             }
         }
-        ModelOption("The lead's model", "The model you picked for the chat", m.model.isBlank()) { onPick("", "") }
+        ModelOption(noneTitle, noneSub, model.isBlank()) { onPick("", "") }
         val shown = ranked.filter { q.isBlank() || it.second.contains(q, true) || it.first.name.contains(q, true) }
-        shown.take(30).forEach { (p, model) ->
-            ModelOption(model, p.name + (if (model in p.free) " · free" else ""), m.providerId == p.id && m.model == model) { onPick(p.id, model) }
+        shown.take(30).forEach { (p, m) ->
+            ModelOption(m, p.name + (if (m in p.free) " · free" else ""), providerId == p.id && model == m) { onPick(p.id, m) }
         }
         if (shown.size > 30) Text("${shown.size - 30} more: search to find them", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(8.dp))
     }

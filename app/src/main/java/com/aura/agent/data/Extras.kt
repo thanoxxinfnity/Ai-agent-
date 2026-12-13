@@ -69,9 +69,15 @@ data class TeamMember(
     val canChange: Boolean = false,
 )
 
-/** An AI team the user built: the main AI leads it and hands each member the part of a big task that fits their role. */
+/**
+ * An AI team the user built: the lead plans and hands each member the part of a big task that fits their role. The lead runs on
+ * [leadModel] of [leadProviderId] when the user picked one (else on the chat's model), with the user's own [leadNote] for how to lead.
+ */
 @Serializable
-data class AiTeam(val id: String, val name: String, val goal: String = "", val members: List<TeamMember> = emptyList())
+data class AiTeam(
+    val id: String, val name: String, val goal: String = "", val members: List<TeamMember> = emptyList(),
+    val leadProviderId: String = "", val leadModel: String = "", val leadNote: String = "",
+)
 
 /** What a chat has used: requests, tokens and the cost where the provider lists prices. */
 /**
@@ -141,7 +147,7 @@ class Extras(ctx: Context) {
     @Synchronized fun saveTeam(t: AiTeam) {
         val members = t.members.map { it.copy(name = it.name.trim().take(40), role = it.role.trim().take(80), instructions = it.instructions.trim().take(2000)) }
             .filter { it.name.isNotBlank() }.distinctBy { it.name.lowercase() }.take(com.aura.agent.agent.Teams.MAX_MEMBERS)
-        val clean = t.copy(name = t.name.trim().take(40).ifBlank { "My team" }, goal = t.goal.trim().take(400), members = members)
+        val clean = t.copy(name = t.name.trim().take(40).ifBlank { "My team" }, goal = t.goal.trim().take(400), members = members, leadNote = t.leadNote.trim().take(2000))
         _teams.value = if (_teams.value.any { it.id == t.id }) _teams.value.map { if (it.id == t.id) clean else it } else (_teams.value + clean).takeLast(20)
         saveTeams()
     }

@@ -158,10 +158,11 @@ class SandboxWindow(private val app: App) {
     }
 
     private suspend fun buildBody(chatId: String, resume: Boolean): JsonObject? {
-        val (p, model) = app.store.current() ?: return null
-        val spec = Llm.windowSpec(p, model) ?: return null
-        val ghToken = app.store.githubToken.value
         val team = Teams.active(app)
+        // a team whose lead has its own model runs on it; else the chat's model
+        val spec = Teams.leadOf(team, app.store)?.let { (p, m) -> Llm.windowSpec(p, m) }
+            ?: app.store.current()?.let { (p, model) -> Llm.windowSpec(p, model) } ?: return null
+        val ghToken = app.store.githubToken.value
         return buildJsonObject {
             put("spec", spec)
             put("system", app.runner.windowPrompt(github = ghToken.isNotBlank(), team = team))

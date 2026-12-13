@@ -159,4 +159,56 @@ class TeamsTest {
             app.extras.setActiveTeam("")
         } finally { server.shutdown() }
     }
+
+    /** a team whose lead has its own model: the chat runs on it while the team is in use, and members without a model use it too */
+    @Test fun the_lead_runs_on_its_own_model() {
+        reset()
+        val onLead = CopyOnWriteArrayList<String>()
+        val coder = CopyOnWriteArrayList<String>()
+        val onChatModel = CopyOnWriteArrayList<String>()
+        var turns = 0
+        val server = MockWebServer()
+        fun text(t: String) = MockResponse().setHeader("Content-Type", "text/event-stream").setBody("data: {\"choices\":[{\"delta\":{\"content\":${org.json.JSONObject.quote(t)}}}]}\n\ndata: [DONE]\n\n")
+        fun tool(name: String, args: String) = MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c${System.nanoTime()}\",\"function\":{\"name\":\"$name\",\"arguments\":${org.json.JSONObject.quote(args)}}}]}}]}\n\ndata: [DONE]\n\n")
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(r: RecordedRequest): MockResponse {
+                val body = r.body.readUtf8()
+                val sys = runCatching { Json.parseToJsonElement(body).jsonObject["messages"].toString() }.getOrDefault(body)
+                return when {
+                    !r.path.orEmpty().startsWith("/b/") -> { if (body.contains("\"tools\"")) onChatModel += body; text("Team title") }
+                    sys.contains("You are Coder") -> { coder += body; text("Coder report: wrote it") }
+                    !body.contains("\"tools\"") -> text("Team title")
+                    else -> { onLead += body; if (turns++ == 0) tool("team_assign", "{\"assignments\":[{\"member\":\"Coder\",\"task\":\"write MainActivity\"}]}") else text("Done by the team.") }
+                }
+            }
+        }
+        server.start()
+        try {
+            app.store.setSupabase("", "", false)
+            app.store.upsertProvider(Provider("chatp", "Chat", server.url("/v1").toString().trimEnd('/'), "k", models = listOf("chat-model"), defaultModel = "chat-model"))
+            app.store.upsertProvider(Provider("boss", "Boss", server.url("/b/v1").toString().trimEnd('/'), "k", models = listOf("boss-model"), defaultModel = "boss-model"))
+            app.store.select("chatp", "chat-model")
+            app.extras.saveTeam(AiTeam("tl", "Led team", "", listOf(TeamMember("1", "Coder", "Developer", "Writes the code.")),
+                leadProviderId = "boss", leadModel = "boss-model", leadNote = "Always plan first."))
+            app.extras.setActiveTeam("tl")
+            assertEquals("boss-model", Teams.leadModel(app)?.second)
+            val chat = Ids.id()
+            runBlocking {
+                app.db.dao().upsertChat(ChatEntity(chat, "New chat", Ids.now(), Ids.now()))
+                app.db.dao().upsertMessage(MessageEntity(Ids.id(), chat, "user", "build me an app", Ids.now()))
+            }
+            app.runner.start(chat)
+            val end = System.currentTimeMillis() + 40_000
+            while (System.currentTimeMillis() < end && app.runner.active.value.isNotEmpty()) Thread.sleep(30)
+            Thread.sleep(300)
+            val msgs = runBlocking { app.db.dao().messagesOnce(chat) }
+            assertEquals("Done by the team.", msgs.last { it.role == "assistant" }.content)
+            assertTrue("the lead ran on its own model", onLead.size == 2 && onLead.all { it.contains("\"boss-model\"") })
+            assertTrue("with the user's note on how to lead", onLead.first().contains("How the user wants you to lead: Always plan first."))
+            assertTrue("the chat's own model did no team work: $onChatModel", onChatModel.isEmpty())
+            assertTrue("a member without a model works on the lead's", coder.single().contains("\"boss-model\"") && coder.single().contains("on boss-model"))
+            app.extras.setActiveTeam("")
+        } finally { server.shutdown() }
+    }
 }

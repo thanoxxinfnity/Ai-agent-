@@ -510,6 +510,7 @@ class AgentRunner(private val app: App) {
                     },
                 ),
                 effort = store.thinkMode.value.effort, think = store.thinkMode.value,
+                lead = Teams.leadModel(app),
             ) { chunk ->
                 if (tStart > 0L && tEnd == 0L) { tEnd = System.currentTimeMillis(); liveThink.update { it + (id to ThinkLive(tsb.toString(), tStart)) } }
                 sb.append(chunk)

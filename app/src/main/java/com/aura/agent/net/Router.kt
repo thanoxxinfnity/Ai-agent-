@@ -125,10 +125,13 @@ object LlmRouter {
      */
     suspend fun stream(
         store: Store, system: String, msgs: List<LlmMsg>, tools: List<ToolDef>,
-        hooks: Hooks = Hooks(), effort: String? = null, think: com.aura.agent.agent.ThinkMode? = null, onText: (String) -> Unit,
+        hooks: Hooks = Hooks(), effort: String? = null, think: com.aura.agent.agent.ThinkMode? = null,
+        /** the team lead's own model, when the team in use has one: it takes the place of the chat's model (and of Auto mode's pick) */
+        lead: Pair<Provider, String>? = null,
+        onText: (String) -> Unit,
     ): List<ToolCall> {
-        val auto = store.autoMode.value
-        var cands = if (auto) store.candidates() else listOfNotNull(store.current())
+        val auto = store.autoMode.value && lead == null
+        var cands = if (lead != null) listOf(lead) else if (auto) store.candidates() else listOfNotNull(store.current())
         // Auto mode: heavy coding and reasoning to the strongest model, quick questions to the fastest, by what the latest message asks
         if (auto && cands.isNotEmpty()) {
             val intent = IntentRouter.classify(msgs.lastOrNull { it.role == "user" }?.content.orEmpty())
@@ -175,7 +178,8 @@ object LlmRouter {
      */
     suspend fun streamOn(
         store: Store, pick: Pair<Provider, String>?, system: String, msgs: List<LlmMsg>, tools: List<ToolDef>,
-        onTokens: (Provider, String, Tokens) -> Unit = { _, _, _ -> }, onSwitch: (String) -> Unit = {}, onText: (String) -> Unit,
+        onTokens: (Provider, String, Tokens) -> Unit = { _, _, _ -> }, onSwitch: (String) -> Unit = {},
+        lead: Pair<Provider, String>? = null, onText: (String) -> Unit,
     ): List<ToolCall> {
         if (pick != null) {
             val (p, m) = pick
@@ -195,6 +199,6 @@ object LlmRouter {
                 }
             } else onSwitch("$m is resting after an error")
         }
-        return stream(store, system, msgs, tools, Hooks(onTokens = onTokens), onText = onText)
+        return stream(store, system, msgs, tools, Hooks(onTokens = onTokens), lead = lead, onText = onText)
     }
 }

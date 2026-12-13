@@ -384,6 +384,7 @@ fun ChatHost(vm: MainVM) {
         priceFilter = priceFilter, onPriceFilter = { vm.extras.setPriceFilter(it) },
         mode = thinkMode, onMode = { vm.store.setThinkMode(it) }, plan = planOn, onPlan = { vm.setPlan(it) },
         team = teamLabel, teamSize = remember(activeTeam, myTeams, providers) { com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store)?.members?.size ?: 0 },
+        teamLead = remember(activeTeam, myTeams, providers) { com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store)?.let { com.aura.agent.agent.Teams.leadOf(it, vm.store)?.second } },
         onTeam = { picker = false; teamSheet = true },
         onPick = { p, m -> vm.store.select(p, m); picker = false },
         onDismiss = { picker = false }, onSetup = { picker = false; vm.go(Route.Settings) },
@@ -1461,7 +1462,7 @@ private fun DrawerContent(
 private fun ModelPicker(
     providers: List<com.aura.agent.data.Provider>, activeProvider: String, activeModel: String, auto: Boolean, onAuto: () -> Unit, priceFilter: String, onPriceFilter: (String) -> Unit,
     mode: com.aura.agent.agent.ThinkMode, onMode: (com.aura.agent.agent.ThinkMode) -> Unit, plan: Boolean, onPlan: (Boolean) -> Unit,
-    team: String? = null, teamSize: Int = 0, onTeam: () -> Unit = {},
+    team: String? = null, teamSize: Int = 0, teamLead: String? = null, onTeam: () -> Unit = {},
     onPick: (String, String) -> Unit, onDismiss: () -> Unit, onSetup: () -> Unit,
 ) {
     var q by remember { mutableStateOf("") }
@@ -1508,7 +1509,7 @@ private fun ModelPicker(
                     }
                 }
                 item(key = "effort") { EffortSection(mode, onMode, plan, onPlan) }
-                item(key = "team") { TeamRow(team, teamSize, onTeam) }
+                item(key = "team") { TeamRow(team, teamSize, teamLead, onTeam) }
                 item(key = "price-filter") { PriceFilterRow(priceFilter, onPriceFilter, Modifier.padding(top = 6.dp)) }
                 providers.forEach { p ->
                     val models = (p.models + p.defaultModel).filter { it.isNotBlank() }.distinct().filter { q.isBlank() || it.contains(q, true) }.filter { m -> p.fitsPrice(m, priceFilter) }.filter { m -> com.aura.agent.net.ModelGuard.reason(p, m) == null || (!auto && p.id == activeProvider && m == activeModel) }

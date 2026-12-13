@@ -121,6 +121,18 @@ object Teams {
 
     fun modelLabel(m: TeamMember, store: Store): String = modelOf(m, store)?.second ?: "the lead's model"
 
+    /** The model the lead runs on: the team's own lead model while it is usable, else null (the chat's model). */
+    fun leadOf(team: AiTeam?, store: Store): Pair<Provider, String>? {
+        if (team == null || team.leadProviderId.isBlank() || team.leadModel.isBlank()) return null
+        val p = store.providers.value.firstOrNull { it.id == team.leadProviderId } ?: return null
+        return if (ModelGuard.reason(p, team.leadModel) == null) p to team.leadModel else null
+    }
+
+    fun leadLabel(team: AiTeam, store: Store): String = leadOf(team, store)?.second ?: "the chat's model"
+
+    /** The model of the team in use when its lead has one: the chat runs on it while the team is selected. */
+    fun leadModel(app: App): Pair<Provider, String>? = leadOf(active(app), app.store)
+
     private fun oneLine(s: String, max: Int) = s.replace(Regex("\\s+"), " ").trim().let { if (it.length > max) it.take(max - 3) + "..." else it }
 
     /** Who is on the team and what each one does: every member and the lead see the same list. */
@@ -135,6 +147,7 @@ object Teams {
         append("YOUR TEAM: you lead the AI team \"${team.name}\"")
         if (team.goal.isNotBlank()) append(" (its purpose: ${oneLine(team.goal, 300)})")
         append(". The members, and what each one does:\n").append(roster(team, store))
+        if (team.leadNote.isNotBlank()) append("\n\nHow the user wants you to lead: ").append(team.leadNote.trim().take(2000))
         append("\n\nHow to lead it: for a big or many-sided task, first make a short plan, then hand each member the part that fits their role with ")
         append("$TOOL. Do quick questions and small fixes yourself; do not call the team for them. ")
         append("Assignments in one $TOOL call run at the same time (members who change things take turns); when one part needs another's result, ")
@@ -147,7 +160,7 @@ object Teams {
 
     /** A member's own instructions: who they are, the whole team, and to do only their part. */
     fun memberPrompt(team: AiTeam, m: TeamMember, store: Store, repo: String = "", writes: Boolean = m.canChange): String = buildString {
-        append("You are ${m.name}, a member of the AI team \"${team.name}\". The lead (the main assistant) plans the work and gives each member a part. ")
+        append("You are ${m.name}, a member of the AI team \"${team.name}\". The lead (the main assistant, on ${leadLabel(team, store)}) plans the work and gives each member a part. ")
         if (m.role.isNotBlank()) append("Your role: ${oneLine(m.role, 100)}. ")
         if (m.instructions.isNotBlank()) append("\nYour instructions: ${m.instructions.trim().take(2000)}\n")
         append("\nThe whole team, so you know who does what:\n").append(roster(team, store))
@@ -242,9 +255,9 @@ object Teams {
                 put("can_change", m.canChange)
                 put("system", memberPrompt(team, m, store, repo) + note)
                 // a member's own model goes along only when the sandbox can call it (an OpenAI-style provider); else it uses the lead's
-                val own = modelOf(m, store)?.let { (p, model) -> Llm.windowSpec(p, model) }
+                val own = (modelOf(m, store) ?: leadOf(team, store))?.let { (p, model) -> Llm.windowSpec(p, model) }
                 if (own != null) put("spec", own)
-                put("model", if (own != null) modelLabel(m, store) else "the lead's model")
+                put("model", if (own != null) (modelOf(m, store)?.second ?: leadLabel(team, store)) else "the lead's model")
             })
         }
         if (team.id == AUTO) {
@@ -305,6 +318,7 @@ class TeamWork(private val app: App) {
             else Tools.defs.filter { it.name in ToolsPro.READ_ONLY || it.name in LocalTools.READ_ONLY }
         val system = Teams.memberPrompt(team, m, app.store, parent.activeRepo, writes)
         val pick = Teams.modelOf(m, app.store)
+        val lead = Teams.leadOf(team, app.store)
         val msgs = arrayListOf(LlmMsg("user", task))
         var last = ""
         parent.onStatus("${m.name} is working")
@@ -314,6 +328,7 @@ class TeamWork(private val app: App) {
                 app.store, pick, system, msgs, defs,
                 onTokens = { p, model, t -> runCatching { app.extras.addUsage(parent.chatId, t.prompt, t.completion, p.prices[model], t.estimated, free = model in p.free) } },
                 onSwitch = { why -> parent.emit("${m.name}: $why, using the lead's model\n") },
+                lead = lead,
             ) { sb.append(it) }
             last = sb.toString()
             if (calls.isEmpty()) return ThinkSplit.whole(last).first.trim().take(2500).ifBlank { "(${m.name} returned nothing)" }
