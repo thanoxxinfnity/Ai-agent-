@@ -453,6 +453,7 @@ object Tools {
     fun detail(name: String, args: String?): String {
         if (args.isNullOrBlank()) return ""
         val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(args) as? kotlinx.serialization.json.JsonObject }.getOrNull() ?: return ""
+        if (name == "watch" || name == "watch_event") (o["description"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }?.let { return it.take(80) }
         for (k in listOf("path", "file", "filename", "command", "cmd", "query", "url", "repo", "name", "title")) {
             val v = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
             if (v.isNotBlank()) return v.lineSequence().first().take(80)
@@ -524,6 +525,9 @@ object Tools {
         "github_wait_run" -> "Waiting for build"
         "github_run_logs" -> "Reading build logs"
         "schedule_check" -> "Scheduling a check"
+        "watch" -> "Starting a watch"
+        "watch_stop" -> "Stopping a watch"
+        "watch_event" -> "Watch update"
         "record_decision" -> "Noting a decision"
         "termux_run" -> "Running in Termux"
         "android_open_app" -> "Opening an app"

@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "15"
+VERSION = "16"
 
 import base64, hmac, json, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -542,6 +542,12 @@ def _activity(name, a):
         return "Stopping job " + str(a.get("id") or "")
     if name == "schedule_check":
         return "Scheduling a check"
+    if name == "send_file":
+        return "Sending " + (os.path.basename(str(a.get("path") or "")) or "a file")
+    if name == "watch":
+        return "Starting a watch: " + short(a.get("description") or a.get("command"), 45)
+    if name == "watch_stop":
+        return "Stopping a watch"
     if name == "use_skill":
         return "Loading the " + short(a.get("name"), 30) + " skill"
     if name == "github_wait_run":
@@ -556,8 +562,11 @@ def _activity(name, a):
 def _topic(msgs):
     """A few words of what the user asked, for the status before the model has said anything."""
     for m in reversed(msgs):
-        if m.get("role") == "user" and isinstance(m.get("content"), str) and not m["content"].startswith(("Continue exactly", "The sandbox restarted")):
-            words = " ".join(m["content"].split()).split(" ")
+        c = m.get("content")
+        if isinstance(c, list):   # a message with photos: its words
+            c = " ".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text").split("\n\n[The user attached")[0]
+        if m.get("role") == "user" and isinstance(c, str) and c.strip() and not c.startswith(("Continue exactly", "The sandbox restarted")):
+            words = " ".join(c.split()).split(" ")
             t = " ".join(words[:7])
             return t + ("..." if len(words) > 7 else "")
     return ""
@@ -1062,11 +1071,28 @@ BG_TOOLS = [
         ["minutes", "note"]),
 ]
 
+CHAT_TOOLS = [
+    _fn("send_file", "Give the user a file from this machine inside the app: it appears in the chat as a card with Download and Share (and "
+        "Preview for text, images and PDF). Any type: an APK you built, a zip, a PDF, a report. Use it whenever the user should get the file "
+        "itself, for example right after building an APK (up to 100 MB).",
+        {"path": {"type": "string", "description": "the file, absolute or relative to the work folder"},
+         "name": {"type": "string", "description": "the name the user sees (default: the file's own name)"}}, ["path"]),
+    _fn("watch", "Be told the moment something happens, without checking again and again. Runs `command` in the background; every line it "
+        "prints is delivered to you as a message, and so is its end. Filter so only the lines that matter print, for example "
+        "`tail -n0 -F app.log | grep --line-buffered -E 'ERROR|Started'`, or a loop that prints once and exits: "
+        "`until curl -sf http://localhost:3000 >/dev/null; do sleep 3; done; echo site is up`. After starting it, go on working, or end "
+        "your turn with a short message: you are woken with the lines as soon as they come (the user's messages wake you too). "
+        "It stops when the command ends or after timeout_minutes (default 30, at most 360).",
+        {"command": {"type": "string"}, "description": {"type": "string", "description": "a few words: what you are waiting for"},
+         "timeout_minutes": {"type": "number"}}, ["command", "description"]),
+    _fn("watch_stop", "Stop a watch you started (its id is in the watch result).", {"id": {"type": "string"}}, ["id"]),
+]
+
 SKILL_TOOL = _fn("use_skill", "Load the full instructions of one of the skills listed in the system prompt.", {"name": {"type": "string"}}, ["name"])
 
 
 def _task_tools(task):
-    tools = list(AGENT_TOOLS) + BG_TOOLS
+    tools = list(AGENT_TOOLS) + BG_TOOLS + CHAT_TOOLS
     if _gh_token(task):
         tools += GH_TOOLS
     if task.get("skills"):
@@ -1124,6 +1150,17 @@ def _extra_tool(name, a, task):
             return "ERROR: this task already used its 12 wake-ups; tell the user what is left instead", True
         task["wake"] = {"at": time.time() + mins * 60, "note": str(a.get("note") or "")[:1000]}
         return "Scheduled: you will be woken in %g minutes with your note. End your turn now with a short message for the user." % mins, False
+    if name == "send_file":
+        return _send_file(task, a)
+    if name == "watch":
+        return _watch_start(task, a)
+    if name == "watch_stop":
+        w = (task.get("watches") or {}).get(str(a.get("id") or ""))
+        if w is None:
+            return "ERROR: no watch %s in this task" % a.get("id"), True
+        _bg_stop(BG[w["job"]])
+        w["stopped"] = True
+        return "Stopped the watch %s (%s)." % (a.get("id"), w["desc"]), False
     if name == "use_skill":
         want = str(a.get("name") or "").strip().lstrip("@").lower()
         for s in task.get("skills") or []:
@@ -1133,6 +1170,145 @@ def _extra_tool(name, a, task):
     if name.startswith("github_"):
         return _gh_tool(task, name, a)
     return None
+
+
+# ---- files for the user's chat
+SENT_DIR = os.path.join(HOME, ".aura-sent")
+SEND_MAX = 100 * 1024 * 1024
+
+
+def _send_file(task, a):
+    """A copy is kept apart (so a later build or clean-up cannot change it) and the phone downloads it into the chat."""
+    path = os.path.expanduser(str(a.get("path") or "").strip())
+    if not path:
+        return "ERROR: path required", True
+    if not os.path.isabs(path):
+        path = os.path.join(AGENT_WORK, path)
+    if not os.path.isfile(path):
+        return "ERROR: no such file: " + path, True
+    size = os.path.getsize(path)
+    if size > SEND_MAX:
+        return "ERROR: the file is %d MB; files up to %d MB can be given in the chat. Upload it somewhere (a GitHub release) and give the link." % (size >> 20, SEND_MAX >> 20), True
+    name = os.path.basename(str(a.get("name") or "").strip()) or os.path.basename(path)
+    os.makedirs(SENT_DIR, exist_ok=True)
+    now = time.time()
+    for f in os.listdir(SENT_DIR):   # copies older than a day were fetched long ago
+        fp = os.path.join(SENT_DIR, f)
+        try:
+            if now - os.path.getmtime(fp) > 86400:
+                os.remove(fp)
+        except OSError:
+            pass
+    task["sent_n"] = task.get("sent_n", 0) + 1
+    keep = os.path.join(SENT_DIR, "%x-%d-%s" % (int(now * 1000), task["sent_n"], re.sub(r"[^\w.\- ]+", "_", name)[:120]))
+    shutil.copyfile(path, keep)
+    task["sent_file"] = {"path": keep, "name": name, "size": size}
+    return "Sent %s (%s) to the user's chat: it shows as a card they can download, share or open." % (name, _human(size)), False
+
+
+def _human(n):
+    for unit in ("bytes", "KB", "MB", "GB"):
+        if n < 1024 or unit == "GB":
+            return ("%d %s" % (n, unit)) if unit == "bytes" else ("%.1f %s" % (n, unit))
+        n /= 1024.0
+
+
+# ---- watches: a background command whose lines wake the agent
+WATCH_MAX = 4
+WATCH_MAX_DELIVERIES = 60
+WATCH_LINES = 40
+
+
+def _watch_start(task, a):
+    cmd = str(a.get("command") or "").strip()
+    if not cmd:
+        return "ERROR: command required", True
+    ws = task.setdefault("watches", {})
+    live = [w for w in ws.values() if not w.get("over")]
+    if len(live) >= WATCH_MAX:
+        return "ERROR: %d watches are already on (%s); stop one with watch_stop first" % (WATCH_MAX, ", ".join(w["id"] for w in live)), True
+    mins = float(a.get("timeout_minutes") or 30)
+    mins = max(1.0, min(mins, 360.0))
+    jid = _bg_start(cmd, _agent_env(task), task.get("chat"), _task_secrets(task))
+    wid = "w%d" % (len(ws) + 1)
+    ws[wid] = {"id": wid, "job": jid, "desc": " ".join(str(a.get("description") or cmd).split())[:120], "read": 0, "partial": "",
+               "until": time.time() + mins * 60, "over": False, "stopped": False, "lines": 0, "since": time.time()}
+    time.sleep(1)
+    j = BG[jid]
+    note = (" It already ended (exit %s); its lines come to you now." % j["exit"]) if j["done"] else ""
+    return ("Watching (%s, id %s, job %s) for up to %g minutes: every line it prints reaches you as a message, and its end too.%s "
+            "Go on working, or end your turn with a short message; you are woken when something comes." % (ws[wid]["desc"], wid, jid, mins, note)), False
+
+
+def _watch_collect(task):
+    """New complete lines of every watch, and the ones that ended, as messages for the agent. Empty when nothing happened."""
+    out = []
+    now = time.time()
+    for w in (task.get("watches") or {}).values():
+        if w["over"]:
+            continue
+        j = BG.get(w["job"])
+        if j is None:
+            w["over"] = True
+            continue
+        text, total = _bg_text(j, w["read"])
+        w["read"] = total
+        text = w["partial"] + text
+        ended = j["done"]
+        timed_out = not ended and now >= w["until"]
+        if timed_out or w["stopped"]:
+            _bg_stop(j)
+        if ended or timed_out or w["stopped"]:
+            lines, w["partial"] = text.splitlines(), ""
+        else:
+            parts = text.split("\n")
+            lines, w["partial"] = parts[:-1], parts[-1][-4000:]
+        lines = [x for x in lines if x.strip()]
+        # a watch that prints far too much is not a watch: it is stopped and the agent is told to filter it
+        w["lines"] += len(lines)
+        noisy = not (ended or timed_out or w["stopped"]) and w["lines"] > 400 and w["lines"] / max(1.0, (now - w["since"]) / 60) > 120
+        if noisy:
+            _bg_stop(j)
+        body = ""
+        if lines:
+            shown = lines[-WATCH_LINES:]
+            body = ("(%d earlier lines left out)\n" % (len(lines) - len(shown)) if len(lines) > len(shown) else "") + "\n".join(x[:500] for x in shown)
+        end = None
+        if noisy:
+            end = "stopped: it printed %d lines; start it again with a grep --line-buffered filter so only the lines that matter print" % w["lines"]
+        elif w["stopped"]:
+            end = None
+        elif timed_out:
+            end = "ended: nothing more within its time limit"
+        elif ended:
+            end = "ended (the command finished, exit %s)" % j["exit"]
+        if noisy or timed_out or ended or w["stopped"]:
+            w["over"] = True
+        if body or end:
+            out.append("[watch %s: %s]%s%s" % (w["id"], w["desc"], ("\n" + body) if body else "", ("\n" + end) if end else ""))
+    return out
+
+
+def _watching(task):
+    return any(not w["over"] for w in (task.get("watches") or {}).values())
+
+
+def _drain_watches(task, msgs):
+    got = _watch_collect(task)
+    if not got:
+        return False
+    task["watch_deliveries"] = task.get("watch_deliveries", 0) + 1
+    note = ""
+    if task["watch_deliveries"] >= WATCH_MAX_DELIVERIES:
+        for w in (task.get("watches") or {}).values():
+            if not w["over"]:
+                w["stopped"] = True
+                _bg_stop(BG[w["job"]])
+                w["over"] = True
+        note = "\n(Every watch was stopped: this task was woken %d times. Tell the user what you saw.)" % WATCH_MAX_DELIVERIES
+    msgs.append({"role": "user", "content": "\n\n".join(got) + note})
+    _agent_event(task, {"t": "watch", "d": "\n\n".join(got)[:2000]})
+    return True
 
 
 def _agent_tool(name, args_json, task):
@@ -1270,14 +1446,34 @@ SUMMARY_PROMPT = ("Write the work log entry for the task above, for the user to 
                   "passwords or other secrets, not even partly; write [hidden] instead. No preamble.")
 
 
-def _drain_inbox(task, msgs):
-    """Messages the user sent while the task was running join the conversation at a safe point (after a step's results)."""
+HEARD_NOTE = ("[The user sent this while you were working. Answer it now in a short message, and in that same reply keep calling the "
+              "tools you need to go on with the task you were doing: do not stop it. Stop or change course only if they ask you to.]\n\n")
+DONE_MARK = "(nothing left)"
+GO_ON_NOTE = ("Now go on with the task you were working on before the user's message, from where you left off. If that task is already "
+              "finished, or the user asked you to stop it, reply with only " + DONE_MARK)
+
+
+def _drain_inbox(task, msgs, working=False):
+    """Messages the user sent while the task was running join the conversation at a safe point (after a step's results). In the
+    middle of the work they come with a note: answer them and keep going, the way a person answers a question without dropping the job."""
     with AGENTS_LOCK:
         got, task["inbox"] = task.get("inbox") or [], []
     for t in got:
-        msgs.append({"role": "user", "content": t})
-        _agent_event(task, {"t": "heard", "d": t[:200]})
+        text, content = (t.get("text", ""), t.get("content")) if isinstance(t, dict) else (t, t)
+        if working:
+            if isinstance(content, list):
+                content = [{"type": "text", "text": HEARD_NOTE}] + content
+            else:
+                content = HEARD_NOTE + content
+        msgs.append({"role": "user", "content": content})
+        _agent_event(task, {"t": "heard", "d": text[:200]})
+    if got and working:
+        task["heard"] = True
     return bool(got)
+
+
+def _is_done_mark(text):
+    return _split_think(text)[0].strip().strip(".").lower() in (DONE_MARK, DONE_MARK.strip("()"))
 
 
 _THINK_TAG = re.compile(r"<(/?)(think|thinking)>", re.I)
@@ -1342,6 +1538,8 @@ def _work_summary(task, msgs, tools_used):
     lines = []
     for m in msgs:
         role, c = m.get("role"), m.get("content") or ""
+        if isinstance(c, list):   # a message with photos: only its words
+            c = " ".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text")
         if role == "user":
             lines.append("USER: " + str(c)[:800])
         elif role == "assistant":
@@ -1381,12 +1579,17 @@ def _agent_run(tid):
             for step in range(AGENT_MAX_STEPS):
                 if task["cancel"]:
                     raise Cancelled()
-                _drain_inbox(task, msgs)
+                _drain_inbox(task, msgs, working=step > 0 or tools_used > 0 or task.get("waited", False))
+                _drain_watches(task, msgs)
                 task["live"] = ("Thinking about " + topic) if step == 0 and topic else (task.get("next_live") or "Thinking")
                 resp = _llm_call(spec, system, msgs, task)
                 m = (resp.get("choices") or [{}])[0].get("message") or {}
                 text, calls = m.get("content") or "", m.get("tool_calls") or []
                 msgs.append(dict({"role": "assistant", "content": text}, **({"tool_calls": calls} if calls else {})))
+                if calls:
+                    task["heard"] = False   # it answered and went on working
+                # after "go on", a task that was already finished says so with a mark the user never sees
+                quiet = not calls and task.get("go_ons") and _is_done_mark(text)
                 cut = not calls and (resp.get("choices") or [{}])[0].get("finish_reason") == "length" and task.get("continues", 0) < 4
                 if not calls and not cut and task.get("nudges", 0) < 3:
                     # it wrote a tool result itself (no tool ran), or only reasoning and no answer: say what went wrong and go on
@@ -1404,7 +1607,7 @@ def _agent_run(tid):
                 if not cut and task.get("carry"):
                     text, task["carry"] = task["carry"] + text, ""
                 reasoning = m.get("reasoning_content") or ""
-                if (text.strip() or reasoning.strip()) and not cut:
+                if (text.strip() or reasoning.strip()) and not cut and not quiet:
                     # the model's own reasoning (sent apart from the answer by some providers) goes with the text it belongs to
                     ev = {"t": "text", "d": text}
                     if reasoning.strip():
@@ -1419,6 +1622,14 @@ def _agent_run(tid):
                     continue
                 if not calls:
                     if _drain_inbox(task, msgs):   # the user said something while the answer was being written: answer that too
+                        continue
+                    if _drain_watches(task, msgs):   # a watch saw something meanwhile
+                        continue
+                    if not quiet and task.pop("heard", False) and task.get("go_ons", 0) < 4:
+                        # it answered the user's message but stopped there: the work it was doing is not dropped
+                        task["go_ons"] = task.get("go_ons", 0) + 1
+                        msgs.append({"role": "user", "content": GO_ON_NOTE})
+                        task["next_live"] = "Going on with the task"
                         continue
                     finished = True
                     break
@@ -1435,7 +1646,11 @@ def _agent_run(tid):
                     out, err = _agent_tool(name, fn.get("arguments"), task)
                     out = _hide(out, _task_secrets(task))
                     tools_used += 1
-                    _agent_event(task, {"t": "result", "id": cid, "d": out, "err": err})
+                    ev = {"t": "result", "id": cid, "d": out, "err": err}
+                    sent = task.pop("sent_file", None)
+                    if sent:
+                        ev["file"] = sent   # the phone fetches it and shows it in the chat as a file card
+                    _agent_event(task, ev)
                     msgs.append({"role": "tool", "tool_call_id": cid, "content": out})
                     if task["cancel"]:
                         raise Cancelled()
@@ -1443,30 +1658,57 @@ def _agent_run(tid):
             if not finished:
                 _agent_event(task, {"t": "error", "d": "Stopped after %d steps without finishing. Send \"continue\" to go on." % AGENT_MAX_STEPS})
                 break
-            # the agent asked to look again later (schedule_check): wait here, then go on with its note; a message from the user wakes it early
+            # the agent asked to look again later (schedule_check) or is watching something (watch): wait here, and go on with its
+            # note when the time comes or with the lines the moment a watch sees them; a message from the user wakes it early
             w = task.pop("wake", None)
-            if not w or task.get("wakes", 0) >= 12:
+            if w and task.get("wakes", 0) >= 12:
+                w = None
+            if not w and not _watching(task):
                 break
-            task["wakes"] = task.get("wakes", 0) + 1
-            _agent_event(task, {"t": "wait", "at": int(w["at"] * 1000), "d": w["note"]})
-            while time.time() < w["at"]:
+            if w:
+                task["wakes"] = task.get("wakes", 0) + 1
+                _agent_event(task, {"t": "wait", "at": int(w["at"] * 1000), "d": w["note"]})
+            task["waited"] = True
+            woke = None
+            while True:
                 if task["cancel"]:
                     raise Cancelled()
                 with AGENTS_LOCK:
-                    early = bool(task.get("inbox"))
-                if early:
+                    if task.get("inbox"):
+                        woke = "user"
+                if woke:
                     break
-                left = max(1, int((w["at"] - time.time() + 59) // 60))
-                task["live"] = "Next check in %d min: %s" % (left, w["note"][:60])
-                time.sleep(1)
-            msgs.append({"role": "user", "content": "[scheduled check] " + w["note"]})
-            task["next_live"] = "Checking again"
+                if _drain_watches(task, msgs):
+                    woke = "watch"
+                    break
+                if w and time.time() >= w["at"]:
+                    woke = "time"
+                    break
+                if not w and not _watching(task):
+                    break
+                if w:
+                    left = max(1, int((w["at"] - time.time() + 59) // 60))
+                    task["live"] = "Next check in %d min: %s" % (left, w["note"][:60])
+                else:
+                    task["live"] = "Watching: " + "; ".join(x["desc"] for x in task["watches"].values() if not x["over"])[:90]
+                time.sleep(0.5)
+            if woke is None:
+                break
+            if woke == "watch" and w:
+                task["wake"] = w   # the check it asked for still comes at its time
+                task["wakes"] -= 1
+            elif w:
+                msgs.append({"role": "user", "content": "[scheduled check] " + w["note"]})
+            task["next_live"] = "Checking again" if woke == "time" else ("Looking at what the watch saw" if woke == "watch" else "Reading your message")
         _work_summary(task, msgs, tools_used)
     except Cancelled:
         _agent_event(task, {"t": "error", "d": "Stopped."})
     except Exception as e:
         _agent_event(task, {"t": "error", "d": str(e)[:400]})
     finally:
+        for wt in (task.get("watches") or {}).values():   # nobody is left to wake
+            if not wt["over"] and wt["job"] in BG:
+                _bg_stop(BG[wt["job"]])
         with AGENTS_LOCK:   # the key and the conversation are forgotten the moment the task ends
             task["spec"] = None
             task["messages"] = None
@@ -1680,7 +1922,7 @@ class H(BaseHTTPRequestHandler):
                     if t is None:
                         return self._send(404, {"error": "unknown task (the server may have restarted)"})
                     return self._send(200, {"events": t["events"][after:], "done": t["done"], "next": len(t["events"]),
-                                            "live": t.get("live") or "", "unread": list(t.get("inbox") or []) if t["done"] else []})
+                                            "live": t.get("live") or "", "unread": [x.get("text", "") if isinstance(x, dict) else x for x in (t.get("inbox") or [])] if t["done"] else []})
             if u.path == "/bg/list":
                 chat = (q.get("chat") or [""])[0]
                 with BG_LOCK:
@@ -1785,7 +2027,10 @@ class H(BaseHTTPRequestHandler):
                         return self._send(404, {"error": "unknown task (the server may have restarted)"})
                     if t["done"] or t["cancel"]:
                         return self._send(200, {"ok": False, "done": True})
-                    t["inbox"].append(str(data.get("text") or "")[:20000])
+                    text = str(data.get("text") or "")[:20000]
+                    c = data.get("content")
+                    # with files or photos the app sends the whole message (the files' paths here, the photos as images)
+                    t["inbox"].append({"text": text, "content": c} if isinstance(c, (list, str)) and c else text)
                 return self._send(200, {"ok": True})
             if u.path in ("/agent/cancel", "/agent/delete"):
                 with AGENTS_LOCK:

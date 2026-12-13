@@ -61,6 +61,9 @@ class AgentRunner(private val app: App) {
         return items.size
     }
     val status = MutableStateFlow("")
+    /** chats whose agent just read a message the user typed mid-task, and how often it was told to go on with its work this run */
+    private val heard = ConcurrentHashMap.newKeySet<String>()
+    private val goOns = ConcurrentHashMap<String, Int>()
     private val userStopped = ConcurrentHashMap.newKeySet<String>()
     private val subAgents = SubAgents(app)
     val checkpoints = Checkpoints(app)
@@ -108,6 +111,7 @@ class AgentRunner(private val app: App) {
     })
 
     private suspend fun run(chatId: String) {
+        heard -= chatId; goOns -= chatId   // counted per run
         val cloud = app.newCloudSession()
         sessions[chatId] = cloud
         try {
@@ -150,6 +154,7 @@ class AgentRunner(private val app: App) {
         }
         try {
             var stepNo = 0   // one step = one model turn; running its tools does not use up another step
+            var afterAnswer = false   // the waiting message came after the final answer: a new request, not a question mid-task
             while (true) {
                 val msgs = dao.messagesOnce(chatId)
                 // drop an empty assistant placeholder left by an interrupted run
@@ -160,8 +165,13 @@ class AgentRunner(private val app: App) {
                     for (c in pending) execTool(chatId, c, ::mk, stepNo)
                     continue
                 }
-                // everything started has finished: a message the user typed meanwhile is read now, in the same run
-                if (drainQueue(chatId) > 0) status.value = "Reading your new message"
+                // everything started has finished: a message the user typed meanwhile is read now, in the same run; in the middle of
+                // the work it comes with a note to answer it and keep going
+                if (drainQueue(chatId) > 0) {
+                    status.value = "Reading your new message"
+                    if (stepNo > 0 && !afterAnswer) { dao.upsertMessage(MessageEntity(Ids.id(), chatId, "note", Persist.HEARD, Ids.now())); heard += chatId }
+                }
+                afterAnswer = false
                 val last = dao.messagesOnce(chatId).lastOrNull() ?: break
                 if (last.role == "assistant") return finish(chatId, null)
                 if (stepNo >= mode.steps) {
@@ -171,13 +181,27 @@ class AgentRunner(private val app: App) {
                 maybeCompact(chatId, force = false)
                 stepNo++
                 val calls = generateWithRetry(chatId, cloud) { assistantId = it }
+                if (calls.isNotEmpty()) heard -= chatId   // it answered and went on working
                 if (calls.isEmpty()) {
+                    // after "go on", a task that was already finished says so with a mark the user never sees
+                    val reply = dao.messagesOnce(chatId).lastOrNull()?.takeIf { it.role == "assistant" && it.toolCalls == null }
+                    if (reply != null && goOns.containsKey(chatId) && Persist.isDoneMark(reply.content)) {
+                        dao.deleteMessage(reply.id); heard -= chatId
+                        return finish(chatId, null)
+                    }
+                    if (heard.remove(chatId) && (goOns[chatId] ?: 0) < 4 && queue[chatId].orEmpty().isEmpty()) {
+                        // it answered the user's message but stopped there: the work it was doing is not dropped
+                        goOns.merge(chatId, 1, Int::plus)
+                        dao.upsertMessage(MessageEntity(Ids.id(), chatId, "note", Persist.GO_ON, Ids.now()))
+                        status.value = "Going on with the task"
+                        continue
+                    }
                     if (needsVerify(state, mode) && cloud.isOpen && !app.extras.planOn(chatId)) {   // only when a codespace is already running: starting one just to check GitHub edits takes minutes
                         state.nudges++
                         dao.upsertMessage(MessageEntity(Ids.id(), chatId, "note", NUDGE, Ids.now()))
                         continue
                     }
-                    if (queue[chatId].orEmpty().isNotEmpty()) continue   // a message arrived while the answer was being written: answer it too
+                    if (queue[chatId].orEmpty().isNotEmpty()) { afterAnswer = true; continue }   // a message arrived while the answer was being written: answer it too
                     // it wrote a tool result itself, or only reasoning and no answer: tell it what went wrong, a few times at most
                     val stall = stalled.remove(chatId)
                     if (stall != null && state.continues < Persist.MAX_CONTINUES) {
@@ -641,11 +665,13 @@ class AgentRunner(private val app: App) {
 
     /** Window mode: the same instructions Aura always has, plus which tools exist when the sandbox itself runs the task. */
     fun windowPrompt(github: Boolean = false): String = systemPrompt() + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
-        "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check and use_skill" +
+        "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check, watch, watch_stop, send_file and use_skill" +
         (if (github) ", plus github_list_runs, github_wait_run, github_run_logs, github_latest_release, github_run_workflow and github_api" else "") + ". " +
         "For current facts, news, prices or versions call research (free live search across the web, news, Wikipedia and developer sites that also reads the best pages). " +
         "Anything that keeps running or takes long (a dev server, a watcher, a long build) goes to bash with background true; then job_output reads it and can wait for a line like 'ready', and job_stop ends it. " +
         "To come back later to something slow (a deploy, a site that should come up), call schedule_check and end your turn; you are woken with your note. " +
+        "To be told the moment something happens (a build ends, an error shows in a log, a site comes up), start a watch with a command that prints only the lines that matter; you are woken with them, so never poll in a loop. " +
+        "When the user should get a file itself (an APK you built, a zip, a PDF, a report), call send_file with its path: it appears in their chat as a card they can download and share. After building an APK, always send it this way as well as giving any link. " +
         (if (github) "GitHub is connected: git clone/push and gh work in bash with no setup (never put a token in a URL or a file). To build an Android APK on GitHub Actions call use_skill android-apk-ci and follow it: push, github_wait_run with the commit sha, on failure fix from the logs and push again until the run is green, then give the APK link from github_latest_release. "
          else "GitHub is not connected in the app, so pushing and Actions are not available here; say so if the user asks for them. ") +
         "Any other tool named above (folder_*, android_*, mcp_*, memory, panels, api_request, cloud_exec, agent_browser and so on) is NOT available in this mode: do the same work with bash " +
@@ -789,6 +815,7 @@ How not to fail (do this every time you build or change code): 1) Understand bef
 Panels: when the user wants a small tool of their own (a tracker, calculator, splitter, timer, checklist), build it with create_panel as one self-contained HTML page and tell them it is under Panels in the menu; change it later with read_panel and update_panel.
 Decisions: when you make a lasting choice (a library, a structure, a rule) or an approach fails or the user turns it down, call record_decision once, with a one-sentence reason, so the next session does not repeat or undo it. Do not record small details.
 Project instructions: if the user asks you to set them up ("init", "make an AURA.md"), look at the repository first (README, build files, folder layout, existing CI), then write a short AURA.md at its top with the build and test commands, how the code is organised, the conventions to keep and the things to avoid, using the normal repository tools (the push rules still apply). Keep it under about 100 lines and update it when the project changes in a way that matters.
+Messages while you work: the user can write to you while you are in the middle of a task. Answer such a message right away in a short reply, and in that same reply keep calling your tools to go on with the task: never drop the work to answer. Stop or change course only if they ask you to.
 Waiting: when something takes a while (a build, a deploy, a long job) do not keep checking in a loop. Call schedule_check with the minutes to wait and a note about what to check, then end your turn with a short message; Aura wakes you up then, so the user never has to type continue. When a wake-up message arrives, do what your note says. If the job is done, cancel nothing more and give the result.
 Working rules: never rewrite an existing file. Find code with search_code and find_files, read only the lines you need with read_lines, then change it with edit_file_diff (GitHub repo) or cloud_edit_file (codespace) using the exact existing text. If a tool reports a mismatch, read the lines again and retry. Never write placeholders such as "// ... rest of code". After every code change run verify_project and fix the errors it reports until it prints VERIFY PASS (the tool says when the attempt limit is reached). For large investigations hand focused questions to delegate so your own context stays small. Dangerous commands ask the user for approval; if you get DENIED do not retry it. Every turn is checkpointed, so the user can undo it.
 Publishing websites: when the user wants a site online and Vercel is connected, call vercel_deploy (for plain HTML point directory at the folder that holds index.html, for frameworks deploy the repository root, Vercel builds it) and put the live link in your final answer. If it returns NO_VERCEL_TOKEN, politely tell the user to add their Vercel token in Settings > Vercel. If the build fails, read the log it returns, fix the code and deploy again.

@@ -93,7 +93,9 @@ class SandboxWindow(private val app: App) {
         if (!online()) return
         // marked as handed over first: the task can read it (and say so) before this call even returns
         dao.upsertMessage(msg.copy(toolName = GIVEN))
-        val ok = try { client().agentSay(id, text) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
+        // its files go to the sandbox first, and its photos with it as images
+        val content = if (attachments != null) userContent(msg, saveAttachments(listOf(msg)), withImages = true) else null
+        val ok = try { client().agentSay(id, text, content) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
         if (!ok) dao.message(msg.id)?.takeIf { it.toolName == GIVEN }?.let { dao.upsertMessage(it.copy(toolName = QUEUED)) }   // sent with the next task
     }
 
@@ -126,7 +128,7 @@ class SandboxWindow(private val app: App) {
         return buildJsonObject {
             put("spec", spec)
             put("system", app.runner.windowPrompt(github = ghToken.isNotBlank()))
-            put("messages", history(dao.messagesOnce(chatId), resume))
+            put("messages", history(dao.messagesOnce(chatId), resume, saveAttachments(dao.messagesOnce(chatId).filter { it.role == "user" && !it.compacted }.takeLast(12))))
             put("chat", chatId)
             // the sandbox is the user's own machine: with GitHub connected, git push and the build tools work there too.
             // The token stays in that task's memory only and is hidden from every output.
@@ -144,6 +146,29 @@ class SandboxWindow(private val app: App) {
     }
 
     private val locks = ConcurrentHashMap<String, Mutex>()
+
+    /** files already copied to the sandbox: "<sandbox address>|<phone path>" -> path there */
+    private val savedOnSandbox = ConcurrentHashMap<String, String>()
+
+    /**
+     * The files the user attached are copied to the sandbox (~/aura-work/uploads), so the agent can open and use them (a photo as an
+     * app icon, a PDF to read). Returns phone path -> sandbox path for every file that is there.
+     */
+    private suspend fun saveAttachments(msgs: List<MessageEntity>): Map<String, String> {
+        val base = app.extras.sandboxUrl.value.trim()
+        val out = HashMap<String, String>()
+        for (a in msgs.flatMap { com.aura.agent.data.Attachments.parse(it.attachments) }) {
+            val key = "$base|${a.path}"
+            val known = savedOnSandbox[key]
+            if (known != null) { out[a.path] = known; continue }
+            val f = java.io.File(a.path)
+            if (!f.isFile || f.length() > 50L * 1024 * 1024) continue
+            val there = "~/aura-work/uploads/" + f.nameWithoutExtension.take(60) + "-" + Integer.toHexString(a.path.hashCode()) + (if (f.extension.isNotBlank()) "." + f.extension else "")
+            try { client().upload(there, f.readBytes()); savedOnSandbox[key] = there; out[a.path] = there }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
+        }
+        return out
+    }
 
     /** One step for this chat: send the task if it was never sent, otherwise read what is new. Returns true when nothing is pending any more. */
     suspend fun poll(chatId: String): Boolean = locks.getOrPut(chatId) { Mutex() }.withLock { pollOnce(chatId) }
@@ -190,7 +215,23 @@ class SandboxWindow(private val app: App) {
                 }
                 "result" -> {
                     val call = dao.messagesOnce(chatId).lastOrNull { it.role == "tool" && it.toolCallId == s("id") }
-                    if (call != null) dao.upsertMessage(call.copy(content = s("d"), isError = ev["err"]?.jsonPrimitive?.booleanOrNull == true))
+                    if (call != null) {
+                        // a file the agent gave the user (send_file): fetched from the sandbox and shown as a card with Download and Share
+                        val file = ev["file"] as? JsonObject
+                        val got = file?.let { fetchFile(it) }
+                        val note = if (file != null && got == null) "\n(The file could not be fetched from the sandbox. Ask the AI to send it again.)" else ""
+                        dao.upsertMessage(call.copy(content = s("d") + note, isError = ev["err"]?.jsonPrimitive?.booleanOrNull == true || (file != null && got == null),
+                            attachments = got?.let { com.aura.agent.data.Attachments.toJson(listOf(it)) } ?: call.attachments))
+                    }
+                }
+                "watch" -> {
+                    // something a watch was waiting for happened: a step of its own, so the user sees why the work went on
+                    val first = s("d").lineSequence().firstOrNull().orEmpty()
+                    val desc = Regex("^\\[watch \\w+: (.*)]$").find(first)?.groupValues?.get(1) ?: "a watch"
+                    val args = buildJsonObject { put("description", desc) }.toString()
+                    val calls = buildJsonArray { add(buildJsonObject { put("id", "watch-$id-$i"); put("name", "watch_event"); put("args", args) }) }.toString()
+                    dao.upsertMessage(MessageEntity("w-$id-$i", chatId, "assistant", "", ++t, toolCalls = calls))
+                    dao.upsertMessage(MessageEntity("w-$id-$i-r", chatId, "tool", s("d"), ++t, toolCallId = "watch-$id-$i", toolName = "watch_event", toolArgs = args))
                 }
                 "heard" -> {
                     // the task read a message the user typed while it worked: it is no longer waiting
@@ -206,6 +247,30 @@ class SandboxWindow(private val app: App) {
         val after = setStatus(row, live, id, p.next.toString(), at = t + 1)
         if (p.done) { deliver(after, id, failedText); return true }
         return false
+    }
+
+    /** Downloads a file the sandbox agent sent into the app's own folder; null when it cannot be fetched (after a few tries). */
+    private suspend fun fetchFile(f: JsonObject): com.aura.agent.data.Attachment? {
+        val path = f["path"]?.jsonPrimitive?.contentOrNull ?: return null
+        val name = com.aura.agent.data.ImageFiles.safeName(f["name"]?.jsonPrimitive?.contentOrNull?.ifBlank { null } ?: path.substringAfterLast('/'))
+        val dir = java.io.File(app.filesDir, "generated").also { it.mkdirs() }
+        var dest = java.io.File(dir, name); var n = 2
+        val stem = name.substringBeforeLast('.', name); val ext = if ('.' in name) "." + name.substringAfterLast('.') else ""
+        while (dest.exists()) { dest = java.io.File(dir, "$stem ($n)$ext"); n++ }
+        repeat(3) { attempt ->
+            try {
+                client().downloadTo(path, dest)
+                val mime = if (dest.name.endsWith(".apk", true)) "application/vnd.android.package-archive" else AndroidActions.mimeOf(dest)
+                val head = dest.inputStream().use { s -> ByteArray(8192).let { b -> b.copyOf(maxOf(0, s.read(b))) } }
+                val kind = com.aura.agent.data.Previewable.kind(dest.name, mime, head)
+                return com.aura.agent.data.Attachment(dest.name, mime, dest.length(), dest.absolutePath, if (kind == "image") "image" else "file")
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                dest.delete()
+                if (attempt < 2) kotlinx.coroutines.delay(2000L * (attempt + 1))
+            }
+        }
+        return null
     }
 
     suspend fun resumeAll(): Boolean {
@@ -293,13 +358,47 @@ class SandboxWindow(private val app: App) {
          * The conversation for the sandbox: the user's messages and the answers, plus the steps already taken (commands, files and
          * their results, shortened), so "continue" or a restarted task goes on from where it was instead of starting over.
          */
-        fun history(all: List<MessageEntity>, resume: Boolean): JsonArray {
+        /** how many of the newest user messages carry their photos to the model (older ones keep a line and the saved path) */
+        const val IMAGE_TURNS = 3
+
+        /**
+         * What a user message says to the sandbox model: its text, each attached file with where it was saved on the sandbox ([saved]:
+         * phone path -> sandbox path), text files inline, and photos as images when [withImages].
+         */
+        fun userContent(m: MessageEntity, saved: Map<String, String>, withImages: Boolean): JsonElement {
+            val atts = com.aura.agent.data.Attachments.parse(m.attachments)
+            if (atts.isEmpty()) return JsonPrimitive(m.content)
+            val sb = StringBuilder(m.content)
+            val images = ArrayList<String>()
+            for (a in atts) {
+                val where = saved[a.path]?.let { " It is saved on this machine at $it." } ?: " It could not be copied to this machine."
+                when (a.kind) {
+                    "image" -> {
+                        val img = if (withImages) com.aura.agent.data.Attachments.image(a) else null
+                        if (img != null) images += img.dataUrl
+                        sb.append("\n\n[The user attached the image ${a.name}" + (if (img != null) " (shown below)." else ".") + where + "]")
+                    }
+                    "text" -> sb.append(com.aura.agent.data.Attachments.inlineText(a)).append(if (saved[a.path] != null) "\n[${where.trim()}]" else "")
+                    else -> sb.append("\n\n[The user attached the file ${a.name} (${a.mime}, ${com.aura.agent.data.Attachments.human(a.size)}).$where]")
+                }
+            }
+            if (images.isEmpty()) return JsonPrimitive(sb.toString())
+            return buildJsonArray {
+                add(buildJsonObject { put("type", "text"); put("text", sb.toString()) })
+                images.forEach { u -> add(buildJsonObject { put("type", "image_url"); putJsonObject("image_url") { put("url", u) } }) }
+            }
+        }
+
+        fun history(all: List<MessageEntity>, resume: Boolean, saved: Map<String, String> = emptyMap()): JsonArray {
             val msgs = all.filter { !it.compacted && it.role in setOf("user", "assistant", "tool") }.takeLast(160)
-            val out = ArrayList<Pair<String, String>>()
+            // the photos of the newest few user messages go to the model as images
+            val withImages = msgs.filter { it.role == "user" && com.aura.agent.data.Attachments.parse(it.attachments).any { a -> a.kind == "image" } }
+                .takeLast(IMAGE_TURNS).map { it.id }.toSet()
+            val out = ArrayList<Pair<String, JsonElement>>()
             val steps = StringBuilder()
             fun flush() {
                 if (steps.isBlank()) return
-                out += "assistant" to ("Steps I already took (results shortened):\n" + steps.toString().let { if (it.length > STEP_CHARS) "...\n" + it.takeLast(STEP_CHARS) else it }.trim())
+                out += "assistant" to JsonPrimitive("Steps I already took (results shortened):\n" + steps.toString().let { if (it.length > STEP_CHARS) "...\n" + it.takeLast(STEP_CHARS) else it }.trim())
                 steps.clear()
             }
             for (m in msgs) when {
@@ -309,13 +408,13 @@ class SandboxWindow(private val app: App) {
                 }
                 m.role == "assistant" && m.toolCalls != null -> if (m.content.isNotBlank()) steps.append("(note) ").append(m.content.take(300)).append('\n')
                 m.role == "assistant" && (m.isError || m.content.isBlank()) -> {}
-                else -> { flush(); out += m.role to m.content }
+                else -> { flush(); out += m.role to (if (m.role == "user") userContent(m, saved, m.id in withImages) else JsonPrimitive(m.content)) }
             }
             flush()
-            if (resume) out += "user" to "The sandbox restarted and your previous run was cut off in the middle. The files you wrote are still on disk. " +
-                "Continue the same task from where it stopped (check the current state first if you are unsure); do not start over."
+            if (resume) out += "user" to JsonPrimitive("The sandbox restarted and your previous run was cut off in the middle. The files you wrote are still on disk. " +
+                "Continue the same task from where it stopped (check the current state first if you are unsure); do not start over.")
             // the model must answer a user message last: an assistant message at the end means the run was cut; ask it to go on
-            if (out.lastOrNull()?.first == "assistant") out += "user" to "Continue."
+            if (out.lastOrNull()?.first == "assistant") out += "user" to JsonPrimitive("Continue.")
             return buildJsonArray { out.takeLast(60).forEach { (r, c) -> add(buildJsonObject { put("role", r); put("content", c) }) } }
         }
     }

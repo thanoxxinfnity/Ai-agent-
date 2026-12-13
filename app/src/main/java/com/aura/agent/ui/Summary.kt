@@ -51,6 +51,7 @@ internal fun markIcon(m: StepView.Mark) = when (m) {
     StepView.Mark.GITHUB -> R.drawable.ic_github
     StepView.Mark.KEY -> R.drawable.ic_key
     StepView.Mark.TASK -> R.drawable.ic_tasks
+    StepView.Mark.WATCH -> R.drawable.ic_eye
     StepView.Mark.OTHER -> R.drawable.ic_bolt
 }
 

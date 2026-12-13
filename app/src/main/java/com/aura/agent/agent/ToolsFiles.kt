@@ -47,7 +47,7 @@ object ToolsFiles {
                     put("repo", prop("string", "owner/name to read a file from (files up to 1 MB)"))
                     put("repo_path", prop("string", "Path of the file in the repository"))
                     put("ref", prop("string", "Branch or tag for repo_path"))
-                    put("cloud_path", prop("string", "Absolute path of a file in the codespace"))
+                    put("cloud_path", prop("string", "Absolute path of a file on the sandbox or codespace (an APK you built there, up to 100 MB)"))
                 }
                 putJsonArray("required") { add("name") }
             },
@@ -95,6 +95,7 @@ object ToolsFiles {
         val wanted = a.s("name")?.trim().orEmpty()
         if (wanted.isBlank()) return "ERROR: name required (a file name such as report.md)"
         val fileName = ImageFiles.safeName(wanted.substringAfterLast('/'))
+        if (a.s("cloud_path") != null && a.s("content") == null && a.s("content_base64") == null) return fromCloud(ctx, a.s("cloud_path")!!, fileName)
         val bytes: ByteArray = try {
             when {
                 a.s("content") != null -> a.s("content")!!.toByteArray()
@@ -133,6 +134,25 @@ object ToolsFiles {
         ctx.produced += Attachment(dest.name, mime, dest.length(), dest.absolutePath, if (kind == "image") "image" else "file")
         return "Gave the user ${dest.name} (${Attachments0.human(dest.length())}) in the chat. " +
             (if (kind != null) "They can preview it ($kind), download it or share it." else "It cannot be previewed in the app, but they can download or share it.")
+    }
+
+    /** a file on the sandbox or codespace goes straight to the app's folder, without holding it all in memory (an APK can be large) */
+    private suspend fun fromCloud(ctx: ToolCtx, path: String, fileName: String): String {
+        val dir = File(ctx.app.filesDir, "generated").also { it.mkdirs() }
+        var dest = File(dir, fileName); var i = 2
+        val stem = fileName.substringBeforeLast('.', fileName); val ext = if ('.' in fileName) "." + fileName.substringAfterLast('.') else ""
+        while (dest.exists()) { dest = File(dir, "$stem ($i)$ext"); i++ }
+        ctx.emit("Fetching $fileName...\n")
+        try { ctx.cloud.client().downloadTo(path, dest) } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            dest.delete(); return "ERROR: could not read $path: ${e.message}"
+        }
+        if (dest.length() > 100L * 1024 * 1024) { dest.delete(); return "ERROR: the file is over 100 MB; give the user a link instead (a GitHub release)." }
+        val mime = if (dest.name.endsWith(".apk", true)) "application/vnd.android.package-archive" else AndroidActions.mimeOf(dest)
+        val head = dest.inputStream().use { s -> ByteArray(8192).let { b -> b.copyOf(maxOf(0, s.read(b))) } }
+        val kind = Previewable.kind(dest.name, mime, head)
+        ctx.produced += Attachment(dest.name, mime, dest.length(), dest.absolutePath, if (kind == "image") "image" else "file")
+        return "Gave the user ${dest.name} (${Attachments0.human(dest.length())}) in the chat, as a card they can download, share or open."
     }
 
     private object Attachments0 { fun human(n: Long) = com.aura.agent.data.Attachments.human(n) }

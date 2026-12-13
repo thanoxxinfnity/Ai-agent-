@@ -11,7 +11,7 @@ import kotlinx.serialization.json.contentOrNull
  * "Ran ./gradlew test"), and for a file the AI wrote or changed, the lines it added and removed.
  */
 object StepView {
-    enum class Mark { TERMINAL, FILE, SEARCH, WEB, GITHUB, KEY, TASK, OTHER }
+    enum class Mark { TERMINAL, FILE, SEARCH, WEB, GITHUB, KEY, TASK, WATCH, OTHER }
 
     /** one diff line: '+' added, '-' removed, ' ' kept; [no] = its line number in the file it belongs to */
     data class Line(val kind: Char, val no: Int, val text: String)
@@ -29,6 +29,7 @@ object StepView {
     private val TASKS = setOf("schedule_check", "schedule_cancel", "update_plan", "todo_write", "save_memory", "delete_memory", "use_skill")
 
     fun mark(name: String): Mark = when {
+        name == "watch" || name == "watch_stop" || name == "watch_event" -> Mark.WATCH
         name in RUN -> Mark.TERMINAL
         name in FILES -> Mark.FILE
         name in SEARCH -> Mark.SEARCH

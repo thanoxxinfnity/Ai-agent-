@@ -8,6 +8,11 @@ package com.aura.agent.agent
 object Persist {
     const val CONTINUE = "[auto-continue] You stopped after announcing the next step instead of doing it. Do it now with your tools, do not describe it again, and keep going until the whole task is finished. Only write the final summary when everything is done. If you really need an answer from the user, ask one short question."
     const val MAX_CONTINUES = 3
+    /** a message the user typed while the agent worked: answer it, and keep the work going */
+    const val HEARD = "[The user sent the message above while you were working. Answer it now in a short reply, and in that same reply keep calling the tools you need to go on with the task you were doing: do not stop it. Stop or change course only if they ask you to.]"
+    const val DONE_MARK = "(nothing left)"
+    const val GO_ON = "[auto-continue] Now go on with the task you were working on before the user's message, from where you left off. If that task is already finished, or the user asked you to stop it, reply with only $DONE_MARK"
+    fun isDoneMark(text: String) = com.aura.agent.net.ThinkSplit.whole(text).first.trim().trim('.').lowercase().let { it == DONE_MARK || it == DONE_MARK.trim('(', ')') }
     const val FAKED = "[auto-continue] You wrote a tool result yourself, but no tool ran: results only come back from real tool calls. Call the tool now (a real function call, not text) and wait for its result. Never write results, outputs or errors for a tool you did not call."
     const val NO_ANSWER = "[auto-continue] Your last reply had only reasoning and no answer for the user. Now either call the tool you need or write the answer itself (plain text, no think tags)."
 

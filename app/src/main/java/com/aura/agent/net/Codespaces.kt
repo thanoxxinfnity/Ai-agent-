@@ -200,8 +200,9 @@ class CloudClient(
     }
 
     /** Hands a message to a running task, which reads it after its current step. False when the task already ended. */
-    suspend fun agentSay(task: String, text: String): Boolean = withContext(Dispatchers.IO) {
-        val body = buildJsonObject { put("task", task); put("text", text) }.toString().toRequestBody(Http.JSON)
+    /** [content]: the whole message for the model when it has files or photos (text with the files' paths, image parts) */
+    suspend fun agentSay(task: String, text: String, content: JsonElement? = null): Boolean = withContext(Dispatchers.IO) {
+        val body = buildJsonObject { put("task", task); put("text", text); if (content != null) put("content", content) }.toString().toRequestBody(Http.JSON)
         client(20).newCall(req("/agent/say").post(body).build()).execute().use { r ->
             if (r.code == 404) {
                 val t = r.body?.string().orEmpty()
@@ -362,6 +363,15 @@ class CloudClient(
         client(120).newCall(req("/file?path=$enc").get().build()).execute().use { r ->
             if (!r.isSuccessful) throw LlmError("Download failed (${r.code}): ${r.body?.string().orEmpty().take(200)}")
             r.body!!.bytes()
+        }
+    }
+
+    /** a file from the sandbox straight to [dest], without holding it all in memory (an APK can be large) */
+    suspend fun downloadTo(path: String, dest: java.io.File) = withContext(Dispatchers.IO) {
+        val enc = java.net.URLEncoder.encode(path, "UTF-8")
+        client(300).newCall(req("/file?path=$enc").get().build()).execute().use { r ->
+            if (!r.isSuccessful) throw LlmError("Download failed (${r.code}): ${r.body?.string().orEmpty().take(200)}")
+            dest.outputStream().use { out -> r.body!!.byteStream().copyTo(out) }
         }
     }
 

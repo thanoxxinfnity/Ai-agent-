@@ -16,6 +16,7 @@ class QueuedMessageTest {
         val m = Mock().start(); val app = Env.setup(m)
         m.script += m.tool("read_lines", """{"repo":"r","path":"src/A.kt","start_line":1,"end_line":2}""").setBodyDelay(700, TimeUnit.MILLISECONDS)
         m.script += m.text("done, and I also checked the tests")
+        m.script += m.text("(nothing left)")   // told to go on with its work: it was all done
         var sent = false
         val r = Env.run(app, "look at A.kt", repo = "octo/r", during = {
             if (!sent && app.runner.active.value.isNotEmpty() && m.mainRequests.isNotEmpty()) { sent = true; app.runner.enqueue(app.runner.active.value.first(), "also check the tests please") }
@@ -23,9 +24,26 @@ class QueuedMessageTest {
         val users = r.msgs.filter { it.role == "user" }
         assertEquals(listOf("look at A.kt", "also check the tests please"), users.map { it.content })
         assertTrue("it came after the tool step, never inside it", r.msgs.indexOfFirst { it.content == "also check the tests please" } > r.msgs.indexOfFirst { it.role == "tool" })
-        assertTrue("the last request carried the new message", bodies(m).last().contains("also check the tests please"))
-        assertEquals("done, and I also checked the tests", r.lastAssistant.content)
+        val b = bodies(m)
+        assertTrue("the request carried the new message with the note to answer and keep working", b[1].contains("also check the tests please") && b[1].contains("keep calling the tools"))
+        assertTrue("a reply that stops there is told to go on", b[2].contains("Now go on with the task"))
+        assertEquals("the mark that nothing is left never shows", "done, and I also checked the tests", r.lastAssistant.content)
+        assertTrue(r.msgs.none { it.role == "assistant" && it.content.contains("nothing left") })
         assertTrue(app.runner.queued.value.isEmpty())
+    }
+
+    @Test fun a_question_mid_task_is_answered_and_the_work_goes_on() {
+        val m = Mock().start(); val app = Env.setup(m)
+        m.script += m.tool("read_lines", """{"repo":"r","path":"src/A.kt","start_line":1,"end_line":2}""").setBodyDelay(700, TimeUnit.MILLISECONDS)
+        m.script += m.text("It is about the parser.")   // answers the question, and stops there
+        m.script += m.tool("read_lines", """{"repo":"r","path":"src/B.kt","start_line":1,"end_line":2}""")   // told to go on: it does
+        m.script += m.text("Read A and B: all fine.")
+        var sent = false
+        val r = Env.run(app, "read A.kt and B.kt", repo = "octo/r", during = {
+            if (!sent && app.runner.active.value.isNotEmpty() && m.mainRequests.isNotEmpty()) { sent = true; app.runner.enqueue(app.runner.active.value.first(), "what is A about?") }
+        })
+        assertEquals(listOf("It is about the parser.", "Read A and B: all fine."), r.msgs.filter { it.role == "assistant" && it.toolCalls == null }.map { it.content })
+        assertEquals("both files were read", 2, r.msgs.count { it.role == "tool" })
     }
 
     @Test fun a_message_typed_while_the_final_answer_is_written_gets_its_own_answer_in_the_same_run() {
