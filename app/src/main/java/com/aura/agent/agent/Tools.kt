@@ -26,7 +26,7 @@ object Tools {
         putJsonArray("required") { add("path"); add("content") }
     }
 
-    val defs: List<ToolDef> by lazy { (baseDefs + ToolsPro.defs + ToolsVercel.defs + ToolsMemory.defs + ToolsLive.defs + ToolsMcp.defs + ToolsFolders.defs + ToolsVault.defs + ToolsFiles.defs + ToolsSchedule.defs + ToolsNotes.defs + ToolsPanels.defs + ToolsExec.defs + ToolsAndroid.defs).map(::relaxRepo) }
+    val defs: List<ToolDef> by lazy { (baseDefs + ToolsPro.defs + ToolsVercel.defs + ToolsMemory.defs + ToolsLive.defs + ToolsMcp.defs + ToolsFolders.defs + ToolsVault.defs + ToolsFiles.defs + ToolsSchedule.defs + ToolsNotes.defs + ToolsPanels.defs + ToolsExec.defs + ToolsAndroid.defs + LocalTools.defs).map(::relaxRepo) }
 
     /** `repo` stops being required: it defaults to the repository chosen when the chat started. */
     private fun relaxRepo(t: ToolDef): ToolDef {
@@ -145,7 +145,7 @@ object Tools {
 
     /** the tools that only look: they still work while the user has not approved a plan */
     val PLAN_ALLOWED: Set<String> by lazy {
-        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "search_memory", "delegate", "delegate_collect", "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list", "list_panels", "read_panel", "suggest_actions")
+        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + LocalTools.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "search_memory", "delegate", "delegate_collect", "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list", "list_panels", "read_panel", "suggest_actions")
     }
 
     suspend fun execute(ctx: ToolCtx, name: String, argsJson: String): String {
@@ -169,7 +169,7 @@ object Tools {
             store.upsertSkill(sk)
             return "Skill '${sk.name}' saved. It is now listed under Settings > Skills."
         }
-        if (ctx.readOnly && name !in ToolsPro.READ_ONLY) return "ERROR: workers are read-only and cannot use $name."
+        if (ctx.readOnly && name !in ToolsPro.READ_ONLY && name !in LocalTools.READ_ONLY) return "ERROR: workers are read-only and cannot use $name."
         if (ctx.plan && name !in PLAN_ALLOWED) return "ERROR: PLAN MODE is on: nothing may be changed yet. Use read and research tools only, then present your plan and ask the user to approve it. ($name is not allowed until the plan is approved.)"
         ToolRules.verdict(ToolRules.parse(ctx.app.extras.toolRules.value).rules, name, argsJson)?.let { v ->
             val why = v.reason.ifBlank { "one of your tool rules" }
@@ -189,6 +189,7 @@ object Tools {
         if (name in ToolsSchedule.NAMES) return if (ctx.readOnly) "ERROR: workers cannot schedule wake-ups." else ToolsSchedule.run(ctx, name, a)
         if (name in ToolsVault.NAMES) return ToolsVault.run(ctx, name, a)
         if (name in ToolsFiles.NAMES) return ToolsFiles.run(ctx, name, a)
+        if (name in LocalTools.NAMES) return LocalTools.run(ctx, name, a)
         if (ctx.app.mcp.owns(name)) return ctx.app.mcp.call(ctx, name, a)
         if (name in CLOUD_TOOLS) return runCloud(name, a, ctx)
         val token = store.githubToken.value
@@ -462,7 +463,7 @@ object Tools {
     }
 
     /** One-line description for the UI and notifications. */
-    fun label(name: String) = when (name) {
+    fun label(name: String): String = LocalTools.label(name) ?: mcpLabel(name) ?: when (name) {
         "cloud_exec" -> "Running in your codespace"
         "cloud_clone" -> "Cloning repository"
         "attachment_to_cloud" -> "Sending file to codespace"
@@ -546,5 +547,14 @@ object Tools {
         "schedule_cancel" -> "Cancelling scheduled checks"
         "github_latest_release" -> "Looking up release"
         else -> name
+    }
+
+    /** mcp__cloud_browser__browser_navigate -> "Cloud browser: browser navigate" */
+    private fun mcpLabel(name: String): String? {
+        if (!name.startsWith("mcp__")) return null
+        val parts = name.removePrefix("mcp__").split("__", limit = 2)
+        if (parts.size < 2) return null
+        fun words(s: String) = s.replace('_', ' ').trim()
+        return words(parts[0]).replaceFirstChar { it.uppercase() } + ": " + words(parts[1])
     }
 }

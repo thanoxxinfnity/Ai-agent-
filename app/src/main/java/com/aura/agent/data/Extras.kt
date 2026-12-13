@@ -131,6 +131,18 @@ class Extras(ctx: Context) {
     private val _cloudMcp = MutableStateFlow(prefs.getString("cloudMcpUrl", "") ?: "")
     val cloudMcpUrl: StateFlow<String> = _cloudMcp.asStateFlow()
     fun setCloudMcpUrl(u: String) { _cloudMcp.value = u.trim(); prefs.edit().putString("cloudMcpUrl", _cloudMcp.value).apply() }
+    /** the same browser MCP server, also connected for the phone's own agent (Settings > MCP); on unless the user switched it off */
+    private val _cloudMcpOn = MutableStateFlow(prefs.getBoolean("cloudMcpOn", true))
+    val cloudMcpOn: StateFlow<Boolean> = _cloudMcpOn.asStateFlow()
+    fun setCloudMcpOn(on: Boolean) { _cloudMcpOn.value = on; prefs.edit().putBoolean("cloudMcpOn", on).apply() }
+
+    // ---- YouTube: an optional Data API key (stored encrypted) and whether links in a message are read before the answer ----
+    private val _ytKey = MutableStateFlow(prefs.getString("youtubeKey", "") ?: "")
+    val youtubeKey: StateFlow<String> = _ytKey.asStateFlow()
+    fun setYoutubeKey(k: String) { _ytKey.value = k.trim(); prefs.edit().putString("youtubeKey", _ytKey.value).apply() }
+    private val _ytAuto = MutableStateFlow(prefs.getBoolean("youtubeAuto", true))
+    val youtubeAuto: StateFlow<Boolean> = _ytAuto.asStateFlow()
+    fun setYoutubeAuto(on: Boolean) { _ytAuto.value = on; prefs.edit().putBoolean("youtubeAuto", on).apply() }
 
     // ---- the user's own sandbox: a tunnel (ngrok/cloudflared/...) to a machine running the app's exec_server.py.
     // When set, cloud_* tools talk to it directly over the tunnel and GitHub Codespaces is never provisioned. ----

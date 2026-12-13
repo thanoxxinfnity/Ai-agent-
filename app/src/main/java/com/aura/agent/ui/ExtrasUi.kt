@@ -115,7 +115,10 @@ fun FreeProvidersSection(vm: MainVM) {
 
 @Composable
 fun McpEntry(vm: MainVM) {
-    val servers by vm.extras.mcpServers.collectAsState()
+    val saved by vm.extras.mcpServers.collectAsState()
+    val cloudUrl by vm.extras.cloudMcpUrl.collectAsState()
+    val cloudOn by vm.extras.cloudMcpOn.collectAsState()
+    val servers = remember(saved, cloudUrl, cloudOn) { vm.mcp.servers() }
     val status by vm.mcp.status.collectAsState()
     val connected = servers.count { status[it.id] is McpStatus.Connected }
     Row(
@@ -126,7 +129,8 @@ fun McpEntry(vm: MainVM) {
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text("Connected tools (MCP)", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text(if (servers.isEmpty()) "Connect MCP servers so Aura can use their tools. Browse or add your own." else "${servers.size} added, $connected connected. Tap to manage.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+            Text((if (servers.isEmpty()) "Connect MCP servers so Aura can use their tools. Browse or add your own." else "${servers.size} added, $connected connected. Tap to manage.") +
+                " ${com.aura.agent.agent.LocalTools.all.size} tools run on this phone with no server.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
         }
         AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 20.dp)
     }
@@ -137,7 +141,11 @@ internal fun parseHeaders(text: String): Map<String, String> = com.aura.agent.ne
 
 @Composable
 fun McpScreen(vm: MainVM) {
-    val servers by vm.extras.mcpServers.collectAsState()
+    val saved by vm.extras.mcpServers.collectAsState()
+    val cloudUrl by vm.extras.cloudMcpUrl.collectAsState()
+    val cloudOn by vm.extras.cloudMcpOn.collectAsState()
+    // the cloud browser from Settings > Cloud services comes first, then the servers added here
+    val servers = remember(saved, cloudUrl, cloudOn) { vm.mcp.servers() }
     val status by vm.mcp.status.collectAsState()
     val scope = rememberCoroutineScope()
     var adding by remember { mutableStateOf(false) }
@@ -160,6 +168,7 @@ fun McpScreen(vm: MainVM) {
                     Column(Modifier.weight(1f)) {
                         Text(s.name, color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(s.url, color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        if (s.id == com.aura.agent.agent.McpHub.CLOUD_BROWSER) Text("Your browser server from Cloud services (change the address there)", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.testTag("mcp-cloud-browser"))
                         Text(
                             when {
                                 !s.enabled -> "Disconnected"
@@ -183,12 +192,27 @@ fun McpScreen(vm: MainVM) {
                     else AuraSwitch(s.enabled && st !is McpStatus.Failed, "mcp-switch") { want ->
                         if (want) scope.launch { vm.connectMcp(s) } else vm.disconnectMcp(s.id)
                     }
-                    IconButton({ deleting = s }, Modifier.testTag("mcp-delete")) { AIcon(R.drawable.ic_trash, tint = A.dim, size = 20.dp) }
+                    if (s.id != com.aura.agent.agent.McpHub.CLOUD_BROWSER) IconButton({ deleting = s }, Modifier.testTag("mcp-delete")) { AIcon(R.drawable.ic_trash, tint = A.dim, size = 20.dp) }
                 }
             }
             item {
                 if (servers.isEmpty()) Text("Nothing added yet. Tap Browse to find servers, or add one by its address.", color = A.dim, fontSize = 14.sp, modifier = Modifier.padding(start = 2.dp, bottom = 12.dp))
                 PillButton("Add a server", { adding = true }, modifier = Modifier.testTag("mcp-add"))
+            }
+            // tools that need no server at all: they run inside the app
+            item {
+                Text("On this phone", color = A.text, fontSize = 17.sp, fontFamily = FontFamily.Serif, modifier = Modifier.padding(top = 26.dp, bottom = 4.dp, start = 2.dp))
+                Text("Built in and always available: they run inside Aura, with no server and no internet except where they need it.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+            }
+            items(com.aura.agent.agent.LocalTools.all, key = { "local-" + it.name }) { t ->
+                CardRow(Modifier.testTag("local-tool")) {
+                    AIcon(if (t.name == "youtube_info") R.drawable.ic_globe else R.drawable.ic_bolt, tint = A.accent, size = 20.dp)
+                    Spacer(Modifier.width(12.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(t.name, color = A.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Monospace)
+                        Text(t.def.description.substringBefore(". ").trimEnd('.') + ".", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                    }
+                }
             }
         }
     }
@@ -701,6 +725,7 @@ fun CloudServicesSection(vm: MainVM) {
         Field("Cloud Web Search URL", search, { search = it; note = "" }, placeholder = "https://your-search-api.workers.dev", mono = true, tag = "search-url")
         Field("Header for the search address, if it needs one (optional)", headers, { headers = it; note = "" }, placeholder = "Authorization: Bearer ...", secret = true, mono = true, tag = "search-headers")
         Field("Cloud Browser MCP URL", mcp, { mcp = it; note = "" }, placeholder = "https://your-browser-mcp.workers.dev/sse", mono = true, tag = "mcp-url")
+        Text("The browser server is used by the gateway and by Aura on this phone too: its tools appear in Settings > MCP as \"Cloud browser\", where you can switch it off.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
         Text("The search service must answer JSON with a list of results (title, url, snippet). Use {q} where the words go, or leave it out and q= is added.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
         Field("Your sandbox (tunnel URL)", sandbox, { sandbox = it; note = "" }, placeholder = "https://your-tunnel.example.com", mono = true, tag = "sandbox-url")
         Field("Sandbox username (optional)", sandboxUser, { sandboxUser = it; note = "" }, placeholder = "username", mono = true, tag = "sandbox-user")
@@ -780,6 +805,66 @@ fun CloudServicesSection(vm: MainVM) {
                 }
             }, modifier = Modifier.testTag("cloud-save"))
         }
+    }
+}
+
+// ------------------------------------------------------------------ YouTube
+
+/** Reading YouTube links: on or off, an optional Data API key, and a test with any link. */
+@Composable
+fun YouTubeSection(vm: MainVM) {
+    val auto by vm.extras.youtubeAuto.collectAsState()
+    val key by vm.extras.youtubeKey.collectAsState()
+    val gw by vm.extras.gatewayUrl.collectAsState()
+    val sandbox by vm.extras.sandboxUrl.collectAsState()
+    var input by remember { mutableStateOf("") }
+    var link by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf("") }
+    var bad by remember { mutableStateOf(false) }
+    var busy by remember { mutableStateOf("") }
+    val scope = rememberCoroutineScope()
+    Text("When a message has a YouTube link, Aura reads the video before the AI answers: its title, channel and everything said in it (from the captions). The AI then answers knowing the video, and you can open the step to see what was read.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        CardRow {
+            Column(Modifier.weight(1f)) {
+                Text("Read YouTube links automatically", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text("Off: the AI can still read a video when it decides to (the youtube_info tool).", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+            AuraSwitch(auto, "youtube-auto") { vm.extras.setYoutubeAuto(it) }
+        }
+        if (key.isNotBlank()) CardRow {
+            AIcon(R.drawable.ic_check, tint = A.ok, size = 18.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text("YouTube API key saved", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("Title, channel, length and date come from the YouTube API.", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp)
+            }
+            PillButton("Remove", { vm.extras.setYoutubeKey(""); note = "Key removed. Aura reads videos without it." ; bad = false }, primary = false, danger = true, modifier = Modifier.testTag("youtube-key-remove"))
+        } else {
+            Field("YouTube Data API key (optional)", input, { input = it; note = "" }, placeholder = "AIza...", secret = true, mono = true, tag = "youtube-key")
+            PillButton("Save and check", {
+                busy = "key"; note = ""
+                scope.launch { vm.saveYoutubeKey(input).onSuccess { input = ""; bad = false; note = it }.onFailure { bad = true; note = it.message ?: "YouTube refused the key." }; busy = "" }
+            }, enabled = input.isNotBlank(), loading = busy == "key", modifier = Modifier.testTag("youtube-key-save"))
+        }
+        Text(
+            "No key needed: without one Aura asks YouTube's public pages from the phone. " +
+                (if (gw.isNotBlank() || sandbox.isNotBlank()) "When the phone cannot reach YouTube, your ${if (gw.isNotBlank()) "Cloud Agent Gateway" else "sandbox"} reads the video instead (backup). " else "Add a Cloud Agent Gateway or sandbox in Cloud services and it becomes the backup when the phone cannot reach YouTube. ") +
+                "The transcript always comes from the video's captions (YouTube's API does not hand out other people's captions with a key), so a video without captions has no transcript. The key is stored only on this phone, encrypted. Get one at console.cloud.google.com (YouTube Data API v3).",
+            color = A.dim, fontSize = 12.sp, lineHeight = 17.sp,
+        )
+        Field("Test with a link", link, { link = it; note = "" }, placeholder = "https://youtu.be/...", mono = true, tag = "youtube-test-link")
+        PillButton("Test", {
+            busy = "test"; note = ""
+            scope.launch {
+                val r = vm.testYoutube(link)
+                bad = r.startsWith("ERROR")
+                note = if (bad) r.removePrefix("ERROR:").trim() else r.lineSequence().take(3).joinToString("\n") + "\n" +
+                    (r.lineSequence().firstOrNull { it.startsWith("Transcript (") }?.let { "Transcript: " + it.removePrefix("Transcript (").substringBeforeLast("):") } ?: "No transcript for this video.")
+                busy = ""
+            }
+        }, primary = false, enabled = link.isNotBlank(), loading = busy == "test", modifier = Modifier.testTag("youtube-test"))
+        if (note.isNotBlank()) Text(note, color = if (bad) A.danger else A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("youtube-note"))
     }
 }
 

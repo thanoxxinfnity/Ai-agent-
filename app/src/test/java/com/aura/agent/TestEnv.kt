@@ -37,6 +37,9 @@ object Env {
             ddg = "$base/web/ddg", lite = "$base/web/lite", bing = "$base/web/bing", wiki = "$base/web/wiki", allowPrivate = true, backoffMs = 10,
         )
         ImageGen.base = "$base/img"; ImageGen.backoffMs = 10; ImageGen.timeoutSec = 30
+        // no test ever asks the real YouTube: a test that wants videos points the reader at a FakeYouTube
+        com.aura.agent.net.YouTube.config.apply { watchBase = "$base/web/yt"; apiBase = "$base/web/yt"; backoffMs = 5 }; com.aura.agent.net.YouTube.clearCache()
+        app.mcp.retryDelayMs = 10
         return app
     }
 

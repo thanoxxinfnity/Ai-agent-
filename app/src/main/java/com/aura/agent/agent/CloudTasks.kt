@@ -61,6 +61,8 @@ class CloudTasks(private val app: App) {
 
     /** The user's message is already saved: add the status row and send it, or wait for the network. */
     suspend fun submit(chatId: String) {
+        // a YouTube link in the message is read on the phone first, so the gateway's model gets the video with the message
+        runCatching { LinkReader.readNow(app, chatId) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
         val row = MessageEntity(Ids.id(), chatId, "switch", SENDING, Ids.now() + 1, toolName = "gateway")
         dao.upsertMessage(row)
         send(row)
@@ -90,8 +92,8 @@ class CloudTasks(private val app: App) {
 
     private suspend fun buildBody(chatId: String): kotlinx.serialization.json.JsonObject? {
         val (p, model) = app.store.current() ?: return null
-        val chat = dao.messagesOnce(chatId).filter { !it.compacted && it.content.isNotBlank() && ((it.role == "user" || it.role == "assistant") && it.toolCalls == null || (it.role == "note" && (it.toolName == CALL || it.toolName == RESULT || it.toolName == CONTINUE))) }
-            .takeLast(40).map { (if (it.toolName == CALL) "assistant" else if (it.toolName == RESULT || it.toolName == CONTINUE) "user" else it.role) to it.content }
+        val chat = dao.messagesOnce(chatId).filter { !it.compacted && it.content.isNotBlank() && ((it.role == "user" || it.role == "assistant") && it.toolCalls == null || (it.role == "note" && (it.toolName == CALL || it.toolName == RESULT || it.toolName == CONTINUE)) || LinkReader.isAuto(it)) }
+            .takeLast(40).map { if (LinkReader.isAuto(it)) "user" to LinkReader.forModel(it) else (if (it.toolName == CALL) "assistant" else if (it.toolName == RESULT || it.toolName == CONTINUE) "user" else it.role) to it.content }
         val system = "You are Aura, a helpful assistant inside an Android app. Your work runs on a cloud server, so take the steps you need and finish the task completely; the user reads the final answer later. " +
             "Answer in the language the user writes in. Write any web search query as short English keywords. " +
             "You can use the web with the tools research, web_search and fetch_url when they are offered: for current facts, news, prices or versions call research, which searches many free sources and reads the best pages for you. Without tool support: to search, reply with ONLY one JSON line {\"tool\":\"web_search\",\"query\":\"short English keywords\"}; to read a web page or GitHub link, reply with ONLY {\"tool\":\"browse_page\",\"url\":\"https://...\"}. " +

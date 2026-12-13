@@ -75,6 +75,8 @@ class SandboxWindow(private val app: App) {
 
     /** The user's message is already saved: add the status row and send the task, or wait for signal. */
     suspend fun submit(chatId: String) {
+        // a YouTube link in the message is read on the phone first, so the sandbox model gets the video with the message
+        runCatching { LinkReader.readNow(app, chatId) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
         val row = MessageEntity(Ids.id(), chatId, "switch", SENDING, Ids.now() + 1, toolName = WINDOW, toolArgs = "0")
         dao.upsertMessage(row)
         nameChat(chatId)
@@ -89,13 +91,17 @@ class SandboxWindow(private val app: App) {
         val msg = MessageEntity(Ids.id(), chatId, "user", text, Ids.now(), attachments = attachments, toolName = QUEUED)
         dao.upsertMessage(msg)
         dao.touch(chatId, Ids.now())
-        val id = pending(chatId)?.toolCallId ?: return   // not sent yet: the message goes with the task when it is sent
+        if (pending(chatId)?.toolCallId == null) return   // not sent yet: the message goes with the task when it is sent
         if (!online()) return
+        // a YouTube link in it is read first and travels with it
+        val videos = try { LinkReader.readNow(app, chatId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { "" }
+        val id = pending(chatId)?.toolCallId ?: return
         // marked as handed over first: the task can read it (and say so) before this call even returns
         dao.upsertMessage(msg.copy(toolName = GIVEN))
         // its files go to the sandbox first, and its photos with it as images
-        val content = if (attachments != null) userContent(msg, saveAttachments(listOf(msg)), withImages = true) else null
-        val ok = try { client().agentSay(id, text, content) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
+        val content = withExtra(if (attachments != null) userContent(msg, saveAttachments(listOf(msg)), withImages = true) else null, videos)
+        val said = if (videos.isBlank()) text else text + "\n\n" + videos
+        val ok = try { client().agentSay(id, said, content) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
         if (!ok) dao.message(msg.id)?.takeIf { it.toolName == GIVEN }?.let { dao.upsertMessage(it.copy(toolName = QUEUED)) }   // sent with the next task
     }
 
@@ -389,6 +395,25 @@ class SandboxWindow(private val app: App) {
             }
         }
 
+        /** [content] (text or text + images) with [extra] text added to it; null stays null when there is nothing to add */
+        fun withExtra(content: JsonElement?, extra: String): JsonElement? {
+            if (extra.isBlank()) return content
+            return when (content) {
+                null -> null
+                is JsonArray -> buildJsonArray {
+                    var added = false
+                    content.forEach { part ->
+                        val o = part as? JsonObject
+                        if (!added && o != null && (o["type"] as? JsonPrimitive)?.contentOrNull == "text") {
+                            add(buildJsonObject { put("type", "text"); put("text", (o["text"] as? JsonPrimitive)?.contentOrNull.orEmpty() + "\n\n" + extra) }); added = true
+                        } else add(part)
+                    }
+                    if (!added) add(buildJsonObject { put("type", "text"); put("text", extra) })
+                }
+                else -> JsonPrimitive(((content as? JsonPrimitive)?.contentOrNull).orEmpty() + "\n\n" + extra)
+            }
+        }
+
         fun history(all: List<MessageEntity>, resume: Boolean, saved: Map<String, String> = emptyMap()): JsonArray {
             val msgs = all.filter { !it.compacted && it.role in setOf("user", "assistant", "tool") }.takeLast(160)
             // the photos of the newest few user messages go to the model as images
@@ -402,6 +427,8 @@ class SandboxWindow(private val app: App) {
                 steps.clear()
             }
             for (m in msgs) when {
+                // a YouTube link the phone read before sending: the model gets it with the user's message, in full
+                LinkReader.isAuto(m) -> { flush(); out += "user" to JsonPrimitive(LinkReader.forModel(m)) }
                 m.role == "tool" -> {
                     val res = m.content.trim().replace(Regex("\\s+"), " ").let { if (it.length > 300) it.take(300) + "..." else it }
                     steps.append("- ").append(m.toolName).append(' ').append(m.toolArgs.orEmpty().take(240)).append(if (m.isError) " -> FAILED: " else " -> ").append(res.ifBlank { "(no result)" }).append('\n')

@@ -26,6 +26,18 @@ class McpTool(val name: String, val description: String, val schema: JsonObject,
 
 open class McpException(msg: String) : Exception(msg)
 
+/**
+ * The network failed (no signal, a timeout, a dropped connection), not the server. [sent] = the request may have reached the
+ * server, so repeating a tool that changes something could do it twice.
+ */
+class McpNetwork(msg: String, val sent: Boolean) : McpException(msg)
+
+internal fun mcpNetwork(e: IOException): McpNetwork {
+    val notSent = e is java.net.ConnectException || e is java.net.UnknownHostException || e is java.net.NoRouteToHostException ||
+        (e is java.net.SocketTimeoutException && e.message.orEmpty().contains("connect", ignoreCase = true))
+    return McpNetwork("Could not reach the server: ${e.message ?: "network error"}", sent = !notSent)
+}
+
 /** The address answered, but not as a Streamable HTTP MCP server (the caller may try the older SSE transport). */
 class McpNotStreamable(msg: String) : McpException(msg)
 
@@ -188,13 +200,13 @@ class McpClient(private val server: McpServer, private val http: OkHttpClient = 
                 throw McpException("HTTP $code from the server's message address.")
             }
             val msg = try { fut.get(SSE_WAIT_SECONDS, TimeUnit.SECONDS) } catch (e: java.util.concurrent.TimeoutException) {
-                l.pending.remove(id); throw McpException("The server did not answer in time.")
+                l.pending.remove(id); throw McpNetwork("The server did not answer in time.", sent = true)
             } catch (e: java.util.concurrent.ExecutionException) { throw (e.cause as? McpException ?: McpException("The connection to the server was lost.")) }
             (msg["error"] as? JsonObject)?.let { throw McpException((it["message"] as? JsonPrimitive)?.contentOrNull ?: "The server returned an error.") }
             return (msg["result"] as? JsonObject) ?: buildJsonObject { }
         } catch (e: IOException) {
             l.pending.remove(id)
-            throw McpException("Could not reach the server: ${e.message ?: "network error"}")
+            throw mcpNetwork(e)
         }
     }
 
@@ -225,7 +237,7 @@ class McpClient(private val server: McpServer, private val http: OkHttpClient = 
                 return (msg["result"] as? JsonObject) ?: buildJsonObject { }
             }
         } catch (e: IOException) {
-            throw McpException("Could not reach the server: ${e.message ?: "network error"}")
+            throw mcpNetwork(e)
         }
     }
 

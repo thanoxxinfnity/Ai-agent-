@@ -64,6 +64,8 @@ class ToolCtx(
     val mode: ThinkMode = ThinkMode.DEFAULT,
     /** plan mode: only reading and research tools work until the user approves the plan */
     val plan: Boolean = false,
+    /** a short line under the working status ("Slow network: trying again (2 of 3)"), for steps that wait on the network */
+    val onStatus: (String) -> Unit = {},
 ) {
     /** files this call created (generated images, downloads); they appear on the tool step in the chat */
     val produced = java.util.concurrent.CopyOnWriteArrayList<com.aura.agent.data.Attachment>()

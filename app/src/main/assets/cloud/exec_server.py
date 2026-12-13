@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "16"
+VERSION = "17"
 
 import base64, hmac, json, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1905,6 +1905,10 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {"ok": True, "version": VERSION, "busy": busy})
             if u.path == "/api/health" or u.path.startswith("/api/tasks"):
                 code, out = _gateway_proxy("GET", u.path, None)
+                return self._send(code, out)
+            if u.path == "/api/youtube":
+                # the phone's backup for reading a YouTube video: the gateway next to this server does it
+                code, out = _gateway_proxy("GET", u.path + ("?" + u.query if u.query else ""), None)
                 return self._send(code, out)
             if u.path == "/file":
                 p = self._path(q)

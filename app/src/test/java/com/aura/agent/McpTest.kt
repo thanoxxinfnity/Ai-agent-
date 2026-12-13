@@ -20,6 +20,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 /** A small fake MCP server (Streamable HTTP): tools echo, add (read-only) and boom (returns a tool error). */
 class FakeMcp(val requireAuth: String? = null, val sse: Boolean = false) {
     val server = MockWebServer()
+    /** a slow server: initialize answers after this long */
+    @Volatile var initDelayMs = 0L
     val seen = CopyOnWriteArrayList<RecordedRequest>()
     val bodies = CopyOnWriteArrayList<JsonObject>()
     val url get() = server.url("/mcp").toString()
@@ -40,6 +42,7 @@ class FakeMcp(val requireAuth: String? = null, val sse: Boolean = false) {
                 val id = o["id"]
                 return when (o["method"]?.jsonPrimitive?.content) {
                     "initialize" -> reply(id, buildJsonObject { put("protocolVersion", "2025-06-18"); putJsonObject("capabilities") { }; putJsonObject("serverInfo") { put("name", "fake"); put("version", "1") } }).setHeader("Mcp-Session-Id", "sess-42")
+                        .setHeadersDelay(initDelayMs, java.util.concurrent.TimeUnit.MILLISECONDS)
                     "notifications/initialized" -> MockResponse().setResponseCode(202)
                     "tools/list" -> reply(id, buildJsonObject {
                         putJsonArray("tools") {
@@ -66,6 +69,15 @@ class FakeMcp(val requireAuth: String? = null, val sse: Boolean = false) {
 
 class McpClientTest {
     private fun srv(f: FakeMcp, headers: Map<String, String> = emptyMap()) = McpServer("s1", "Fake", f.url, headers)
+
+    @Test fun network_errors_say_whether_the_request_may_have_reached_the_server() {
+        assertFalse(com.aura.agent.net.mcpNetwork(java.net.ConnectException("refused")).sent)
+        assertFalse(com.aura.agent.net.mcpNetwork(java.net.UnknownHostException("no.such.host")).sent)
+        assertFalse(com.aura.agent.net.mcpNetwork(java.net.SocketTimeoutException("connect timed out")).sent)
+        assertTrue(com.aura.agent.net.mcpNetwork(java.net.SocketTimeoutException("timeout")).sent)
+        assertTrue(com.aura.agent.net.mcpNetwork(java.io.IOException("unexpected end of stream")).sent)
+        assertTrue(com.aura.agent.net.mcpNetwork(java.io.IOException("x")).message!!.startsWith("Could not reach the server"))
+    }
 
     @Test fun connect_lists_the_tools_and_calls_them_with_the_session_id() = runBlocking {
         val f = FakeMcp().start(); val c = McpClient(srv(f))
@@ -260,5 +272,71 @@ class McpAgentTest {
         val again = com.aura.agent.data.Extras(app)
         assertEquals("Bearer FAKE-TOKEN-123", again.mcpServers.value.single { it.id == s.id }.headers["Authorization"])
         assertTrue(runBlocking { app.mcp.connect(s) }.isSuccess)
+    }
+
+    @Test fun the_cloud_browser_from_cloud_services_is_connected_for_the_phone_too() {
+        val f = FakeMcp().start(); app.extras.setCloudMcpUrl(f.url)
+        runBlocking { app.mcp.ensureConnected() }
+        assertEquals(com.aura.agent.agent.McpHub.CLOUD_BROWSER, app.mcp.servers().first().id)
+        assertTrue(app.mcp.defs().map { it.name }.containsAll(listOf("mcp__cloud_browser__echo", "mcp__cloud_browser__add")))
+        assertEquals("echo: hi", run("mcp__cloud_browser__echo", """{"text":"hi"}"""))
+        assertEquals("the thinking status reads like a sentence", "Cloud browser: echo", Tools.label("mcp__cloud_browser__echo"))
+        assertTrue(run("mcp_list", "{}").contains("Cloud browser"))
+        assertTrue("it is never copied into the user's own list", app.extras.mcpServers.value.isEmpty())
+        // the AI or the user can switch it off, and then it stays off
+        assertTrue(run("mcp_disconnect", """{"name":"cloud browser"}""").startsWith("Disconnected"))
+        assertFalse(app.extras.cloudMcpOn.value)
+        runBlocking { app.mcp.ensureConnected() }
+        assertTrue(app.mcp.defs().isEmpty())
+        // the same address added by hand is not connected twice
+        app.extras.setCloudMcpOn(true); app.extras.upsertMcp(McpServer(Ids.id(), "Mine", f.url))
+        assertNull(app.mcp.cloudBrowser())
+        f.server.shutdown()
+    }
+
+    @Test fun a_slow_server_does_not_hold_up_the_answer_and_joins_when_ready() {
+        val f = FakeMcp().start(); f.initDelayMs = 2500
+        app.extras.upsertMcp(McpServer(Ids.id(), "Slow", f.url))
+        val t0 = System.currentTimeMillis()
+        runBlocking { app.mcp.ensureConnected(waitMs = 300) }
+        assertTrue("waited at most a moment", System.currentTimeMillis() - t0 < 2000)
+        assertTrue(app.mcp.defs().isEmpty())
+        val end = System.currentTimeMillis() + 15_000
+        while (System.currentTimeMillis() < end && app.mcp.defs().isEmpty()) Thread.sleep(50)
+        assertTrue("it finished connecting in the background", app.mcp.defs().any { it.name == "mcp__slow__echo" })
+        f.server.shutdown()
+    }
+
+    @Test fun connecting_is_tried_again_after_a_network_error_and_then_reported() {
+        val lines = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val r = runBlocking { app.mcp.connect(McpServer(Ids.id(), "Dead", "http://127.0.0.1:1/mcp"), onRetry = { lines += it }) }
+        assertTrue(r.isFailure)
+        assertEquals(listOf("Slow network: connecting Dead again (2 of 3)", "Slow network: connecting Dead again (3 of 3)"), lines.toList())
+        assertTrue(r.exceptionOrNull()!!.message!!.startsWith("Could not reach the server"))
+    }
+
+    @Test fun a_tool_call_is_tried_again_when_the_network_drops_and_the_status_says_so() {
+        val f = FakeMcp().start(); val s = McpServer(Ids.id(), "Fake", f.url)
+        assertTrue(runBlocking { app.mcp.connect(s) }.isSuccess)
+        f.server.shutdown()   // the network is gone
+        val lines = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val c = ToolCtx(app, "c", "t", app.newCloudSession(), File(app.filesDir, "cloud_out"), onStatus = { lines += it })
+        val out = runBlocking { Tools.execute(c, "mcp__fake__add", """{"a":1,"b":2}""") }
+        assertTrue(out, out.startsWith("ERROR: Could not reach the server") && out.contains("slow or offline"))
+        assertEquals(listOf("Slow network: trying Fake again (2 of 3)", "Slow network: trying Fake again (3 of 3)"), lines.toList())
+    }
+
+    @Test fun the_phone_tools_are_offered_and_run_without_any_server() {
+        val names = Tools.defs.map { it.name }
+        assertTrue(names.containsAll(listOf("youtube_info", "phone_status", "clipboard_copy")))
+        assertTrue("reading a video is allowed while planning", "youtube_info" in Tools.PLAN_ALLOWED)
+        assertEquals("Reading the YouTube video", Tools.label("youtube_info"))
+        val st = run("phone_status", "{}")
+        assertTrue(st, st.contains("Local time:") && st.contains("Android"))
+        assertTrue(run("clipboard_copy", """{"text":"npm run build"}""").startsWith("Copied 13 characters"))
+        val cm = app.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
+        assertEquals("npm run build", cm.primaryClip!!.getItemAt(0).text.toString())
+        assertTrue("workers may read but not change", run("clipboard_copy", """{"text":"x"}""", ctx(readOnly = true)).startsWith("ERROR: workers"))
+        assertTrue(run("youtube_info", """{"url":"https://example.com/not-a-video"}""").startsWith("ERROR: that is not a YouTube video link"))
     }
 }

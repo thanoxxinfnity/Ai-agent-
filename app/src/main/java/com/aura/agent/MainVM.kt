@@ -553,10 +553,26 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     val mcp get() = a.mcp
 
     suspend fun connectMcp(s: com.aura.agent.net.McpServer): Result<Int> {
-        extras.upsertMcp(s.copy(enabled = true))
+        // the cloud browser lives in Settings > Cloud services: only its switch is kept here
+        if (s.id == com.aura.agent.agent.McpHub.CLOUD_BROWSER) extras.setCloudMcpOn(true) else extras.upsertMcp(s.copy(enabled = true))
         return mcp.connect(s.copy(enabled = true))
     }
-    fun disconnectMcp(id: String) { extras.setMcpEnabled(id, false); mcp.disconnect(id) }
+    fun disconnectMcp(id: String) {
+        if (id == com.aura.agent.agent.McpHub.CLOUD_BROWSER) extras.setCloudMcpOn(false) else extras.setMcpEnabled(id, false)
+        mcp.disconnect(id)
+    }
+
+    // ---- YouTube ----
+    /** Reads one video the way the agent does, for the Test button in Settings > YouTube. */
+    suspend fun testYoutube(link: String): String = withContext(Dispatchers.IO) { com.aura.agent.agent.LocalTools.youtube(a, link) }
+    /** Checks a YouTube Data API key with one small request and saves it when YouTube accepts it. */
+    suspend fun saveYoutubeKey(key: String): Result<String> = withContext(Dispatchers.IO) {
+        try {
+            val v = com.aura.agent.net.YouTube.apiDetails("dQw4w9WgXcQ", key.trim())
+            extras.setYoutubeKey(key); com.aura.agent.net.YouTube.clearCache()
+            Result.success("Saved. YouTube accepted the key (it read \"${v.title.take(40)}\").")
+        } catch (e: com.aura.agent.net.YtException) { Result.failure(e) }
+    }
     fun removeMcp(id: String) { extras.removeMcp(id); mcp.forget(id) }
 
     // ---- phone folders ----

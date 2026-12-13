@@ -61,6 +61,8 @@ class AgentRunner(private val app: App) {
         return items.size
     }
     val status = MutableStateFlow("")
+    /** what the current step works on, or how a slow network is being retried: the second line of the working status */
+    val statusDetail = MutableStateFlow("")
     /** chats whose agent just read a message the user typed mid-task, and how often it was told to go on with its work this run */
     private val heard = ConcurrentHashMap.newKeySet<String>()
     private val goOns = ConcurrentHashMap<String, Int>()
@@ -148,6 +150,7 @@ class AgentRunner(private val app: App) {
                 askSecret = { ask -> askSecret(chatId, ask) },
                 subAgents = { tasks -> subAgents.run(tasks, ref[0]!!) },
                 activeRepo = activeRepo, extraRepos = extraRepos, mode = mode, plan = plan,
+                onStatus = { line -> statusDetail.value = line },
             )
             ref[0] = c
             return c
@@ -179,6 +182,8 @@ class AgentRunner(private val app: App) {
                     break
                 }
                 maybeCompact(chatId, force = false)
+                // a YouTube link the user just sent is read first, so the answer already knows the video (title, channel, transcript)
+                if (app.extras.youtubeAuto.value) for (c in LinkReader.todo(dao.messagesOnce(chatId))) execTool(chatId, c, ::mk)
                 stepNo++
                 val calls = generateWithRetry(chatId, cloud) { assistantId = it }
                 if (calls.isNotEmpty()) heard -= chatId   // it answered and went on working
@@ -403,6 +408,7 @@ class AgentRunner(private val app: App) {
     private suspend fun execTool(chatId: String, c: ToolCall, mk: ((String) -> Unit) -> ToolCtx, step: Int = 0) {
         val ctxMode = mk {}.mode
         status.value = Tools.label(c.name) + if (step > 0) " (step $step of ${ctxMode.steps})" else ""
+        statusDetail.value = Tools.detail(c.name, c.args)
         val msgId = Ids.id()
         val placeholder = MessageEntity(msgId, chatId, "tool", "", Ids.now(), toolCallId = c.id, toolName = c.name, toolArgs = c.args)
         dao.upsertMessage(placeholder)
@@ -471,8 +477,8 @@ class AgentRunner(private val app: App) {
     }
 
     private suspend fun generate(chatId: String, cloud: CloudSession, onId: (String) -> Unit): List<ToolCall> {
-        status.value = "Thinking"
-        runCatching { app.mcp.ensureConnected() }   // brings the MCP servers the user switched on up; failures only show in Settings
+        status.value = "Thinking"; statusDetail.value = ""
+        runCatching { app.mcp.ensureConnected { line -> statusDetail.value = line } }   // brings the MCP servers the user switched on up; failures only show in Settings
         val llm = toLlm(dao.messagesOnce(chatId))
         val sentCount = dao.messagesOnce(chatId).count { it.role != "switch" && !it.compacted }
         val id = Ids.id()
@@ -620,7 +626,7 @@ class AgentRunner(private val app: App) {
         dao.markCompacted(old.map { it.id })
         val after = Tokens.estimate(contextChars(dao.messagesOnce(chatId).filter { !it.compacted }))
         dao.upsertMessage(row.copy(toolArgs = buildJsonObject { put("count", old.count { it.role != "switch" }); put("before", before); put("after", after) }.toString()))
-        status.value = "Thinking"
+        status.value = "Thinking"; statusDetail.value = ""
     }
 
     /** the active repository's AURA.md / AGENTS.md as a prompt block, or "" */
@@ -699,9 +705,9 @@ class AgentRunner(private val app: App) {
         body.forEachIndexed { i, it ->
             out += when (it.role) {
                 "assistant" -> LlmMsg("assistant", it.content, parseCalls(it.toolCalls), thinking = it.thinking.orEmpty(), thinkSig = it.thinkSig.orEmpty())
-                "tool" -> LlmMsg(
+                "tool" -> if (LinkReader.isAuto(it)) LlmMsg("user", LinkReader.forModel(it)) else LlmMsg(
                     "tool",
-                    if (i < recent && it.content.length > 1500) it.content.take(1500) + "\n...[older output trimmed]" else it.content.take(6000),
+                    if (i < recent && it.content.length > 1500) it.content.take(1500) + "\n...[older output trimmed]" else it.content.take(if (it.toolName == "youtube_info") YouTube.MAX_TRANSCRIPT + 2000 else 6000),
                     toolCallId = it.toolCallId, toolName = it.toolName,
                 )
                 "user" -> userMsg(it, i in recentUsers)

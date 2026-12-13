@@ -23,6 +23,21 @@ sealed class McpStatus {
  * Connecting and disconnecting is instant for the user; a server that is switched off is never contacted.
  */
 class McpHub(private val extras: Extras) {
+    companion object {
+        /** the browser MCP address from Settings > Cloud services, connected for the phone's agent too */
+        const val CLOUD_BROWSER = "cloud-browser"
+        /** a slow or dropping network: connecting is tried this many more times, and so is a tool call when that is safe */
+        const val RETRIES = 2
+        /** a server that just failed is not tried again by every message for this long (Settings can still connect it at once) */
+        const val FAILED_PAUSE_MS = 60_000L
+    }
+    /** connects run here, so a slow server never holds up an answer for long: it keeps connecting and its tools join the next step */
+    private val bg = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlight = HashMap<String, Deferred<Result<Int>>>()
+    private val failedAt = ConcurrentHashMap<String, Long>()
+    /** wait before the first retry (doubled for the next one) */
+    @Volatile var retryDelayMs = 1500L
+
     private class Conn(val server: McpServer, val client: McpClient, val tools: List<McpTool>)
 
     private val conns = ConcurrentHashMap<String, Conn>()
@@ -47,37 +62,81 @@ class McpHub(private val extras: Extras) {
         names = out
     }
 
-    /** Connects one server; the result is the number of tools it offers. */
-    suspend fun connect(s: McpServer, client: McpClient = McpClient(s)): Result<Int> {
+    /**
+     * The browser MCP server from Settings > Cloud services (the user's own, for example on Altare), as one more server for the
+     * phone's agent. Left out when the same address is already in the MCP list.
+     */
+    fun cloudBrowser(): McpServer? {
+        val u = extras.cloudMcpUrl.value.trim()
+        if (!(u.startsWith("https://") || u.startsWith("http://"))) return null
+        if (extras.mcpServers.value.any { it.url.trim().trimEnd('/') == u.trimEnd('/') }) return null
+        return McpServer(CLOUD_BROWSER, "Cloud browser", u, enabled = extras.cloudMcpOn.value)
+    }
+
+    /** every server the agent may use: the cloud browser first, then the ones added in Settings > MCP */
+    fun servers(): List<McpServer> = listOfNotNull(cloudBrowser()) + extras.mcpServers.value
+
+    /**
+     * Connects one server; the result is the number of tools it offers. A slow or dropped network is tried again [RETRIES] times
+     * (a wrong address or a refused token is not), and [onRetry] says so.
+     */
+    suspend fun connect(s: McpServer, client: McpClient = McpClient(s), onRetry: (String) -> Unit = {}): Result<Int> {
         setStatus(s.id, McpStatus.Connecting)
-        return try {
-            val tools = withTimeout(25_000) { client.connect() }
-            conns.put(s.id, Conn(s, client, tools))?.client?.close()
-            
-            rebuildNames()
-            setStatus(s.id, McpStatus.Connected(tools.size))
-            Result.success(tools.size)
-        } catch (e: Throwable) {
-            if (e is CancellationException && e !is TimeoutCancellationException) throw e
-            conns.remove(s.id)?.client?.close(); client.close(); rebuildNames()
-            val msg = if (e is TimeoutCancellationException) "The server did not answer in time." else e.message ?: "Could not connect."
-            setStatus(s.id, McpStatus.Failed(msg))
-            Result.failure(McpException(msg))
+        var attempt = 0
+        while (true) {
+            try {
+                val tools = withTimeout(25_000) { client.connect() }
+                conns.put(s.id, Conn(s, client, tools))?.client?.close()
+                rebuildNames()
+                failedAt.remove(s.id)
+                setStatus(s.id, McpStatus.Connected(tools.size))
+                return Result.success(tools.size)
+            } catch (e: Throwable) {
+                if (e is CancellationException && e !is TimeoutCancellationException) throw e
+                if ((e is McpNetwork || e is TimeoutCancellationException) && attempt < RETRIES) {
+                    attempt++
+                    onRetry("Slow network: connecting ${s.name} again (${attempt + 1} of ${RETRIES + 1})")
+                    client.close()
+                    delay(retryDelayMs shl (attempt - 1))
+                    continue
+                }
+                conns.remove(s.id)?.client?.close(); client.close(); rebuildNames()
+                val msg = if (e is TimeoutCancellationException) "The server did not answer in time." else e.message ?: "Could not connect."
+                failedAt[s.id] = System.currentTimeMillis()
+                setStatus(s.id, McpStatus.Failed(msg))
+                return Result.failure(McpException(msg))
+            }
         }
     }
 
     fun disconnect(id: String) {
+        synchronized(inFlight) { inFlight.remove(id)?.cancel() }
+        failedAt.remove(id)
         conns.remove(id)?.client?.close(); rebuildNames(); trusted.remove(id)
         setStatus(id, McpStatus.Off)
     }
 
     fun forget(id: String) { disconnect(id); _status.value = _status.value - id }
 
-    /** Brings every enabled server up (in parallel); anything switched off is disconnected. Safe to call before every run. */
-    suspend fun ensureConnected() = coroutineScope {
-        val want = extras.mcpServers.value.filter { it.enabled }
+    /**
+     * Brings every enabled server up (in parallel); anything switched off is disconnected. Safe to call before every step: it waits
+     * at most [waitMs] for the servers, then lets the slow ones finish in the background. A server that failed within the last
+     * minute is left alone (the Settings switch still connects it at once).
+     */
+    suspend fun ensureConnected(waitMs: Long = 10_000, onRetry: (String) -> Unit = {}) {
+        val want = servers().filter { it.enabled }
         conns.keys.filter { id -> want.none { it.id == id } }.forEach { disconnect(it) }
-        want.filter { w -> conns[w.id]?.server != w }.map { s -> async { connect(s) } }.awaitAll()
+        val now = System.currentTimeMillis()
+        val jobs = want.filter { w -> conns[w.id]?.server != w && (failedAt[w.id]?.let { now - it > FAILED_PAUSE_MS } ?: true) }.map { s ->
+            synchronized(inFlight) {
+                inFlight[s.id]?.takeIf { it.isActive } ?: bg.async(start = CoroutineStart.LAZY) { connect(s, onRetry = onRetry) }.also { d ->
+                    inFlight[s.id] = d
+                    d.invokeOnCompletion { synchronized(inFlight) { if (inFlight[s.id] === d) inFlight.remove(s.id) } }
+                    d.start()
+                }
+            }
+        }
+        if (jobs.isNotEmpty()) withTimeoutOrNull(waitMs) { jobs.awaitAll() }
     }
 
     fun connectedCount() = conns.size
@@ -104,11 +163,25 @@ class McpHub(private val extras: Extras) {
             trusted += conn.server.id
         }
         ctx.emit("MCP ${conn.server.name}: ${tool.name}\n")
-        return try { conn.client.call(tool.name, args) } catch (e: McpException) { "ERROR: ${e.message}" }
+        var attempt = 0
+        while (true) {
+            try {
+                return conn.client.call(tool.name, args)
+            } catch (e: McpNetwork) {
+                // repeated only when that is safe: the request never left the phone, or the tool only reads
+                if (attempt >= RETRIES || (e.sent && !tool.readOnly)) {
+                    return "ERROR: ${e.message}" + if (e.sent && !tool.readOnly) " (the network dropped while the tool ran: check whether it took effect before calling it again)" else " (the network looks slow or offline)"
+                }
+                attempt++
+                val line = "Slow network: trying ${conn.server.name} again (${attempt + 1} of ${RETRIES + 1})"
+                ctx.onStatus(line); ctx.emit(line + "\n")
+                delay(retryDelayMs shl (attempt - 1))
+            } catch (e: McpException) { return "ERROR: ${e.message}" }
+        }
     }
 
     fun summary(): String {
-        val all = extras.mcpServers.value
+        val all = servers()
         if (all.isEmpty()) return "No MCP servers are added yet. Use mcp_search to find one, or ask the user to add it in Settings > MCP."
         return all.joinToString("\n") { s ->
             val st = when (val x = _status.value[s.id]) {
@@ -177,8 +250,9 @@ object ToolsMcp {
             }
             "mcp_disconnect" -> {
                 val n = a.s("name") ?: return "ERROR: name required"
-                val s = ctx.app.extras.mcpServers.value.firstOrNull { it.name.equals(n, true) } ?: return "ERROR: no MCP server named $n. Use mcp_list."
-                ctx.app.extras.setMcpEnabled(s.id, false); hub.disconnect(s.id)
+                val s = hub.servers().firstOrNull { it.name.equals(n, true) } ?: return "ERROR: no MCP server named $n. Use mcp_list."
+                if (s.id == McpHub.CLOUD_BROWSER) ctx.app.extras.setCloudMcpOn(false) else ctx.app.extras.setMcpEnabled(s.id, false)
+                hub.disconnect(s.id)
                 "Disconnected ${s.name}. The user can connect it again in Settings > MCP."
             }
             else -> "ERROR: unknown tool $name"

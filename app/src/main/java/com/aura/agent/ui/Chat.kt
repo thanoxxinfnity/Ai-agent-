@@ -396,6 +396,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
     val running by vm.running.collectAsState()
     val planOn by vm.planOn.collectAsState()
     val status by vm.runner.status.collectAsState()
+    val statusDetail by vm.runner.statusDetail.collectAsState()
     val reversed = remember(messages) { messages.asReversed() }
     // long-press on a message you sent
     val clip = LocalClipboardManager.current
@@ -479,7 +480,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
     ) {
         if (running) item(key = "thinking") {
             val headline = remember(thinkLiveState.value) { thinkLiveState.value.values.lastOrNull()?.text?.let { com.aura.agent.agent.LiveStatus.headline(it) }.orEmpty() }
-            Thinking(if (status == "Thinking" && headline.isNotBlank()) headline else status)
+            Thinking(if (status == "Thinking" && headline.isNotBlank()) headline else status, statusDetail)
         }
         // messages typed while the agent works wait in the message box (QueueStrip), not in the chat, until the AI reads them
         // plan mode: the plan is on screen and nothing has been changed: offer to start the work
@@ -953,7 +954,7 @@ private fun Terminal(text: String, running: Boolean) {
 }
 
 @Composable
-private fun Thinking(status: String) {
+private fun Thinking(status: String, detail: String = "") {
     val t = rememberInfiniteTransition(label = "work")
     val angle by t.animateFloat(0f, 360f, infiniteRepeatable(tween(3200, easing = LinearEasing)), label = "a")
     val pulse by t.animateFloat(0.82f, 1.12f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "p")
@@ -963,11 +964,19 @@ private fun Thinking(status: String) {
     LaunchedEffect(status) { secs = 0; while (true) { kotlinx.coroutines.delay(1000); secs++ } }
     val dim = A.dim; val bright = A.text
     val brush = Brush.linearGradient(listOf(dim, bright, dim), start = Offset(sweep * 300f, 0f), end = Offset(sweep * 300f + 260f, 40f))
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.testTag("working")) {
-        AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 22.dp, modifier = Modifier.graphicsLayer { rotationZ = angle; scaleX = pulse; scaleY = pulse })
-        Spacer(Modifier.width(10.dp))
-        Text(status.ifBlank { "Working" }, style = androidx.compose.ui.text.TextStyle(brush = brush, fontSize = 15.sp), maxLines = 2, modifier = Modifier.weight(1f, fill = false))
-        if (secs >= 5) Text("  ${secs}s", color = A.dim, fontSize = 12.sp)
+    Column(Modifier.testTag("working")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 22.dp, modifier = Modifier.graphicsLayer { rotationZ = angle; scaleX = pulse; scaleY = pulse })
+            Spacer(Modifier.width(10.dp))
+            Text(status.ifBlank { "Working" }, style = androidx.compose.ui.text.TextStyle(brush = brush, fontSize = 15.sp), maxLines = 2, modifier = Modifier.weight(1f, fill = false))
+            if (secs >= 5) Text("  ${secs}s", color = A.dim, fontSize = 12.sp)
+        }
+        // what the step works on (the link, the file, the command), or how a slow network is being retried
+        if (detail.isNotBlank()) Text(
+            detail, color = if (detail.startsWith("Slow network")) A.think else A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            fontFamily = if (detail.startsWith("Slow network")) FontFamily.Default else FontFamily.Monospace,
+            modifier = Modifier.padding(start = 32.dp, top = 2.dp).testTag("working-detail"),
+        )
     }
 }
 

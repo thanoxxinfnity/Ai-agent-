@@ -7,6 +7,8 @@
 //   GET    /api/tasks/:id    -> {ok:true, task:{id, status: running|completed|failed, result, answer, thinking, artifacts, error, steps, ...}}
 //   DELETE /api/tasks/:id    -> {ok:true}   (the phone calls this once the result is saved)
 //   GET    /api/health       -> {ok:true, version, tasks}
+//   GET    /api/youtube?v=ID&lang=hi,en -> {ok:true, title, channel, lengthSeconds, description, transcript, lang, auto, note}
+//                           (the phone's backup when it cannot read a YouTube video itself)
 //
 // No dependencies (Node 18+). Tasks are kept as small JSON files in AURA_GATEWAY_DIR (default ~/aura-gateway-tasks) without the API
 // key, and finished ones are deleted after 24 hours. Set AURA_GATEWAY_TOKEN to require "Authorization: Bearer <token>".
@@ -18,7 +20,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '8';
+const VERSION = '9';
 const PORT = parseInt(process.env.AURA_GATEWAY_PORT || '8790', 10);
 const HOST = process.env.AURA_GATEWAY_HOST || '127.0.0.1';
 const TOKEN = process.env.AURA_GATEWAY_TOKEN || '';
@@ -359,6 +361,93 @@ async function readPage(url, max = 12000) {
 }
 
 async function fetchUrl(url) { return (await readPage(url)).text; }
+
+// ---------- YouTube: title, channel and the captions as text (the same steps as the app's YouTube.kt), no API key needed ----------
+const YT_MAX = 24000;
+function ytUnescape(s) {
+  let out = String(s);
+  for (let i = 0; i < 2 && out.includes('&'); i++) {
+    out = out.replace(/&(#x[0-9a-fA-F]+|#\d+|amp|lt|gt|quot|apos|nbsp);/g, (m, e) => {
+      if (e[0] === '#') { const n = e[1] === 'x' ? parseInt(e.slice(2), 16) : parseInt(e.slice(1), 10); return Number.isFinite(n) ? String.fromCodePoint(n) : m; }
+      return { amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: ' ' }[e];
+    });
+  }
+  return out;
+}
+function ytClock(sec) {
+  sec = Math.floor(sec); const h = Math.floor(sec / 3600), m = Math.floor(sec % 3600 / 60), s = sec % 60;
+  return h ? `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}` : `${m}:${String(s).padStart(2, '0')}`;
+}
+function ytCaptions(xml) {
+  const lines = []; let m;
+  const a = /<text\b([^>]*)>([\s\S]*?)<\/text>/g;
+  while ((m = a.exec(xml))) { const t = /start="([\d.]+)"/.exec(m[1]); lines.push([t ? parseFloat(t[1]) : 0, m[2]]); }
+  if (!lines.length) { const b = /<p\b([^>]*)>([\s\S]*?)<\/p>/g; while ((m = b.exec(xml))) { const t = /\bt="(\d+)"/.exec(m[1]); lines.push([t ? parseInt(t[1], 10) / 1000 : 0, m[2]]); } }
+  let out = ''; let last = -1000;
+  for (const [at, raw] of lines) {
+    const text = ytUnescape(raw.replace(/<[^>]+>/g, '')).replace(/\s+/g, ' ').trim();
+    if (!text) continue;
+    if (at - last >= 30) { out += (out ? '\n' : '') + '[' + ytClock(at) + '] '; last = at; } else out += ' ';
+    out += text;
+  }
+  return out;
+}
+async function ytFetch(url, init, tries = 3) {
+  let err;
+  for (let i = 0; i < tries; i++) {
+    try {
+      const r = await fetch(url, Object.assign({ signal: AbortSignal.timeout(20000) }, init || {}));
+      if ((r.status === 429 || r.status >= 500) && i < tries - 1) { await new Promise((ok) => setTimeout(ok, 800 * (i + 1))); continue; }
+      return { status: r.status, body: await r.text() };
+    } catch (e) { err = e; await new Promise((ok) => setTimeout(ok, 800 * (i + 1))); }
+  }
+  throw err || new Error('network error');
+}
+async function youtube(id, langs) {
+  if (!/^[A-Za-z0-9_-]{11}$/.test(id)) throw new Error('not a YouTube video id');
+  const out = { ok: true, id, title: '', channel: '', lengthSeconds: '', description: '', transcript: '', lang: '', auto: false, note: '' };
+  const notes = [];
+  let tracks = [];
+  try {
+    const r = await ytFetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': 'com.google.android.youtube/20.10.38 (Linux; U; Android 14) gzip', 'Accept-Language': 'en-US,en;q=0.8' },
+      body: JSON.stringify({ context: { client: { clientName: 'ANDROID', clientVersion: '20.10.38', androidSdkVersion: 34, hl: 'en' } }, videoId: id }),
+    });
+    const j = JSON.parse(r.body || '{}');
+    const vd = j.videoDetails || {};
+    out.title = vd.title || ''; out.channel = vd.author || ''; out.lengthSeconds = vd.lengthSeconds || ''; out.description = (vd.shortDescription || '').slice(0, 2000);
+    const ps = j.playabilityStatus || {};
+    if (ps.status && ps.status !== 'OK') notes.push('YouTube: ' + (ps.reason || ps.status));
+    tracks = (((j.captions || {}).playerCaptionsTracklistRenderer || {}).captionTracks || []).filter((t) => t && t.baseUrl);
+  } catch (e) { notes.push('player: ' + e.message); }
+  if (!out.title) {
+    try {
+      const r = await ytFetch('https://www.youtube.com/oembed?format=json&url=' + encodeURIComponent('https://www.youtube.com/watch?v=' + id), { headers: { 'User-Agent': UA } });
+      if (r.status === 200) { const o = JSON.parse(r.body); out.title = o.title || ''; out.channel = o.author_name || ''; }
+      else if (r.status === 401 || r.status === 403) notes.push('the video is private or cannot be embedded');
+      else if (r.status === 404 || r.status === 400) notes.push('no public video with this id');
+    } catch (e) { notes.push('oembed: ' + e.message); }
+  }
+  const base = (l) => String(l || '').split('-')[0].toLowerCase();
+  const want = langs.map(base);
+  const t = tracks.find((x) => x.kind !== 'asr' && want.includes(base(x.languageCode))) || tracks.find((x) => x.kind === 'asr') || tracks[0];
+  if (!t) { if (out.title) notes.push('this video has no captions'); }
+  else {
+    try {
+      const r = await ytFetch(t.baseUrl.replace(/&fmt=[a-z0-9]+/g, ''), { headers: { 'User-Agent': UA, 'Accept-Language': 'en-US,en;q=0.8' } });
+      const text = r.status === 200 ? ytCaptions(r.body) : '';
+      if (text) {
+        out.transcript = text.slice(0, YT_MAX + 1);
+        out.lang = (t.name && (t.name.simpleText || (t.name.runs && t.name.runs[0] && t.name.runs[0].text))) || t.languageCode || '';
+        out.auto = t.kind === 'asr';
+      } else notes.push('the captions came back empty (HTTP ' + r.status + ')');
+    } catch (e) { notes.push('captions: ' + e.message); }
+  }
+  if (!out.title && !out.transcript) throw new Error('could not read this video: ' + (notes.join('; ') || 'no answer from YouTube'));
+  out.note = notes.join('; ');
+  return out;
+}
 
 /** The paragraphs of a page that share the most words with the question, in page order. */
 function excerpt(text, question, max = 2200) {
@@ -704,6 +793,11 @@ const server = http.createServer(async (req, res) => {
     const u = new URL(req.url, 'http://x');
     if (u.pathname === '/api/health') return send(res, 200, { ok: true, version: VERSION, tasks: tasks.size, running: [...tasks.values()].filter((t) => t.status === 'running').length });
     if (!authorized(req)) return send(res, 401, { ok: false, error: 'unauthorized' });
+    if (u.pathname === '/api/youtube' && req.method === 'GET') {
+      const langs = String(u.searchParams.get('lang') || 'en').split(',').map((x) => x.trim()).filter((x) => /^[a-zA-Z]{2,3}(-[a-zA-Z0-9]+)?$/.test(x)).slice(0, 4);
+      try { return send(res, 200, await youtube(String(u.searchParams.get('v') || ''), langs.length ? langs : ['en'])); }
+      catch (e) { return send(res, 502, { ok: false, error: String(e && e.message || e) }); }
+    }
     if ((u.pathname === '/api/search' || u.pathname === '/api/research') && req.method === 'GET') {
       const q = u.searchParams.get('q') || '';
       const text = u.pathname === '/api/search' ? await webSearch(q, u.searchParams.get('searchUrl') || '') : await research(q, u.searchParams.get('searchUrl') || '');
@@ -764,5 +858,5 @@ if (require.main === module) {
   server.listen(PORT, HOST, () => console.log(`Aura gateway v${VERSION} on http://${HOST}:${PORT} (tasks in ${DIR})`));
 } else {
   // loaded by the tests: the parts that need no server
-  module.exports = { VERSION, splitThink, fakedResult, parseDdg, parseBing, parseRss, realLink, excerpt, searchAll, webSearch, research, readPage, textToolCall, hideKeys, taskEnv };
+  module.exports = { VERSION, youtube, ytCaptions, ytUnescape, splitThink, fakedResult, parseDdg, parseBing, parseRss, realLink, excerpt, searchAll, webSearch, research, readPage, textToolCall, hideKeys, taskEnv };
 }

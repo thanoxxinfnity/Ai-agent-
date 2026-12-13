@@ -5,6 +5,7 @@ import androidx.compose.ui.test.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.aura.agent.data.Provider
 import com.aura.agent.net.*
+import com.aura.agent.net.YouTube
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
@@ -59,7 +60,13 @@ class ExtrasUiTest : UiBase() {
         s.start()
     }
 
-    @After fun restore() { FreeCatalog.all = original; McpRegistry.base = "https://registry.modelcontextprotocol.io" }
+    private val yt = FakeYouTube().start()
+
+    @After fun restore() {
+        FreeCatalog.all = original; McpRegistry.base = "https://registry.modelcontextprotocol.io"
+        YouTube.config.watchBase = "https://www.youtube.com"; YouTube.config.apiBase = "https://www.googleapis.com"; YouTube.clearCache()
+        runCatching { yt.server.shutdown() }
+    }
 
     // Robolectric keeps the first test's ViewModel for the whole class, so every test talks to the objects the screen really uses.
     private val ex get() = vm().extras
@@ -72,6 +79,7 @@ class ExtrasUiTest : UiBase() {
         skipLogin()
         ex.folders.value.forEach { ex.removeFolder(it.id) }
         ex.mcpServers.value.forEach { hub.forget(it.id); ex.removeMcp(it.id) }
+        ex.setCloudMcpUrl(""); ex.setCloudMcpOn(true); hub.forget(com.aura.agent.agent.McpHub.CLOUD_BROWSER)
         rule.runOnUiThread { vm().go(Route.Settings) }; rule.waitForIdle()
     }
     private fun toggle(n: SemanticsNodeInteraction) { n.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle() }
@@ -93,6 +101,7 @@ class ExtrasUiTest : UiBase() {
         scrollTo("free-kilo"); assertTrue(text("Kilo Code (free models)"))
         toggle(rule.onNodeWithTag("free-kilo").assertIsOff())
         assertTrue("connects", waitFor { st.providers.value.any { it.name.startsWith("Kilo") } })
+        assertTrue("the free model is picked", waitFor { st.activeModel.value == "kilo-auto/free" })
         val p = st.providers.value.first { it.name.startsWith("Kilo") }
         assertEquals(listOf("kilo-auto/free", "vendor/small:free", "vendor/tagged:free"), p.models); assertEquals("kilo-auto/free", p.defaultModel); assertEquals("", p.apiKey)
         assertEquals("kilo-auto/free", st.activeModel.value)
@@ -121,6 +130,47 @@ class ExtrasUiTest : UiBase() {
         assertTrue("reconnects", waitFor { text("Connected - 3 tools") })
         rule.onNodeWithTag("mcp-delete").performClick(); rule.onNodeWithTag("mcp-delete-confirm").performClick(); rule.waitForIdle()
         assertTrue(ex.mcpServers.value.isEmpty()); assertTrue(hub.defs().isEmpty())
+    }
+
+    @Test fun the_cloud_browser_from_cloud_services_and_the_phone_tools_are_listed_in_the_mcp_screen() {
+        openSettings(); ex.setCloudMcpUrl(mcp.url); ex.setCloudMcpOn(false)
+        scrollTo("mcp-entry"); assertTrue("the entry counts the phone tools", text("3 tools run on this phone"))
+        rule.onNodeWithTag("mcp-entry").performClick(); rule.waitForIdle()
+        assertTrue(text("Cloud browser")); assertTrue(text("Your browser server from Cloud services"))
+        assertFalse("not saved as a server of its own", text("Nothing added yet"))
+        assertTrue("it is changed in Cloud services, not deleted here", rule.onAllNodesWithTag("mcp-delete").fetchSemanticsNodes().isEmpty())
+        toggle(rule.onNodeWithTag("mcp-switch").assertIsOff())
+        assertTrue("connects", waitFor { text("Connected - 3 tools") }); assertTrue(ex.cloudMcpOn.value)
+        assertTrue(ex.mcpServers.value.isEmpty())
+        assertTrue("its tools reach the AI", hub.defs().any { it.name.startsWith("mcp__cloud_browser__") })
+        rule.onNodeWithTag("mcp-list").performScrollToNode(hasText("clipboard_copy")); rule.waitForIdle()
+        assertTrue(text("On this phone")); assertTrue(text("phone_status")); assertTrue(text("clipboard_copy"))
+        rule.onNodeWithTag("mcp-list").performScrollToNode(hasText("youtube_info")); assertTrue(text("youtube_info"))
+        rule.onNodeWithTag("mcp-list").performScrollToNode(hasTestTag("mcp-switch")); rule.waitForIdle()
+        toggle(rule.onNodeWithTag("mcp-switch").assertIsOn())
+        assertTrue(waitFor { text("Disconnected") }); assertFalse(ex.cloudMcpOn.value); assertTrue(hub.defs().isEmpty())
+        ex.setCloudMcpUrl("")
+    }
+
+    @Test fun the_youtube_section_switches_reading_tests_a_link_and_checks_a_key() {
+        yt.use(); openSettings(); ex.setYoutubeKey(""); ex.setYoutubeAuto(true)
+        scrollTo("youtube-auto"); assertTrue(text("Read YouTube links automatically"))
+        toggle(rule.onNodeWithTag("youtube-auto").assertIsOn()); assertFalse(ex.youtubeAuto.value)
+        toggle(rule.onNodeWithTag("youtube-auto").assertIsOff()); assertTrue(ex.youtubeAuto.value)
+        scrollTo("youtube-test")
+        rule.onNodeWithTag("youtube-test-link").performTextInput("https://youtu.be/dQw4w9WgXcQ")
+        rule.onNodeWithTag("youtube-test").performClick()
+        assertTrue("the video is read with no key", waitFor { text(yt.title) && text(yt.channel) })
+        assertTrue(text("Transcript: English (auto-generated), about"))
+        scrollTo("youtube-key")
+        rule.onNodeWithTag("youtube-key").performTextInput("wrong-key"); rule.onNodeWithTag("youtube-key-save").performClick()
+        assertTrue("a refused key is explained", waitFor { text("Your YouTube API key was refused") }); assertEquals("", ex.youtubeKey.value)
+        rule.onNodeWithTag("youtube-key").performTextClearance(); rule.onNodeWithTag("youtube-key").performTextInput(yt.apiKey)
+        rule.onNodeWithTag("youtube-key-save").performClick()
+        assertTrue("a good key is saved", waitFor { ex.youtubeKey.value == yt.apiKey && text("YouTube accepted the key") })
+        assertFalse("the key is never drawn on screen", text(yt.apiKey))
+        scrollTo("youtube-key-remove"); rule.onNodeWithTag("youtube-key-remove").performClick(); rule.waitForIdle()
+        assertEquals("", ex.youtubeKey.value); assertTrue(text("Key removed"))
     }
 
     @Test fun a_bad_address_is_refused_in_the_form() {
