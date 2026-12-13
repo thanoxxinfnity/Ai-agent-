@@ -628,7 +628,7 @@ function curlPost(url, headers, body) {
 }
 
 /** Reads an SSE (or plain JSON) answer: text, reasoning, tool calls and the finish reason. */
-/** What the model is working on right now, from what it writes: its newest bold heading, else its newest finished sentence (Gemini-style). */
+/** What the model is working on right now, from what it writes: its newest bold heading, else its newest finished sentence. */
 function headline(text, max = 70) {
   const t = String(text || '').slice(-5000).replace(/<\/?think(ing)?>/gi, '\n');
   const bold = [...t.matchAll(/\*\*([^*\n]{3,90}?)\*\*/g)];

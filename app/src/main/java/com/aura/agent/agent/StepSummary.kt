@@ -60,22 +60,77 @@ object StepSummary {
     }
 }
 
-/** The live "what it is doing" line, the way Gemini shows its thinking: a few words taken from what the model is writing right now. */
+/**
+ * The live "what it is doing" line while the AI thinks: a short phrase taken from what the model is writing right
+ * now ("Finding the anime villain known as the King of Curses"), never the user's own words read back to them.
+ */
 object LiveStatus {
     private val bold = Regex("""\*\*([^*\n]{3,90}?)\*\*""")
     private val split = Regex("""(?<=[.!?])\s+|\n+""")
+    // "Okay, so now I'll ..." -> "I'll ...": words that open a sentence and say nothing ("First", "Next" only before a comma or "I ...")
+    private val filler = Regex("""^(?:(?:okay|ok|alright|all right|so|hmm+|well|great|right|good|got it|perfect|yes|sure|wait|actually)\b[,.!:]?\s*|(?:now|first|firstly|next|then)(?:\s*,\s*|\s+(?=(?:I|I'll|I'm|I've|let|let's|we)\b)))+""", RegexOption.IGNORE_CASE)
+    private val doing = Regex("""^(?:I'm|I am|We're|We are)\s+(?:now\s+|just\s+|also\s+|currently\s+)?([a-z]+ing)\b(.*)""", RegexOption.IGNORE_CASE)
+    private val intent = Regex(
+        """^(?:I need to|I have to|I should|I'll|I will|I'm going to|I am going to|Let me|Let's|I want to|I must|We need to|We should|I can|I'd better|Time to|I now need to|I plan to|I'm about to|My next step is to|The next step is to|Next step is to)\s+""" +
+            """(?:(?:now|first|then|also|just|quickly|carefully|really|still|actually|next|again|probably)\s+)*([a-z]+)\b(.*)""",
+        RegexOption.IGNORE_CASE,
+    )
+    private val asks = Regex("""^the user(?:'s question)?(?:\s+(?:is|has|was))?\s+(?:asking|asks|asked|wants to know|wondering|wonders|wants|requests|requested|needs|would like)\b\s*(?:about\s+|for\s+|me to\s+)?(.*)""", RegexOption.IGNORE_CASE)
+    private val wh = Regex("""^(who|what|which|how|why|when|where|whether|if)\b""", RegexOption.IGNORE_CASE)
+    private val notVerbs = setOf("the", "a", "an", "it", "this", "that", "not", "my", "your", "to", "be")
+    private val double = setOf("run", "rerun", "get", "set", "reset", "put", "plan", "stop", "cut", "sit", "begin", "swap", "ship", "map", "scan", "drop", "log", "hit", "let", "dig", "chat", "skip", "wrap", "trim", "pin", "tap", "step", "grab", "prep", "debug", "commit", "submit", "admit", "refer", "prefer", "occur", "permit", "forget", "upset", "shop", "plot", "spot", "jot", "zip", "tag", "flag", "drag", "nod", "pat", "rob", "slip", "split", "strip", "sum", "tip", "top")
 
-    /** the newest bold heading the model wrote while reasoning, else its newest finished sentence; "" when there is nothing yet */
-    fun headline(text: String, max: Int = 70): String {
+    /** "find" -> "finding", "write" -> "writing", "plan" -> "planning", "verify" -> "verifying" */
+    fun ing(verb: String): String {
+        val w = verb.lowercase()
+        return when {
+            w.endsWith("ing") -> w
+            w == "be" || w == "see" -> w + "ing"
+            w.endsWith("ie") -> w.dropLast(2) + "ying"
+            w.endsWith("ee") || w.endsWith("ye") || w.endsWith("oe") -> w + "ing"
+            w.endsWith("e") && w.length > 2 -> w.dropLast(1) + "ing"
+            w in double -> w + w.last() + "ing"
+            else -> w + "ing"
+        }
+    }
+
+    /** One sentence of reasoning as a status: "Let me check the logs" -> "Checking the logs". Null when it says what the work is only by repeating the user. */
+    fun gist(sentence: String): String? {
+        var t = sentence.trim().replace(Regex("""[`*_#>]+"""), "").replace(Regex("""\s+"""), " ").trim().trimEnd('.', ':', ',', ';', '!')
+        t = t.replace(filler, "").trim()
+        if (t.isEmpty()) return null
+        if (t.startsWith("Thinking about ", true)) return null   // the user's message read back: says nothing new
+        doing.find(t)?.let { m -> return m.groupValues[1] + m.groupValues[2] }
+        intent.find(t)?.let { m -> val v = m.groupValues[1]; if (v.lowercase() !in notVerbs) return ing(v) + m.groupValues[2] }
+        asks.find(t)?.let { m -> val rest = m.groupValues[1].trim().trimEnd('?'); return if (wh.containsMatchIn(rest)) "Working out $rest" else "Understanding the request" }
+        return t
+    }
+
+    private fun intentLike(s: String): Boolean { val t = s.trim().replace(filler, ""); return doing.containsMatchIn(t) || intent.containsMatchIn(t) }
+
+    /**
+     * The newest bold heading the model wrote while reasoning (the way reasoning models title each step), else its newest finished
+     * sentence that says what it will do, else its newest finished sentence; "" when there is nothing yet.
+     */
+    fun headline(text: String, max: Int = 90): String {
         val t = text.takeLast(5000).replace(Regex("""</?think(?:ing)?>"""), "\n")
         var h = bold.findAll(t).lastOrNull()?.groupValues?.get(1) ?: run {
             val parts = t.split(split).map { it.trim() }.filter { it.length > 3 }
             if (parts.isEmpty()) return ""
-            val done = if (parts.size > 1 && !Regex("""[.!?:]$""").containsMatchIn(parts.last())) parts.dropLast(1) else parts
-            done.lastOrNull { it.length >= 12 } ?: return ""   // "Good." says nothing about the work
+            val done = (if (parts.size > 1 && !Regex("""[.!?:]$""").containsMatchIn(parts.last())) parts.dropLast(1) else parts).filter { it.length >= 12 }   // "Good." says nothing about the work
+            if (done.isEmpty()) return ""
+            done.takeLast(4).lastOrNull(::intentLike) ?: done.last()
         }
-        h = h.replace(Regex("""[`*_#>]+"""), "").trim().trimEnd('.', ':', ',', ';')
+        h = gist(h) ?: return ""
         if (h.length > max) h = h.take(max).substringBeforeLast(' ') + "..."
         return h.replaceFirstChar { it.uppercaseChar() }
+    }
+
+    /** A status line the sandbox sent: an older sandbox reads the user's own words back ("Thinking about ..."), which is shown as "Thinking". */
+    fun fromServer(line: String): String {
+        val l = line.trim()
+        if (l.startsWith("Thinking about ", true)) return "Thinking"
+        val bare = l.replace(filler, "")
+        return if (intentLike(l) || asks.containsMatchIn(bare)) gist(l)?.replaceFirstChar { it.uppercaseChar() } ?: l else l
     }
 }

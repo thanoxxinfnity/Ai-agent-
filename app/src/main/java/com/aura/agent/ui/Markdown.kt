@@ -127,7 +127,7 @@ private fun RichText(text: String, style: TextStyle, modifier: Modifier = Modifi
     }
 }
 
-/** the type of the AI's answers: serif like Claude's app (Settings > Appearance), or null for the plain one */
+/** the type of the AI's answers: a book-style serif (Settings > Appearance), or null for the plain one */
 val LocalAnswerFont = staticCompositionLocalOf<FontFamily?> { null }
 
 @Composable

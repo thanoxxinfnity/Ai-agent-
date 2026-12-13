@@ -19,7 +19,7 @@ class TitleMakerTest {
     @Test fun the_prompt_uses_only_what_the_user_wrote_and_asks_for_topic_style_titles() {
         val p = TitleMaker.prompt(listOf("Please build me a todo app in Kotlin", "add dark mode too"), listOf("spec.pdf"))
         assertTrue(p.contains("1. Please build me a todo app in Kotlin") && p.contains("2. add dark mode too") && p.contains("Attached files: spec.pdf"))
-        assertTrue(p.contains("Gemini, Claude and ChatGPT") && p.contains("2 to 7 words") && p.contains("Devanagari") && p.contains("Hinglish") && p.contains("Title Case"))
+        assertTrue(p.contains("short, clear title") && !p.contains("Claude") && p.contains("2 to 7 words") && p.contains("Devanagari") && p.contains("Hinglish") && p.contains("Title Case"))
         assertFalse("the assistant's answer is not part of it", p.contains("Assistant"))
     }
 

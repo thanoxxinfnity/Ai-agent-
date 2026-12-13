@@ -249,7 +249,7 @@ class SandboxWindow(private val app: App) {
                 "error" -> failedText = s("d")
             }
         }
-        val live = p.live.trim().ifBlank { WORKING }
+        val live = LiveStatus.fromServer(p.live).ifBlank { WORKING }
         val after = setStatus(row, live, id, p.next.toString(), at = t + 1)
         if (p.done) { deliver(after, id, failedText); return true }
         return false

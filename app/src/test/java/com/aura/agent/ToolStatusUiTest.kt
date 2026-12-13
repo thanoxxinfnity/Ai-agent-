@@ -23,6 +23,7 @@ class ToolStatusUiTest : UiBase() {
         r.status.value = "Reading the YouTube video"; r.statusDetail.value = "youtu.be/dQw4w9WgXcQ"
         r.active.value = setOf("chat-status")
         assertTrue(text("Reading the YouTube video"))
+        rule.onNodeWithTag("thinking-bubbles").assertExists()   // the moving bubbles, not a spark
         rule.onNodeWithTag("working-detail").assertTextEquals("youtu.be/dQw4w9WgXcQ")
         r.statusDetail.value = "Slow network: trying the video again (2 of 3)"
         assertTrue(text("Slow network: trying the video again (2 of 3)"))

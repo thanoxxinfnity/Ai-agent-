@@ -134,7 +134,7 @@ class CloudTasks(private val app: App) {
                 t.failed -> { deliver(row, t.error?.takeIf { it.isNotBlank() } ?: "The cloud could not finish this task.", error = true); Gateway.delete(base, id, auth); true }
                 else -> {
                     // show what the cloud is doing now ("Running: npm test"), or the plain waiting text
-                    val now = t.activity?.trim()?.takeIf { it.isNotBlank() && it != "Done" }?.let { it.take(90) } ?: PROCESSING
+                    val now = t.activity?.trim()?.takeIf { it.isNotBlank() && it != "Done" }?.let { LiveStatus.fromServer(it).take(90) } ?: PROCESSING
                     if (row.content != now) setStatus(row, now); false
                 }
             }

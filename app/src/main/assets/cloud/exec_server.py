@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "17"
+VERSION = "18"
 
 import base64, hmac, json, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -446,9 +446,81 @@ def _stream_post(url, headers, payload, timeout, task=None, on_data=None):
         raise ProviderHTTPError(e.code, e.read().decode("utf-8", "replace"))
 
 
-def _headline(text, max_len=70):
-    """What the model is working on right now, in a few words, from what it is writing: its newest bold heading (the way
-    reasoning models title each step) or else its newest finished sentence. This is the live status the phone shows."""
+_FILLER = None
+
+
+def _status_rx():
+    import re
+    global _FILLER
+    if _FILLER is None:
+        _FILLER = {
+            "filler": re.compile(r"^(?:(?:okay|ok|alright|all right|so|hmm+|well|great|right|good|got it|perfect|yes|sure|wait|actually)\b[,.!:]?\s*"
+                                 r"|(?:now|first|firstly|next|then)(?:\s*,\s*|\s+(?=(?:I|I'll|I'm|I've|let|let's|we)\b)))+", re.I),
+            "doing": re.compile(r"^(?:I'm|I am|We're|We are)\s+(?:now\s+|just\s+|also\s+|currently\s+)?([a-z]+ing)\b(.*)", re.I),
+            "intent": re.compile(r"^(?:I need to|I have to|I should|I'll|I will|I'm going to|I am going to|Let me|Let's|I want to|I must|We need to|We should|I can|"
+                                 r"I'd better|Time to|I now need to|I plan to|I'm about to|My next step is to|The next step is to|Next step is to)\s+"
+                                 r"(?:(?:now|first|then|also|just|quickly|carefully|really|still|actually|next|again|probably)\s+)*([a-z]+)\b(.*)", re.I),
+            "asks": re.compile(r"^the user(?:'s question)?(?:\s+(?:is|has|was))?\s+(?:asking|asks|asked|wants to know|wondering|wonders|wants|requests|requested|needs|would like)"
+                               r"\b\s*(?:about\s+|for\s+|me to\s+)?(.*)", re.I),
+            "wh": re.compile(r"^(who|what|which|how|why|when|where|whether|if)\b", re.I),
+        }
+    return _FILLER
+
+
+_DOUBLE = set("run rerun get set reset put plan stop cut sit begin swap ship map scan drop log hit let dig chat skip wrap trim pin tap step grab prep debug "
+              "commit submit admit refer prefer occur permit forget upset shop plot spot jot zip tag flag drag nod pat rob slip split strip sum tip top".split())
+
+
+def _ing(v):
+    """find -> finding, write -> writing, plan -> planning (the same rules as the phone's LiveStatus.ing)"""
+    w = v.lower()
+    if w.endswith("ing"):
+        return w
+    if w in ("be", "see"):
+        return w + "ing"
+    if w.endswith("ie"):
+        return w[:-2] + "ying"
+    if w.endswith(("ee", "ye", "oe")):
+        return w + "ing"
+    if w.endswith("e") and len(w) > 2:
+        return w[:-1] + "ing"
+    if w in _DOUBLE:
+        return w + w[-1] + "ing"
+    return w + "ing"
+
+
+def _gist(sentence):
+    """One sentence of reasoning as a status: "Let me check the logs" -> "Checking the logs".
+    None when it only reads the user's words back."""
+    import re
+    rx = _status_rx()
+    t = re.sub(r"\s+", " ", re.sub(r"[`*_#>]+", "", sentence)).strip().rstrip(".:,;!")
+    t = rx["filler"].sub("", t).strip()
+    if not t or t.lower().startswith("thinking about "):
+        return None
+    m = rx["doing"].match(t)
+    if m:
+        return m.group(1) + m.group(2)
+    m = rx["intent"].match(t)
+    if m and m.group(1).lower() not in ("the", "a", "an", "it", "this", "that", "not", "my", "your", "to", "be"):
+        return _ing(m.group(1)) + m.group(2)
+    m = rx["asks"].match(t)
+    if m:
+        rest = m.group(1).strip().rstrip("?")
+        return ("Working out " + rest) if rx["wh"].match(rest) else "Understanding the request"
+    return t
+
+
+def _intent_like(x):
+    rx = _status_rx()
+    t = rx["filler"].sub("", x.strip())
+    return bool(rx["doing"].match(t) or rx["intent"].match(t))
+
+
+def _headline(text, max_len=90):
+    """What the model is working on right now, as a short phrase from what it is writing: its newest bold heading (the way
+    reasoning models title each step), else its newest finished sentence that says what it will do, else its newest finished
+    sentence. This is the live status the phone shows."""
     import re
     t = re.sub(r"</?think(?:ing)?>", "\n", text[-5000:])
     bold = re.findall(r"\*\*([^*\n]{3,90}?)\*\*", t)
@@ -459,11 +531,13 @@ def _headline(text, max_len=70):
         if not parts:
             return ""
         done = parts[:-1] if not re.search(r"[.!?:]$", parts[-1]) and len(parts) > 1 else parts
-        long_enough = [x for x in done if len(x) >= 12]   # "Good." or "Ok." says nothing about the work
-        if not long_enough:
+        done = [x for x in done if len(x) >= 12]   # "Good." or "Ok." says nothing about the work
+        if not done:
             return ""
-        h = long_enough[-1]
-    h = re.sub(r"[`*_#>]+", "", h).strip().rstrip(".:,;")
+        h = next((x for x in reversed(done[-4:]) if _intent_like(x)), done[-1])
+    h = _gist(h)
+    if not h:
+        return ""
     if len(h) > max_len:
         h = h[:max_len].rsplit(" ", 1)[0] + "..."
     return h[:1].upper() + h[1:]
@@ -557,19 +631,6 @@ def _activity(name, a):
     if name.startswith("github_"):
         return "Checking GitHub"
     return "Running " + name
-
-
-def _topic(msgs):
-    """A few words of what the user asked, for the status before the model has said anything."""
-    for m in reversed(msgs):
-        c = m.get("content")
-        if isinstance(c, list):   # a message with photos: its words
-            c = " ".join(p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text").split("\n\n[The user attached")[0]
-        if m.get("role") == "user" and isinstance(c, str) and c.strip() and not c.startswith(("Continue exactly", "The sandbox restarted")):
-            words = " ".join(c.split()).split(" ")
-            t = " ".join(words[:7])
-            return t + ("..." if len(words) > 7 else "")
-    return ""
 
 
 def _explain(code, body):
@@ -1572,7 +1633,6 @@ def _agent_run(tid):
     tools_used = 0
     finished = False
     try:
-        topic = _topic(msgs)
         task["tools"] = _task_tools(task)
         while True:
             finished = False
@@ -1581,7 +1641,7 @@ def _agent_run(tid):
                     raise Cancelled()
                 _drain_inbox(task, msgs, working=step > 0 or tools_used > 0 or task.get("waited", False))
                 _drain_watches(task, msgs)
-                task["live"] = ("Thinking about " + topic) if step == 0 and topic else (task.get("next_live") or "Thinking")
+                task["live"] = "Thinking" if step == 0 else (task.get("next_live") or "Thinking")
                 resp = _llm_call(spec, system, msgs, task)
                 m = (resp.get("choices") or [{}])[0].get("message") or {}
                 text, calls = m.get("content") or "", m.get("tool_calls") or []

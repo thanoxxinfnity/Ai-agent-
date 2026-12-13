@@ -558,7 +558,7 @@ fun SettingsScreen(vm: MainVM) {
                     CardRow {
                         Column(Modifier.weight(1f)) {
                             Text("Serif answers", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                            Text("The AI's answers in a book-style serif type, like Claude's app. Off: the plain type.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp,
+                            Text("The AI's answers in a book-style serif type. Off: the plain type.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp,
                                 fontFamily = if (serif) FontFamily.Serif else null)
                         }
                         AuraSwitch(serif, "serif-answers") { vm.store.setSerifAnswers(it) }

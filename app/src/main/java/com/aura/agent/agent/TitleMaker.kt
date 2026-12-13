@@ -1,8 +1,7 @@
 package com.aura.agent.agent
 
 /**
- * Chat names in the style of Gemini, Claude and ChatGPT: a short title for the TOPIC the user raised, made from what the user
- * wrote, never from the assistant's answer.
+ * Short chat names: a title for the TOPIC the user raised, made from what the user wrote, never from the assistant's answer.
  */
 object TitleMaker {
     const val SYSTEM = "You write chat titles."
@@ -22,7 +21,7 @@ object TitleMaker {
 
     fun prompt(userMessages: List<String>, attachmentNames: List<String> = emptyList()): String {
         val msgs = userMessages.take(2).mapIndexed { i, m -> "${i + 1}. ${m.trim().take(400)}" }.joinToString("\n")
-        return "Write the title of a chat, the way Gemini, Claude and ChatGPT name their chats.\n" +
+        return "Write a short, clear title for this chat, the way a good chat app names its chats.\n" +
             "Rules: name the TOPIC or TASK the user wants, in 2 to 7 words (about 18 to 45 characters). Base it on what the USER asked. " +
             "Do not repeat the question word for word and do not start with Help, Chat, Question or Conversation. " +
             "Use the language and script the user writes in (Hindi in Devanagari stays Devanagari, Hinglish stays Roman Hinglish); in English use Title Case. " +

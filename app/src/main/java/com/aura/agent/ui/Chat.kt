@@ -579,35 +579,24 @@ private fun ThinkingCard(text: String, startedAt: Long?, doneMs: Long, answering
 }
 
 /**
- * A task running in the sandbox or the cloud, shown the way Gemini shows its thinking: a turning spark and one line that says what
- * the AI is doing right now ("Planning the file layout", "Running npm test"), which glides to the next line as the work moves on,
- * the time it has been going, and Stop. Waiting for signal is a quiet cloud instead of the spark.
+ * A task running in the sandbox or the cloud: three moving bubbles and one line that says
+ * what the AI is doing right now ("Planning the file layout", "Running npm test"), which glides to the next line as the work moves
+ * on, the time it has been going, and Stop. Waiting for signal is a quiet cloud instead of the bubbles.
  */
 @Composable
 private fun LiveWorkRow(text: String, since: Long, onStop: () -> Unit) {
     val waiting = text.startsWith("Waiting for signal") || text.startsWith("Sending")
-    val t = rememberInfiniteTransition(label = "live")
-    val angle by t.animateFloat(0f, 360f, infiniteRepeatable(tween(2800, easing = LinearEasing)), label = "a")
-    val pulse by t.animateFloat(0.85f, 1.1f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "p")
-    val sweep by t.animateFloat(-1f, 2f, infiniteRepeatable(tween(1800, easing = LinearEasing)), label = "s")
     var secs by remember { mutableStateOf(0L) }
     LaunchedEffect(since) { while (true) { secs = ((System.currentTimeMillis() - since) / 1000).coerceAtLeast(0); kotlinx.coroutines.delay(1000) } }
-    val dim = A.dim; val bright = A.text
-    val brush = Brush.linearGradient(listOf(dim, bright, dim), start = Offset(sweep * 320f, 0f), end = Offset(sweep * 320f + 260f, 40f))
-    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp).testTag("live-work"), verticalAlignment = Alignment.CenterVertically) {
-        if (waiting) AIcon(R.drawable.ic_cloud, tint = A.dim, size = 18.dp)
-        else AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 20.dp, modifier = Modifier.graphicsLayer { rotationZ = angle; scaleX = pulse; scaleY = pulse })
-        Spacer(Modifier.width(10.dp))
-        AnimatedContent(
-            targetState = text.removeSuffix("..."), modifier = Modifier.weight(1f),
-            transitionSpec = { (fadeIn(tween(260)) + slideInVertically(tween(260)) { it / 2 }) togetherWith (fadeOut(tween(180)) + slideOutVertically(tween(180)) { -it / 2 }) },
-            label = "status",
-        ) { line ->
-            Text(line, style = if (waiting) androidx.compose.ui.text.TextStyle(color = A.dim, fontSize = 14.sp) else androidx.compose.ui.text.TextStyle(brush = brush, fontSize = 14.sp),
-                maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("live-status"))
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp).testTag("live-work"), verticalAlignment = Alignment.Top) {
+        if (waiting) AIcon(R.drawable.ic_cloud, tint = A.dim, size = 20.dp, modifier = Modifier.padding(top = 1.dp))
+        else ThinkingBubbles(Modifier.padding(top = 1.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            StatusLine(text, color = if (waiting) A.dim else A.text)
+            if (secs >= 3) Text(if (secs < 60) "${secs}s" else "${secs / 60}m ${secs % 60}s", color = A.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
         }
-        if (secs >= 3) Text(if (secs < 60) "${secs}s" else "${secs / 60}m ${secs % 60}s", color = A.dim, fontSize = 11.sp, modifier = Modifier.padding(start = 6.dp))
-        Spacer(Modifier.width(4.dp))
+        Spacer(Modifier.width(6.dp))
         Text("Stop", color = A.text, fontSize = 12.sp, modifier = Modifier.clip(CircleShape).border(1.dp, A.border, CircleShape).clickable(onClick = onStop).padding(horizontal = 12.dp, vertical = 5.dp).testTag("cloud-stop"))
     }
 }
@@ -947,28 +936,60 @@ private fun Terminal(text: String, running: Boolean) {
 
 @Composable
 private fun Thinking(status: String, detail: String = "") {
-    val t = rememberInfiniteTransition(label = "work")
-    val angle by t.animateFloat(0f, 360f, infiniteRepeatable(tween(3200, easing = LinearEasing)), label = "a")
-    val pulse by t.animateFloat(0.82f, 1.12f, infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "p")
-    val sweep by t.animateFloat(-1f, 2f, infiniteRepeatable(tween(1700, easing = LinearEasing)), label = "s")
     // seconds since this step began, so a long step visibly keeps going
     var secs by remember { mutableStateOf(0) }
     LaunchedEffect(status) { secs = 0; while (true) { kotlinx.coroutines.delay(1000); secs++ } }
-    val dim = A.dim; val bright = A.text
-    val brush = Brush.linearGradient(listOf(dim, bright, dim), start = Offset(sweep * 300f, 0f), end = Offset(sweep * 300f + 260f, 40f))
-    Column(Modifier.testTag("working")) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 22.dp, modifier = Modifier.graphicsLayer { rotationZ = angle; scaleX = pulse; scaleY = pulse })
-            Spacer(Modifier.width(10.dp))
-            Text(status.ifBlank { "Working" }, style = androidx.compose.ui.text.TextStyle(brush = brush, fontSize = 15.sp), maxLines = 2, modifier = Modifier.weight(1f, fill = false))
-            if (secs >= 5) Text("  ${secs}s", color = A.dim, fontSize = 12.sp)
+    Row(Modifier.fillMaxWidth().padding(vertical = 2.dp).testTag("working"), verticalAlignment = Alignment.Top) {
+        ThinkingBubbles(Modifier.padding(top = 1.dp))
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            StatusLine(status.ifBlank { "Working" })
+            // what the step works on (the link, the file, the command), or how a slow network is being retried
+            if (detail.isNotBlank()) Text(
+                detail, color = if (detail.startsWith("Slow network")) A.think else A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                fontFamily = if (detail.startsWith("Slow network")) FontFamily.Default else FontFamily.Monospace,
+                modifier = Modifier.padding(top = 3.dp).testTag("working-detail"),
+            )
+            if (secs >= 8) Text(if (secs < 60) "${secs}s" else "${secs / 60}m ${secs % 60}s", color = A.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp).testTag("working-secs"))
         }
-        // what the step works on (the link, the file, the command), or how a slow network is being retried
-        if (detail.isNotBlank()) Text(
-            detail, color = if (detail.startsWith("Slow network")) A.think else A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-            fontFamily = if (detail.startsWith("Slow network")) FontFamily.Default else FontFamily.Monospace,
-            modifier = Modifier.padding(start = 32.dp, top = 2.dp).testTag("working-detail"),
-        )
+    }
+}
+
+/** What the AI is doing right now, in the chat's own text style; a new line glides up in place of the old one. */
+@Composable
+private fun StatusLine(text: String, modifier: Modifier = Modifier, color: androidx.compose.ui.graphics.Color = A.text) {
+    AnimatedContent(
+        targetState = text.removeSuffix("..."), modifier = modifier,
+        transitionSpec = { (fadeIn(tween(300)) + slideInVertically(tween(300)) { it / 3 }) togetherWith (fadeOut(tween(160)) + slideOutVertically(tween(160)) { -it / 3 }) },
+        label = "status",
+    ) { line ->
+        Text(line, color = color, fontSize = 16.sp, lineHeight = 22.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("live-status"))
+    }
+}
+
+/**
+ * Three small bubbles that keep moving while the AI thinks: they spread into a row, gather into a turning triangle
+ * and spread out again. One small canvas, so it costs nothing on a slow phone.
+ */
+@Composable
+fun ThinkingBubbles(modifier: Modifier = Modifier, color: androidx.compose.ui.graphics.Color = A.text, size: androidx.compose.ui.unit.Dp = 22.dp) {
+    val t = rememberInfiniteTransition(label = "bubbles")
+    val spin by t.animateFloat(0f, 360f, infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "spin")
+    val morph by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1300, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "morph")
+    androidx.compose.foundation.Canvas(modifier.size(size).testTag("thinking-bubbles")) {
+        val unit = this.size.minDimension
+        val c = center
+        for (i in 0 until 3) {
+            val rowX = (i - 1) * unit * 0.3f
+            val a = Math.toRadians((spin + i * 120f).toDouble())
+            val triX = kotlin.math.cos(a).toFloat() * unit * 0.26f
+            val triY = kotlin.math.sin(a).toFloat() * unit * 0.26f
+            val x = rowX + (triX - rowX) * morph
+            val y = triY * morph
+            // each bubble swells and fades a little in turn
+            val beat = ((kotlin.math.sin(Math.toRadians((spin * 2 + i * 120f).toDouble())) + 1) / 2).toFloat()
+            drawCircle(color.copy(alpha = 0.55f + 0.45f * beat), radius = unit * (0.085f + 0.035f * beat), center = androidx.compose.ui.geometry.Offset(c.x + x, c.y + y))
+        }
     }
 }
 
@@ -1535,7 +1556,7 @@ private fun SlashPopup(list: List<com.aura.agent.agent.SlashCommands.Profile>, o
 }
 
 
-/** Messages typed while the AI works, in the message box like Claude: the AI reads them at its next step; "send now" stops the current step for them. */
+/** Messages typed while the AI works, in the message box: the AI reads them at its next step; "send now" stops the current step for them. */
 @Composable
 private fun QueueStrip(items: List<MainVM.QueueItem>, onSendNow: () -> Unit, onRemove: (String) -> Unit, onEdit: (String) -> Unit) {
     Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).testTag("queue-strip"), verticalArrangement = Arrangement.spacedBy(6.dp)) {

@@ -69,7 +69,7 @@ internal fun summaryItems(messages: List<MessageEntity>, stepId: String): List<M
 }
 
 /**
- * Everything the AI did for one message, the way Claude's app shows it: a line down the left, a small box with a mark for each step
+ * Everything the AI did for one message, a line down the left, a small box with a mark for each step
  * (a terminal for a command, a page for a file, a magnifier for a search), what the step did, and an arrow to open it. A file it
  * wrote shows its first lines in green with the number of lines added. Tap a step for its full output or the whole change.
  */
