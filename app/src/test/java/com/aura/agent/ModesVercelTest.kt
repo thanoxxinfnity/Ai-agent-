@@ -368,17 +368,25 @@ class ThinkingModeAgentTest {
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
 class ModeChipUiTest : UiBase() {
-    @Test fun chip_opens_the_four_thinking_levels_and_selects_one() {
+    @Test fun the_effort_is_picked_in_the_model_sheet_and_shown_on_the_model_chip() {
         rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
         val app = rule.activity.application as App
         app.store.setThinkMode(ThinkMode.MEDIUM)
         rule.waitForIdle()
-        assertTrue(text("Think: Medium"))
-        rule.onNodeWithTag("mode-chip").performClick()
-        for (n in listOf("Off", "High", "Ultra")) assertTrue(n, text(n))
-        rule.onNodeWithText("Ultra").performClick(); rule.waitForIdle()
+        assertTrue("no separate thinking chip in the message box", rule.onAllNodesWithTag("mode-chip").fetchSemanticsNodes().isEmpty())
+        rule.onNodeWithTag("effort-label", useUnmergedTree = true).assertTextEquals(" · Medium")
+        rule.onNodeWithTag("model-chip").performClick(); rule.waitForIdle()
+        assertTrue(text("EFFORT"))
+        for (m in ThinkMode.entries) rule.onNodeWithTag("effort-" + m.id).assertExists()
+        assertTrue(text("Thinks step by step before it answers."))
+        rule.onNodeWithTag("effort-ultra").performClick(); rule.waitForIdle()
         assertEquals(ThinkMode.ULTRA, app.store.thinkMode.value)
-        assertTrue(rule.onNodeWithTag("mode-chip").fetchSemanticsNode().config.toString().contains("Ultra") || text("Think: Ultra"))
+        assertTrue("the sheet stays open and explains the level", text("Deepest thinking"))
+        rule.onNodeWithTag("effort-label", useUnmergedTree = true).assertTextEquals(" · Ultra")
+        rule.onNodeWithTag("effort-off").performClick(); rule.waitForIdle()
+        assertEquals(ThinkMode.OFF, app.store.thinkMode.value)
+        assertTrue("Off shows only the model", rule.onAllNodesWithTag("effort-label", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        app.store.setThinkMode(ThinkMode.DEFAULT)
     }
 }
 

@@ -58,7 +58,7 @@ class PlanModeTest {
 class PlanModeUiTest : UiBase() {
     private fun click(n: SemanticsNodeInteraction) { n.performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle() }
 
-    @Test fun plan_first_is_switched_on_in_the_mode_menu_and_approving_ends_it_and_starts_the_work() {
+    @Test fun plan_first_is_switched_on_in_the_model_sheet_and_approving_ends_it_and_starts_the_work() {
         rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
         val app = rule.activity.application as App
         app.store.providers.value.forEach { app.store.deleteProvider(it.id) }
@@ -70,8 +70,9 @@ class PlanModeUiTest : UiBase() {
         }
         rule.runOnUiThread { vm().openChat("pl1") }; rule.waitForIdle()
         assertFalse(vm().extras.planOn("pl1"))
-        click(rule.onNodeWithTag("mode-chip")); click(rule.onNodeWithTag("plan-toggle"))
-        assertTrue(vm().extras.planOn("pl1")); assertTrue(text("Plan"))
+        click(rule.onNodeWithTag("model-chip")); click(rule.onNodeWithTag("plan-toggle"))
+        assertTrue(vm().extras.planOn("pl1"))
+        rule.onNodeWithTag("plan-chip").assertExists()   // it stays in sight in the message box
         assertTrue("approve button under the plan", text("Approve and start"))
         click(rule.onNodeWithTag("plan-approve"))
         assertFalse("plan mode ended", vm().extras.planOn("pl1"))

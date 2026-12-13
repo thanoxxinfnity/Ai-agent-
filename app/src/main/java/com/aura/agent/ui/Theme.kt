@@ -4,7 +4,11 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -15,6 +19,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.aura.agent.R
 
 @Immutable
 class AuraColors(
@@ -46,10 +52,15 @@ fun AuraTheme(dark: Boolean, content: @Composable () -> Unit) {
         primary = c.accent, onPrimary = c.onAccent, background = c.bg, onBackground = c.text,
         surface = c.surface, onSurface = c.text, surfaceVariant = c.bubble, onSurfaceVariant = c.dim,
         outline = c.border, error = c.danger,
+        // menus, sheets and dialogs take the app's own neutral surfaces, never Material's tint of the accent color
+        surfaceTint = c.surface, surfaceContainer = c.surface, surfaceContainerHigh = c.surface, surfaceContainerHighest = c.bubble,
+        surfaceContainerLow = c.bg, surfaceContainerLowest = c.bg, surfaceBright = c.bubble, surfaceDim = c.bg,
     ) else lightColorScheme(
         primary = c.accent, onPrimary = c.onAccent, background = c.bg, onBackground = c.text,
         surface = c.surface, onSurface = c.text, surfaceVariant = c.bubble, onSurfaceVariant = c.dim,
         outline = c.border, error = c.danger,
+        surfaceTint = c.surface, surfaceContainer = c.surface, surfaceContainerHigh = c.surface, surfaceContainerHighest = c.bubble,
+        surfaceContainerLow = c.bg, surfaceContainerLowest = c.bg, surfaceBright = c.surface, surfaceDim = c.bg,
     )
     CompositionLocalProvider(LocalAura provides c) {
         MaterialTheme(colorScheme = scheme, content = content)
@@ -68,3 +79,45 @@ fun IconBtn(@DrawableRes id: Int, onClick: () -> Unit, modifier: Modifier = Modi
         contentAlignment = Alignment.Center,
     ) { AIcon(id, tint = tint) }
 }
+
+/**
+ * The app's drop-down menu: its own surface, rounded corners and a hairline border, so every menu (the chat's 3-dots menu, the
+ * attach menu, a message's menu) looks like the rest of the app instead of Material's default.
+ */
+@Composable
+fun AuraMenu(expanded: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+    MaterialTheme(shapes = MaterialTheme.shapes.copy(extraSmall = shape)) {
+        DropdownMenu(
+            expanded, onDismiss,
+            modifier = modifier.widthIn(min = 220.dp).border(1.dp, A.border, shape),
+            offset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp),
+            content = content,
+        )
+    }
+}
+
+/** One row of an [AuraMenu]: an icon, the label and an optional line under it; [checked] puts a check mark at the end. */
+@Composable
+fun AuraMenuItem(
+    text: String, @DrawableRes icon: Int?, onClick: () -> Unit, modifier: Modifier = Modifier,
+    sub: String? = null, danger: Boolean = false, checked: Boolean = false,
+) {
+    DropdownMenuItem(
+        text = {
+            androidx.compose.foundation.layout.Column {
+                Text(text, color = if (danger) A.danger else A.text, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+                if (sub != null) Text(sub, color = A.dim, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.widthIn(max = 240.dp))
+            }
+        },
+        leadingIcon = icon?.let { { AIcon(it, tint = if (danger) A.danger else A.dim, size = 20.dp) } },
+        trailingIcon = if (checked) ({ AIcon(R.drawable.ic_check, tint = A.accent, size = 18.dp) }) else null,
+        onClick = onClick,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+        modifier = modifier.heightIn(min = 46.dp),
+    )
+}
+
+/** a thin line between groups of an [AuraMenu] */
+@Composable
+fun AuraMenuDivider() = HorizontalDivider(color = A.border, modifier = Modifier.padding(vertical = 4.dp))

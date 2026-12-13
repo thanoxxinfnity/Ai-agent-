@@ -232,31 +232,25 @@ fun ChatHost(vm: MainVM) {
                 IconBtn(R.drawable.ic_plus, { vm.openChat(null); input = "" })
                 Box {
                     IconBtn(R.drawable.ic_more, { chatMenu = true }, tint = A.dim, modifier = Modifier.testTag("chat-menu"))
-                    DropdownMenu(chatMenu, { chatMenu = false }) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.add_repository)) }, leadingIcon = { AIcon(R.drawable.ic_branch, size = 18.dp) }, modifier = Modifier.testTag("menu-add-repo"),
-                            onClick = { chatMenu = false; addRepoMode = true; newRepoFirst = false; repoPicker = true })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.new_repository)) }, leadingIcon = { AIcon(R.drawable.ic_plus, size = 18.dp) }, modifier = Modifier.testTag("menu-new-repo"),
-                            onClick = { chatMenu = false; addRepoMode = true; newRepoFirst = true; repoPicker = true })
-                        DropdownMenuItem(text = { Text("Move to a project") }, leadingIcon = { AIcon(R.drawable.ic_branch, size = 18.dp) }, modifier = Modifier.testTag("menu-project"),
-                            onClick = { chatMenu = false; moveDialog = true })
-                        DropdownMenuItem(text = { Text("What fills the context") }, leadingIcon = { AIcon(R.drawable.ic_chip, size = 18.dp) }, modifier = Modifier.testTag("menu-context"),
-                            onClick = { chatMenu = false; contextDialog = true })
-                        DropdownMenuItem(text = { Text("Branch this chat") }, leadingIcon = { AIcon(R.drawable.ic_branch, size = 18.dp) }, modifier = Modifier.testTag("menu-branch"),
-                            onClick = { chatMenu = false; vm.branchChat() })
-                        DropdownMenuItem(text = { Text("Usage and cost") }, leadingIcon = { AIcon(R.drawable.ic_chip, size = 18.dp) }, modifier = Modifier.testTag("menu-usage"),
-                            onClick = { chatMenu = false; usageDialog = true })
-                        DropdownMenuItem(text = { Text("Work summary") }, leadingIcon = { AIcon(R.drawable.ic_file, size = 18.dp) }, modifier = Modifier.testTag("menu-worklog"),
-                            onClick = { chatMenu = false; workDialog = true })
-                        DropdownMenuItem(text = { Text("Handoff and decisions") }, leadingIcon = { AIcon(R.drawable.ic_file, size = 18.dp) }, modifier = Modifier.testTag("menu-notes"),
-                            onClick = { chatMenu = false; notesDialog = true })
-                        DropdownMenuItem(text = { Text("Voice for this chat") }, leadingIcon = { AIcon(R.drawable.ic_speaker, size = 18.dp) }, modifier = Modifier.testTag("menu-voice"),
-                            onClick = { chatMenu = false; voiceDialog = true })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.phone_folders)) }, leadingIcon = { AIcon(R.drawable.ic_file, size = 18.dp) }, modifier = Modifier.testTag("menu-folders"),
-                            onClick = { chatMenu = false; foldersSheet = true })
+                    AuraMenu(chatMenu, { chatMenu = false }) {
+                        // where the work happens: repositories and phone folders
+                        AuraMenuItem(stringResource(R.string.add_repository), R.drawable.ic_repo, { chatMenu = false; addRepoMode = true; newRepoFirst = false; repoPicker = true }, Modifier.testTag("menu-add-repo"))
+                        AuraMenuItem(stringResource(R.string.new_repository), R.drawable.ic_repo_new, { chatMenu = false; addRepoMode = true; newRepoFirst = true; repoPicker = true }, Modifier.testTag("menu-new-repo"))
+                        AuraMenuItem(stringResource(R.string.phone_folders), R.drawable.ic_phone, { chatMenu = false; foldersSheet = true }, Modifier.testTag("menu-folders"))
                         vm.repoList(chat).forEach { r ->
-                            DropdownMenuItem(text = { Text(stringResource(R.string.remove_repo, r), maxLines = 1, overflow = TextOverflow.Ellipsis) }, leadingIcon = { AIcon(R.drawable.ic_close, size = 18.dp) }, modifier = Modifier.testTag("menu-remove-repo"),
-                                onClick = { chatMenu = false; vm.detachRepo(r) })
+                            AuraMenuItem(stringResource(R.string.remove_repo, r), R.drawable.ic_close, { chatMenu = false; vm.detachRepo(r) }, Modifier.testTag("menu-remove-repo"))
                         }
+                        AuraMenuDivider()
+                        // the chat itself
+                        AuraMenuItem("Move to a project", R.drawable.ic_folder_move, { chatMenu = false; moveDialog = true }, Modifier.testTag("menu-project"))
+                        AuraMenuItem("Branch this chat", R.drawable.ic_branch, { chatMenu = false; vm.branchChat() }, Modifier.testTag("menu-branch"))
+                        AuraMenuItem("Voice for this chat", R.drawable.ic_speaker, { chatMenu = false; voiceDialog = true }, Modifier.testTag("menu-voice"))
+                        AuraMenuDivider()
+                        // what happened in it
+                        AuraMenuItem("Work summary", R.drawable.ic_summary, { chatMenu = false; workDialog = true }, Modifier.testTag("menu-worklog"))
+                        AuraMenuItem("Handoff and decisions", R.drawable.ic_handoff, { chatMenu = false; notesDialog = true }, Modifier.testTag("menu-notes"))
+                        AuraMenuItem("What fills the context", R.drawable.ic_layers, { chatMenu = false; contextDialog = true }, Modifier.testTag("menu-context"))
+                        AuraMenuItem("Usage and cost", R.drawable.ic_chart, { chatMenu = false; usageDialog = true }, Modifier.testTag("menu-usage"))
                     }
                 }
             }
@@ -354,7 +348,7 @@ fun ChatHost(vm: MainVM) {
                 onImprove = { vm.improvePrompt(input) }, improving = improving,
                 attachments = pending, onRemoveAttachment = vm::removePending,
                 onPickImages = { pickImages.launch("image/*") }, onPickFiles = { pickFiles.launch("*/*") },
-                mode = thinkMode, onMode = { vm.store.setThinkMode(it) }, plan = planOn, onPlan = { vm.setPlan(it) },
+                mode = thinkMode, plan = planOn, onPlan = { vm.setPlan(it) },
                 onModel = { picker = true },
                 onSend = { vm.send(input); input = "" }, onStop = { if (remoteBusy && !running) vm.cloudStopWaiting() else vm.stop() },
                 micState = dState, partial = dPartial,
@@ -381,6 +375,7 @@ fun ChatHost(vm: MainVM) {
         providers = providers, activeProvider = activeProvider, activeModel = activeModel, auto = auto,
         onAuto = { vm.store.setAuto(true); picker = false },
         priceFilter = priceFilter, onPriceFilter = { vm.extras.setPriceFilter(it) },
+        mode = thinkMode, onMode = { vm.store.setThinkMode(it) }, plan = planOn, onPlan = { vm.setPlan(it) },
         onPick = { p, m -> vm.store.select(p, m); picker = false },
         onDismiss = { picker = false }, onSetup = { picker = false; vm.go(Route.Settings) },
     )
@@ -736,14 +731,11 @@ private fun UserBubble(text: String, attachments: List<Attachment>, sentAt: Long
                 if (onAction == null) SelectionContainer { Text(styled, color = A.text, fontSize = 16.sp, lineHeight = 24.sp) }
                 else Text(styled, color = A.text, fontSize = 16.sp, lineHeight = 24.sp)
             }
-            if (onAction != null) DropdownMenu(menu, { menu = false }, modifier = Modifier.background(A.surface).testTag("user-menu")) {
+            if (onAction != null) AuraMenu(menu, { menu = false }, modifier = Modifier.testTag("user-menu")) {
                 if (sentAt > 0) Text(sentLabel(sentAt), color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
                 if (sentAt > 0) HorizontalDivider(color = A.border)
-                @Composable fun item(label: String, icon: Int, act: UserAction, tag: String, sub: String? = null) = DropdownMenuItem(
-                    text = { Column { Text(label, color = A.text, fontSize = 15.sp); if (sub != null) Text(sub, color = A.dim, fontSize = 11.sp, lineHeight = 14.sp) } },
-                    leadingIcon = { AIcon(icon, tint = if (act == UserAction.IMPROVE) A.accent else A.text, size = 18.dp) },
-                    onClick = { menu = false; onAction(act) }, modifier = Modifier.testTag(tag),
-                )
+                @Composable fun item(label: String, icon: Int, act: UserAction, tag: String, sub: String? = null) =
+                    AuraMenuItem(label, icon, { menu = false; onAction(act) }, Modifier.testTag(tag), sub = sub)
                 item("Copy message", R.drawable.ic_copy, UserAction.COPY, "menu-copy")
                 item("Select text", R.drawable.ic_select, UserAction.SELECT, "menu-select")
                 item("Edit", R.drawable.ic_edit, UserAction.EDIT, "menu-edit")
@@ -862,10 +854,10 @@ private fun ToolStep(m: MessageEntity, live: State<Map<String, String>>, onShare
                 if (canPreview) PillButton(stringResource(R.string.file_preview), { onPreview(f) }, modifier = Modifier.testTag("file-preview"))
                 Box {
                     IconBtn(R.drawable.ic_more, { fileMenu = true }, tint = A.dim, modifier = Modifier.testTag("file-menu"))
-                    DropdownMenu(fileMenu, { fileMenu = false }) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.file_download)) }, leadingIcon = { AIcon(R.drawable.ic_download, size = 18.dp) }, modifier = Modifier.testTag("file-save"), onClick = { fileMenu = false; onSave(f) })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.file_share)) }, leadingIcon = { AIcon(R.drawable.ic_send, size = 18.dp) }, modifier = Modifier.testTag("file-share"), onClick = { fileMenu = false; onShare(f) })
-                        if (canEdit) DropdownMenuItem(text = { Text(stringResource(R.string.file_edit)) }, leadingIcon = { AIcon(R.drawable.ic_edit, size = 18.dp) }, modifier = Modifier.testTag("file-edit"), onClick = { fileMenu = false; onEdit(f) })
+                    AuraMenu(fileMenu, { fileMenu = false }) {
+                        AuraMenuItem(stringResource(R.string.file_download), R.drawable.ic_download, { fileMenu = false; onSave(f) }, Modifier.testTag("file-save"))
+                        AuraMenuItem(stringResource(R.string.file_share), R.drawable.ic_share, { fileMenu = false; onShare(f) }, Modifier.testTag("file-share"))
+                        if (canEdit) AuraMenuItem(stringResource(R.string.file_edit), R.drawable.ic_edit, { fileMenu = false; onEdit(f) }, Modifier.testTag("file-edit"))
                     }
                 }
             }
@@ -1047,13 +1039,12 @@ private fun EmptyState(hasModel: Boolean, onSuggest: (String) -> Unit, onSetup: 
 private fun Composer(
     value: String, onValue: (String) -> Unit, running: Boolean, modelLabel: String,
     attachments: List<Attachment>, onRemoveAttachment: (Attachment) -> Unit, onPickImages: () -> Unit, onPickFiles: () -> Unit,
-    mode: com.aura.agent.agent.ThinkMode, onMode: (com.aura.agent.agent.ThinkMode) -> Unit, plan: Boolean = false, onPlan: (Boolean) -> Unit = {},
+    mode: com.aura.agent.agent.ThinkMode, plan: Boolean = false, onPlan: (Boolean) -> Unit = {},
     onModel: () -> Unit, onSend: () -> Unit, onStop: () -> Unit,
     micState: com.aura.agent.agent.DictationState = com.aura.agent.agent.DictationState.Idle, partial: String = "", onMic: () -> Unit = {},
     queued: List<MainVM.QueueItem> = emptyList(), onQueueSendNow: () -> Unit = {}, onQueueRemove: (String) -> Unit = {}, onQueueEdit: (String) -> Unit = {},
     onImprove: () -> Unit = {}, improving: Boolean = false,
 ) {
-    var modeMenu by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(26.dp)
     var plusMenu by remember { mutableStateOf(false) }
     Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
@@ -1081,54 +1072,36 @@ private fun Composer(
             Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box {
                     IconBtn(R.drawable.ic_attach, { plusMenu = true }, tint = A.dim, size = 38.dp, modifier = Modifier.testTag("attach"))
-                    DropdownMenu(plusMenu, { plusMenu = false }) {
-                        DropdownMenuItem(text = { Text(stringResource(R.string.photos_images)) }, leadingIcon = { AIcon(R.drawable.ic_image, size = 18.dp) }, onClick = { plusMenu = false; onPickImages() })
-                        DropdownMenuItem(text = { Text(stringResource(R.string.files)) }, leadingIcon = { AIcon(R.drawable.ic_file, size = 18.dp) }, onClick = { plusMenu = false; onPickFiles() })
+                    AuraMenu(plusMenu, { plusMenu = false }) {
+                        AuraMenuItem(stringResource(R.string.photos_images), R.drawable.ic_image, { plusMenu = false; onPickImages() })
+                        AuraMenuItem(stringResource(R.string.files), R.drawable.ic_file, { plusMenu = false; onPickFiles() })
                     }
                 }
                 Spacer(Modifier.width(4.dp))
+                // the model and how hard it thinks (its effort), both chosen in the model sheet
                 Row(
                     Modifier.weight(1f, fill = false).clip(CircleShape).border(1.dp, A.border, CircleShape).clickable(onClick = onModel)
-                        .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp),
+                        .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp).testTag("model-chip"),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AIcon(R.drawable.ic_chip, tint = A.dim, size = 16.dp)
                     Spacer(Modifier.width(6.dp))
                     Text(modelLabel, color = A.dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                    if (mode != com.aura.agent.agent.ThinkMode.OFF) Text(" · " + mode.label, color = A.accent, fontSize = 13.sp, maxLines = 1, softWrap = false, modifier = Modifier.testTag("effort-label"))
                     Spacer(Modifier.width(2.dp))
                     AIcon(R.drawable.ic_chevron_down, tint = A.dim, size = 14.dp)
                 }
-                Spacer(Modifier.width(6.dp))
-                Box {
+                // plan mode stays in sight while it is on; tapping it turns it off
+                if (plan) {
+                    Spacer(Modifier.width(6.dp))
                     Row(
-                        Modifier.testTag("mode-chip").clip(CircleShape).border(1.dp, if (mode == com.aura.agent.agent.ThinkMode.OFF) A.border else A.accent, CircleShape)
-                            .clickable { modeMenu = true }.padding(horizontal = 10.dp, vertical = 6.dp),
+                        Modifier.clip(CircleShape).border(1.dp, A.accent, CircleShape).clickable { onPlan(false) }
+                            .padding(start = 10.dp, end = 8.dp, top = 6.dp, bottom = 6.dp).testTag("plan-chip"),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        AIcon(R.drawable.ic_brain, tint = if (mode == com.aura.agent.agent.ThinkMode.OFF) A.dim else A.accent, size = 16.dp)
-                        Spacer(Modifier.width(5.dp))
-                        Text(if (plan) "Plan" else "Think: " + mode.label, color = if (mode == com.aura.agent.agent.ThinkMode.OFF && !plan) A.dim else A.accent, fontSize = 13.sp, maxLines = 1)
-                    }
-                    DropdownMenu(modeMenu, { modeMenu = false }) {
-                        com.aura.agent.agent.ThinkMode.entries.forEach { m ->
-                            DropdownMenuItem(
-                                text = {
-                                    Column {
-                                        Text(m.label, fontWeight = if (m == mode) FontWeight.SemiBold else FontWeight.Normal)
-                                        Text(m.blurb, fontSize = 12.sp, color = A.dim, modifier = Modifier.widthIn(max = 230.dp))
-                                    }
-                                },
-                                trailingIcon = { if (m == mode) AIcon(R.drawable.ic_check, tint = A.accent, size = 18.dp) },
-                                onClick = { modeMenu = false; onMode(m) },
-                            )
-                        }
-                        HorizontalDivider(color = A.border)
-                        DropdownMenuItem(
-                            text = { Column { Text("Plan first", fontWeight = if (plan) FontWeight.SemiBold else FontWeight.Normal); Text("Read and research only. The AI shows a plan and waits for your approval before it changes anything.", fontSize = 12.sp, color = A.dim, modifier = Modifier.widthIn(max = 230.dp)) } },
-                            trailingIcon = { if (plan) AIcon(R.drawable.ic_check, tint = A.accent, size = 18.dp) },
-                            modifier = Modifier.testTag("plan-toggle"),
-                            onClick = { modeMenu = false; onPlan(!plan) },
-                        )
+                        Text("Plan", color = A.accent, fontSize = 13.sp, maxLines = 1)
+                        Spacer(Modifier.width(4.dp))
+                        AIcon(R.drawable.ic_close, tint = A.accent, size = 12.dp)
                     }
                 }
                 Spacer(Modifier.width(6.dp))
@@ -1384,9 +1357,9 @@ private fun DrawerContent(
                         Text(c.title, color = A.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 12.dp))
                         Box {
                             IconBtn(R.drawable.ic_more, { menu = true }, tint = A.dim, size = 40.dp)
-                            DropdownMenu(menu, { menu = false }) {
-                                DropdownMenuItem(text = { Text(stringResource(R.string.rename)) }, leadingIcon = { AIcon(R.drawable.ic_edit, size = 18.dp) }, onClick = { menu = false; renaming = c })
-                                DropdownMenuItem(text = { Text(stringResource(R.string.delete), color = A.danger) }, leadingIcon = { AIcon(R.drawable.ic_trash, tint = A.danger, size = 18.dp) }, onClick = { menu = false; onDelete(c.id) })
+                            AuraMenu(menu, { menu = false }) {
+                                AuraMenuItem(stringResource(R.string.rename), R.drawable.ic_edit, { menu = false; renaming = c })
+                                AuraMenuItem(stringResource(R.string.delete), R.drawable.ic_trash, { menu = false; onDelete(c.id) }, danger = true)
                             }
                         }
                     }
@@ -1428,6 +1401,7 @@ private fun DrawerContent(
 @Composable
 private fun ModelPicker(
     providers: List<com.aura.agent.data.Provider>, activeProvider: String, activeModel: String, auto: Boolean, onAuto: () -> Unit, priceFilter: String, onPriceFilter: (String) -> Unit,
+    mode: com.aura.agent.agent.ThinkMode, onMode: (com.aura.agent.agent.ThinkMode) -> Unit, plan: Boolean, onPlan: (Boolean) -> Unit,
     onPick: (String, String) -> Unit, onDismiss: () -> Unit, onSetup: () -> Unit,
 ) {
     var q by remember { mutableStateOf("") }
@@ -1443,6 +1417,7 @@ private fun ModelPicker(
                 Text("No providers yet.", color = A.dim, fontSize = 15.sp)
                 Spacer(Modifier.height(12.dp))
                 PillButton("Add a provider", onSetup)
+                EffortSection(mode, onMode, plan, onPlan)
                 return@Column
             }
             Row(
@@ -1472,6 +1447,7 @@ private fun ModelPicker(
                         if (auto) AIcon(R.drawable.ic_check, tint = A.accent, size = 20.dp)
                     }
                 }
+                item(key = "effort") { EffortSection(mode, onMode, plan, onPlan) }
                 item(key = "price-filter") { PriceFilterRow(priceFilter, onPriceFilter, Modifier.padding(top = 6.dp)) }
                 providers.forEach { p ->
                     val models = (p.models + p.defaultModel).filter { it.isNotBlank() }.distinct().filter { q.isBlank() || it.contains(q, true) }.filter { m -> p.fitsPrice(m, priceFilter) }.filter { m -> com.aura.agent.net.ModelGuard.reason(p, m) == null || (!auto && p.id == activeProvider && m == activeModel) }
@@ -1504,6 +1480,46 @@ private fun ModelPicker(
     }
 }
 
+/**
+ * How hard the AI thinks (its effort), picked in the model sheet like the model itself: four steps in one row with what the
+ * chosen one does under it, and Plan first (look and plan, change nothing until the user approves) below.
+ */
+@Composable
+private fun EffortSection(mode: com.aura.agent.agent.ThinkMode, onMode: (com.aura.agent.agent.ThinkMode) -> Unit, plan: Boolean, onPlan: (Boolean) -> Unit) {
+    Column(Modifier.fillMaxWidth().padding(top = 14.dp).testTag("effort")) {
+        Row(Modifier.padding(start = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            AIcon(R.drawable.ic_brain, tint = A.dim, size = 15.dp)
+            Spacer(Modifier.width(6.dp))
+            Text("EFFORT", color = A.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+        }
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.bubble).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+            com.aura.agent.agent.ThinkMode.entries.forEach { m ->
+                val sel = m == mode
+                Box(
+                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (sel) A.surface else androidx.compose.ui.graphics.Color.Transparent)
+                        .then(if (sel) Modifier.border(1.dp, A.border, RoundedCornerShape(10.dp)) else Modifier)
+                        .clickable { onMode(m) }.padding(vertical = 9.dp).testTag("effort-" + m.id),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(m.label, color = if (sel) A.text else A.dim, fontSize = 14.sp, fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal, maxLines = 1)
+                }
+            }
+        }
+        Text(mode.blurb, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(start = 4.dp, top = 8.dp).testTag("effort-blurb"))
+        Row(
+            Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp)).border(1.dp, A.border, RoundedCornerShape(14.dp))
+                .clickable { onPlan(!plan) }.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Plan first", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text("Read and research only. The AI shows a plan and waits for your approval before it changes anything.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+            }
+            Spacer(Modifier.width(8.dp))
+            AuraSwitch(plan, "plan-toggle") { onPlan(it) }
+        }
+    }
+}
 
 /** Slash command suggestions shown while the message starts with "/": tap one to put it in the box. */
 @Composable
