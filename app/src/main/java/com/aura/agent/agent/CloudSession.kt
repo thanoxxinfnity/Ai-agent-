@@ -29,7 +29,12 @@ class CloudSession(
     /** optional username/password the sandbox itself checks (HTTP Basic), so a guessed tunnel URL cannot run commands on it */
     private val sandboxAuthProvider: () -> Pair<String, String>? = { null },
     private val sandboxKeysProvider: () -> Map<String, String> = { emptyMap() },
+    /** with more than one sandbox: the one this chat uses (it may ask the user); null = the address above */
+    private val sandboxPick: (suspend () -> com.aura.agent.data.SandboxConn?)? = null,
+    /** told when this run starts and stops using a sandbox, so another chat sees it as busy */
+    private val onSandbox: (String, Boolean) -> Unit = { _, _ -> },
 ) {
+    private var heldSandbox: String? = null
     private var cs: Codespaces? = null
     private var name: String? = null
     private var client: CloudClient? = null
@@ -53,12 +58,15 @@ class CloudSession(
         if (failedAt > 0 && System.currentTimeMillis() - failedAt < failureCooldownMs) {
             throw LlmError("The codespace could not be started a moment ago ($failedWhy). Not trying again right now. Do not use cloud_exec or other codespace tools: work with the GitHub tools or the phone workspace, or tell the user what blocks you.")
         }
-        val sandbox = sandboxUrlProvider().trim()
         try {
+            // with more than one sandbox this can be a question for the user first
+            val picked = sandboxPick?.invoke()
+            val sandbox = picked?.url?.trim() ?: if (sandboxPick != null) "" else sandboxUrlProvider().trim()
+            val auth = if (picked != null) picked.auth() else sandboxAuthProvider()
             val cl = if (sandbox.isNotEmpty()) {
                 // the user already has a machine running: just connect, no GitHub Codespace to provision or own
                 progress("Connecting to your sandbox...")
-                val c = CloudClient(sandbox, patProvider()?.trim().orEmpty(), sandboxAuthProvider(), sandboxKeysProvider)
+                val c = CloudClient(sandbox, patProvider()?.trim().orEmpty(), auth, sandboxKeysProvider)
                 // the user's own machine is already running: if it does not answer within seconds say exactly why instead of waiting minutes
                 var why = c.healthProblem()
                 var tries = 0
@@ -67,6 +75,7 @@ class CloudSession(
                 c.updateServerIfOld { progress(it) }
                 ownSandbox = true
                 name = "sandbox"
+                picked?.let { heldSandbox = it.id; onSandbox(it.id, true) }
                 c
             } else {
                 ownSandbox = false
@@ -107,7 +116,11 @@ class CloudSession(
     suspend fun stop() = withContext(NonCancellable) {
         // the task is over: the pulled-in key config and any request left in the terminal's task folder are deleted
         link?.let { l -> link = null; runCatching { kotlinx.coroutines.withTimeout(10_000) { l.client.exec("rm -rf ${l.dir}", 10) } } }
-        if (ownSandbox) { ownSandbox = false; name = null; client = null; return@withContext }
+        if (ownSandbox) {
+            ownSandbox = false; name = null; client = null
+            heldSandbox?.let { heldSandbox = null; onSandbox(it, false) }
+            return@withContext
+        }
         val c = cs ?: return@withContext
         val n = name ?: return@withContext
         var ok = false

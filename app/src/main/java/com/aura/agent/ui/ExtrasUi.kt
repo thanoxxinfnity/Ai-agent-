@@ -712,6 +712,9 @@ fun CloudServicesSection(vm: MainVM) {
     var sandbox by remember(savedSandbox) { mutableStateOf(savedSandbox) }
     var sandboxUser by remember(savedSandboxUser) { mutableStateOf(savedSandboxUser) }
     var sandboxPass by remember(savedSandboxPass) { mutableStateOf(savedSandboxPass) }
+    val savedSandboxName by vm.extras.sandboxName.collectAsState()
+    var sandboxName by remember(savedSandboxName) { mutableStateOf(savedSandboxName) }
+    val moreSandboxes by vm.extras.extraSandboxes.collectAsState()
     val viaTerminal by vm.extras.viaTerminal.collectAsState()
     val windowMode by vm.extras.windowMode.collectAsState()
     var note by remember { mutableStateOf("") }
@@ -727,10 +730,14 @@ fun CloudServicesSection(vm: MainVM) {
         Field("Cloud Browser MCP URL", mcp, { mcp = it; note = "" }, placeholder = "https://your-browser-mcp.workers.dev/sse", mono = true, tag = "mcp-url")
         Text("The browser server is used by the gateway and by Aura on this phone too: its tools appear in Settings > MCP as \"Cloud browser\", where you can switch it off.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
         Text("The search service must answer JSON with a list of results (title, url, snippet). Use {q} where the words go, or leave it out and q= is added.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+        // with more than one sandbox, the first gets a name too, so the question "which sandbox?" can tell them apart
+        if (moreSandboxes.isNotEmpty()) Field("Name of this sandbox (optional)", sandboxName, { sandboxName = it; note = "" }, placeholder = "Sandbox 1", tag = "sandbox-name")
         Field("Your sandbox (tunnel URL)", sandbox, { sandbox = it; note = "" }, placeholder = "https://your-tunnel.example.com", mono = true, tag = "sandbox-url")
         Field("Sandbox username (optional)", sandboxUser, { sandboxUser = it; note = "" }, placeholder = "username", mono = true, tag = "sandbox-user")
         Field("Sandbox password (optional)", sandboxPass, { sandboxPass = it; note = "" }, placeholder = "password", secret = true, mono = true, tag = "sandbox-pass")
         Text("If you have your own server or VPS: run app/src/main/assets/cloud/exec_server.py on it, open a tunnel with ngrok or cloudflared, and enter the https address here. No GitHub Codespace is needed then; the cloud_* tools use this sandbox directly. If the tunnel has a login (for example ngrok --basic-auth user:pass), enter the same username and password here (the username is case-sensitive); nobody who guesses the tunnel address can then use it. Both are stored encrypted on this phone. Left empty, Aura uses a GitHub Codespace as before.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+        // more machines: each chat works on one of them, and with more than one Aura asks which (or takes a free one)
+        MoreSandboxes(vm)
         CardRow {
             Column(Modifier.weight(1f)) {
                 Text("AI calls through the terminal (Pull APIs on terminal)", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -763,10 +770,10 @@ fun CloudServicesSection(vm: MainVM) {
             AuraSwitch(useKeys, "sandbox-keys") { vm.extras.setSandboxKeys(it) }
         }
         var updating by remember { mutableStateOf(false) }
-        if (savedSandbox.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+        if (savedSandbox.isNotBlank() || moreSandboxes.isNotEmpty()) Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             PillButton(if (updating) "Updating..." else "Update the sandbox server", {
                 if (!updating) { updating = true; note = ""
-                    vm.updateSandboxServer { msg -> updating = false; bad = msg.startsWith("Not") || msg.startsWith("Could not") || msg.startsWith("Your sandbox did not"); note = msg }
+                    vm.updateSandboxServer { msg -> updating = false; bad = msg.startsWith("Not") || msg.startsWith("Could not") || msg.startsWith("Your sandbox did not") || msg.contains(": Not updated") || msg.contains(": Your sandbox did not"); note = msg }
                 }
             }, primary = false, modifier = Modifier.testTag("sandbox-update"))
             Text("Puts the newest Aura server on your sandbox now (it waits while a task runs there).", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.weight(1f))
@@ -799,7 +806,7 @@ fun CloudServicesSection(vm: MainVM) {
                     ?: headerProblem
                 if (problem != null) { bad = true; note = problem }
                 else {
-                    vm.extras.setGatewayUrl(gw); vm.extras.setSearch(search, headers); vm.extras.setCloudMcpUrl(mcp); vm.extras.setSandboxUrl(sandbox); vm.extras.setSandboxAuth(sandboxUser, sandboxPass)
+                    vm.extras.setGatewayUrl(gw); vm.extras.setSearch(search, headers); vm.extras.setCloudMcpUrl(mcp); vm.extras.setSandboxUrl(sandbox); vm.extras.setSandboxAuth(sandboxUser, sandboxPass); vm.extras.setSandboxName(sandboxName)
                     bad = false
                     note = if (gw.isBlank()) "Saved. Messages go to the provider directly." else "Saved. New messages now go through your gateway."
                 }

@@ -132,7 +132,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     suspend fun refreshBgJobs(): Boolean {
         val id = currentId.value
         if (id == null || !a.window.enabled()) { bgJobs.value = emptyList(); return false }
-        val list = runCatching { a.window.client().bgList(id) }.getOrNull() ?: return bgJobs.value.any { it.running }
+        val list = runCatching { a.window.client(id).bgList(id) }.getOrNull() ?: return bgJobs.value.any { it.running }
         if (currentId.value == id) bgJobs.value = list
         return list.any { it.running }
     }
@@ -149,7 +149,10 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         withContext(Dispatchers.Main) { done(msg) }
     }
 
-    fun stopBgJob(jobId: String) = viewModelScope.launch(Dispatchers.IO) { runCatching { a.window.client().bgStop(jobId) }; refreshBgJobs() }
+    fun stopBgJob(jobId: String) = viewModelScope.launch(Dispatchers.IO) { runCatching { a.window.client(currentId.value).bgStop(jobId) }; refreshBgJobs() }
+
+    /** the user's sandboxes: the question "which sandbox?" when more than one is connected */
+    val sandboxes get() = a.sandboxes
     val scheduled get() = a.extras.scheduled
     fun cancelScheduled(checkId: String) = a.extras.removeScheduled(checkId)
 
@@ -361,6 +364,8 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 if (pendingPlan.value) { a.extras.setPlan(id, true); pendingPlan.value = false }
                 pendingProject.value?.let { a.extras.setChatProject(id, it) }
             }
+            // "which sandbox?" is open for this chat and the user typed the answer ("sandbox 2", "the free one"): it is taken as the answer
+            if (atts.isEmpty() && a.sandboxes.answerByText(id, t)) return@launch
             if (a.window.pending(id) != null) {
                 // the sandbox is working: the message is queued and the running task reads it after its current step
                 a.window.enqueue(id, t, Attachments.toJson(atts)); pending.value = emptyList(); a.extras.resetChain(id)

@@ -74,6 +74,17 @@ data class TeamMember(
 data class AiTeam(val id: String, val name: String, val goal: String = "", val members: List<TeamMember> = emptyList())
 
 /** What a chat has used: requests, tokens and the cost where the provider lists prices. */
+/**
+ * One more sandbox the user connected (Settings > Cloud services > Add sandbox): its own tunnel address and, only if the tunnel has
+ * one, its own login. The first sandbox stays in the older single fields; [Extras.allSandboxes] lists them all.
+ */
+@Serializable
+data class SandboxConn(val id: String, val name: String = "", val url: String, val user: String = "", val pass: String = "") {
+    /** the login the sandbox checks, or null when it has none (most tunnels have none) */
+    fun auth(): Pair<String, String>? = user.trim().takeIf { it.isNotBlank() }?.let { it to pass }
+    fun host(): String = runCatching { java.net.URI(url.trim()).host }.getOrNull() ?: url.removePrefix("https://").removePrefix("http://").substringBefore('/')
+}
+
 @Serializable
 data class UsageStat(val requests: Int = 0, val tokensIn: Long = 0, val tokensOut: Long = 0, val costUsd: Double = 0.0, val estimated: Boolean = false, val unpriced: Int = 0)
 
@@ -101,7 +112,12 @@ data class VaultKey(
  * tokens, so nothing here is ever sent anywhere except to the MCP server the user chose.
  */
 class Extras(ctx: Context) {
-    companion object { const val POLLINATIONS = "pollinations" }
+    companion object {
+        const val POLLINATIONS = "pollinations"
+        /** the id of the first sandbox (the one in the older single fields) */
+        const val MAIN_SANDBOX = "main"
+        const val MAX_SANDBOXES = 10
+    }
     private val prefs: SharedPreferences = try {
         val key = MasterKey.Builder(ctx).setKeyScheme(MasterKey.KeyScheme.AES256_GCM).build()
         EncryptedSharedPreferences.create(
@@ -209,6 +225,67 @@ class Extras(ctx: Context) {
     private val _viaTerminal = MutableStateFlow(prefs.getBoolean("viaTerminal", false))
     val viaTerminal: StateFlow<Boolean> = _viaTerminal.asStateFlow()
     fun setViaTerminal(on: Boolean) { _viaTerminal.value = on; prefs.edit().putBoolean("viaTerminal", on).apply() }
+
+    // ---- more sandboxes: the first one is the fields above, every other one the user added is here. With more than one, each chat
+    // keeps the sandbox it was given (its files are there), and a new task asks which one to use unless the user chose "a free one". ----
+    private val _sandboxes = MutableStateFlow(runCatching { AppJson.decodeFromString<List<SandboxConn>>(prefs.getString("sandboxes", "[]") ?: "[]") }.getOrDefault(emptyList()))
+    val extraSandboxes: StateFlow<List<SandboxConn>> = _sandboxes.asStateFlow()
+    private val _sandboxName = MutableStateFlow(prefs.getString("sandboxName", "") ?: "")
+    /** what the user called the first sandbox; empty means "Sandbox 1" */
+    val sandboxName: StateFlow<String> = _sandboxName.asStateFlow()
+    fun setSandboxName(n: String) { _sandboxName.value = n.trim().take(40); prefs.edit().putString("sandboxName", _sandboxName.value).apply() }
+
+    /** every connected sandbox, the first one first */
+    fun allSandboxes(): List<SandboxConn> {
+        val main = _sandbox.value.trim().takeIf { it.isNotBlank() }?.let { SandboxConn(MAIN_SANDBOX, _sandboxName.value.ifBlank { "Sandbox 1" }, it, _sandboxUser.value, _sandboxPass.value) }
+        return listOfNotNull(main) + _sandboxes.value.filter { it.url.isNotBlank() }
+    }
+    fun hasSandbox(): Boolean = allSandboxes().isNotEmpty()
+    fun sandbox(id: String): SandboxConn? = allSandboxes().firstOrNull { it.id == id }
+
+    /** adds or changes one added sandbox; a blank name becomes "Sandbox N", a blank password keeps the saved one */
+    @Synchronized fun saveSandbox(s: SandboxConn): SandboxConn {
+        val cur = _sandboxes.value
+        val old = cur.firstOrNull { it.id == s.id }
+        val taken = (allSandboxes().filter { it.id != s.id }.map { it.name.lowercase() }).toSet()
+        var name = s.name.trim().take(40)
+        if (name.isBlank() || name.lowercase() in taken) {
+            var n = cur.size + 2
+            if (old != null && s.name.isBlank()) name = old.name
+            while (name.isBlank() || name.lowercase() in taken) { name = "Sandbox $n"; n++ }
+        }
+        val user = s.user.trim()
+        val pass = if (user.isBlank()) "" else s.pass.ifEmpty { old?.pass.orEmpty() }
+        val next = s.copy(name = name, url = s.url.trim().trimEnd('/'), user = user, pass = pass)
+        _sandboxes.value = if (old != null) cur.map { if (it.id == s.id) next else it } else (cur + next).takeLast(MAX_SANDBOXES - 1)
+        prefs.edit().putString("sandboxes", AppJson.encodeToString(_sandboxes.value)).apply()
+        return next
+    }
+
+    @Synchronized fun removeSandbox(id: String) {
+        _sandboxes.value = _sandboxes.value.filterNot { it.id == id }
+        prefs.edit().putString("sandboxes", AppJson.encodeToString(_sandboxes.value)).apply()
+        // chats keep the id: a task still waiting there says its sandbox was removed instead of asking another machine for it,
+        // and the chat's next task is given another sandbox
+    }
+
+    /** with more than one sandbox: "ask" (a question each time a task starts on a new sandbox) or "free" (a free one is used by itself) */
+    private val _sandboxPick = MutableStateFlow(prefs.getString("sandboxPick", "ask") ?: "ask")
+    val sandboxPick: StateFlow<String> = _sandboxPick.asStateFlow()
+    fun setSandboxPick(v: String) { _sandboxPick.value = if (v == "free") "free" else "ask"; prefs.edit().putString("sandboxPick", _sandboxPick.value).apply() }
+
+    /** chat id -> the sandbox it works on (its files are there) */
+    private val _chatSandbox = MutableStateFlow(runCatching { AppJson.decodeFromString<Map<String, String>>(prefs.getString("chatSandbox", "{}") ?: "{}") }.getOrDefault(emptyMap()))
+    val chatSandbox: StateFlow<Map<String, String>> = _chatSandbox.asStateFlow()
+    private fun saveChatSandbox(m: Map<String, String>) { _chatSandbox.value = m; prefs.edit().putString("chatSandbox", AppJson.encodeToString(m)).apply() }
+    @Synchronized fun bindSandbox(chatId: String, sandboxId: String) {
+        if (_chatSandbox.value[chatId] == sandboxId) return
+        // the newest chats are kept: a long history of chats does not grow this without end
+        val m = LinkedHashMap(_chatSandbox.value); m.remove(chatId); m[chatId] = sandboxId
+        saveChatSandbox(if (m.size > 400) m.entries.toList().takeLast(400).associate { it.key to it.value } else m)
+    }
+    /** the sandbox this chat works on, while it is still connected */
+    fun sandboxOf(chatId: String): SandboxConn? = _chatSandbox.value[chatId]?.let { sandbox(it) }
 
     private val _sandboxUser = MutableStateFlow(prefs.getString("sandboxUser", "") ?: "")
     val sandboxUser: StateFlow<String> = _sandboxUser.asStateFlow()

@@ -31,6 +31,8 @@ class App : Application() {
     /** answers made in the user's Cloud Agent Gateway while the phone is offline or closed */
     val cloud: com.aura.agent.agent.CloudTasks by lazy { com.aura.agent.agent.CloudTasks(this) }
     val window: com.aura.agent.agent.SandboxWindow by lazy { com.aura.agent.agent.SandboxWindow(this) }
+    /** the user's sandboxes when there is more than one: which chat works where, and the question "which sandbox?" */
+    val sandboxes: com.aura.agent.agent.SandboxPool by lazy { com.aura.agent.agent.SandboxPool(this) }
     lateinit var supabase: Supabase
     lateinit var voice: com.aura.agent.agent.Voice
     /** local full-text memory: finds the facts and past sessions that match what the user says now */
@@ -93,11 +95,23 @@ class App : Application() {
     var cloudPortUrl: (String, Int) -> String = { n, p -> "https://$n-$p.app.github.dev" }
     var cloudPollMs = 5000L
 
-    fun newCloudSession() = CloudSession(
+    /**
+     * The cloud tools of one run. With [chatId], the chat's own sandbox is used; when more than one is connected and that one is not
+     * free, [ask] lets the user choose at the first cloud step (without it, the chat's own one or the first is used).
+     */
+    fun newCloudSession(chatId: String? = null, ask: Boolean = true) = CloudSession(
         store, ::codespacePat, ::workspaceFiles, cloudApi, cloudPortUrl, cloudPollMs,
         sandboxUrlProvider = { extras.sandboxUrl.value },
         sandboxAuthProvider = { extras.sandboxUser.value.takeIf { it.isNotBlank() }?.let { it to extras.sandboxPass.value } },
         sandboxKeysProvider = { com.aura.agent.agent.SandboxKeys.env(com.aura.agent.agent.SandboxKeys.of(this)) },
+        sandboxPick = {
+            when {
+                chatId == null -> extras.allSandboxes().firstOrNull()
+                ask -> sandboxes.forChat(chatId)
+                else -> sandboxes.of(chatId) ?: extras.allSandboxes().firstOrNull()
+            }
+        },
+        onSandbox = { id, on -> if (chatId != null) { if (on) sandboxes.hold(id, chatId) else sandboxes.release(id, chatId) } },
     )
 
     private val refreshing = AtomicBoolean(false)
@@ -127,7 +141,7 @@ class App : Application() {
         }
     }
 
-    fun notifyApproval(chatId: String, title: String) {
+    fun notifyApproval(chatId: String, title: String, heading: String = "Aura needs your approval") {
         if (foreground) return
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -135,7 +149,7 @@ class App : Application() {
         val open = Intent(this, MainActivity::class.java).putExtra("chatId", chatId).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
         val pi = PendingIntent.getActivity(this, ("ask" + chatId).hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(this, CH_ASK).setSmallIcon(R.drawable.ic_sparkle)
-            .setContentTitle("Aura needs your approval").setContentText(title.take(120)).setContentIntent(pi).setAutoCancel(true).build()
+            .setContentTitle(heading).setContentText(title.take(120)).setStyle(NotificationCompat.BigTextStyle().bigText(title.take(400))).setContentIntent(pi).setAutoCancel(true).build()
         getSystemService(NotificationManager::class.java).notify(("ask" + chatId).hashCode(), n)
     }
 

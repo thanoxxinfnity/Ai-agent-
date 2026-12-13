@@ -65,10 +65,8 @@ object LocalTools {
     fun ytGateway(app: App): Pair<String, Pair<String, String>?>? {
         val gw = app.extras.gatewayUrl.value.trim()
         if (gw.isNotBlank()) return gw to app.cloud.login(gw)
-        val sb = app.extras.sandboxUrl.value.trim()
-        if (sb.isBlank()) return null
-        val user = app.extras.sandboxUser.value
-        return sb to (com.aura.agent.net.Gateway.login(sb) ?: if (user.isNotBlank()) user to app.extras.sandboxPass.value else null)
+        val sb = app.extras.allSandboxes().firstOrNull() ?: return null
+        return sb.url to (com.aura.agent.net.Gateway.login(sb.url) ?: sb.auth())
     }
 
     fun ytLangs(app: App, asked: String? = null): List<String> =

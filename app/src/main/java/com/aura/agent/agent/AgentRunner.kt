@@ -108,13 +108,13 @@ class AgentRunner(private val app: App) {
     private fun terminalHooks(chatId: String, afterRun: Boolean = false) = LlmRouter.Hooks(terminal = {
         if (!app.extras.viaTerminal.value) null
         // the chat title is made just after the run ended: a sandbox has no lifecycle to manage, so a short-lived link that deletes itself after each call is used; a codespace is already stopped, so call directly
-        else if (afterRun) { if (app.extras.sandboxUrl.value.isNotBlank()) app.newCloudSession().terminalLink(keep = false) else null }
+        else if (afterRun) { if (app.extras.hasSandbox()) app.newCloudSession(chatId, ask = false).terminalLink(keep = false) else null }
         else sessions[chatId]?.terminalLink()
     })
 
     private suspend fun run(chatId: String) {
         heard -= chatId; goOns -= chatId   // counted per run
-        val cloud = app.newCloudSession()
+        val cloud = app.newCloudSession(chatId)
         sessions[chatId] = cloud
         try {
             runInner(chatId, cloud)
@@ -317,7 +317,7 @@ class AgentRunner(private val app: App) {
     fun restoreTurn(chatId: String, turnId: String) {
         active.update { it + chatId }
         scope.launch {
-            val cloud = app.newCloudSession()
+            val cloud = app.newCloudSession(chatId, ask = false)
             try {
                 status.value = "Restoring checkpoint"
                 val report = checkpoints.restoreTurn(turnId, cloud)
@@ -688,7 +688,7 @@ class AgentRunner(private val app: App) {
         val skills = store.enabledSkills()
         val repo = repos.firstOrNull().orEmpty()
         val others = repos.drop(1)
-        val base = SYSTEM + identityLine(store.current()?.second.orEmpty(), store.current()?.first?.name.orEmpty()) + "\n\nThe user's selected app language is ${com.aura.agent.ui.AppLocale.aiName(app.extras.language.value)}; reply in that language unless the user writes in another one (Hinglish stays Hinglish)." + (if (long) "\n\n" + LONG_ANSWERS else "") + (if (mode.prompt.isNotBlank()) "\n\n" + mode.prompt else "") + (if (memory.isNotBlank()) "\n\n" + memory else "") + (if (notes.isNotBlank()) "\n\n" + notes else "") + (if (plan) "\n\n" + PLAN_MODE else "") + ToolsVault.promptBlock(app.extras.vault.value).let { if (it.isBlank()) "" else "\n\n" + it } + (if (app.extras.sandboxUrl.value.isNotBlank()) SandboxKeys.promptNote(SandboxKeys.of(app)).let { if (it.isBlank()) "" else "\n\nOn the sandbox (the cloud_* tools): " + it } else "") + (if (repo.isNotBlank()) "\n\nActive repository for this chat: $repo. Repo tools use it by default and the codespace opens it automatically. Other repositories can be cloned with cloud_clone." + (if (others.isNotEmpty()) "\nAlso attached to this chat: ${others.joinToString(", ")}. The user connected them on purpose: pass repo to a tool to work in one of them (for example repo=\"${others.first()}\"), and use cloud_clone to bring one into the codespace." else "") else "\n\nNo repository is attached to this chat. If the user wants code written, ask in their language where it should go: a GitHub repository (an existing one or a new one with github_create_repo) or their phone (the phone workspace). Do not push anything to GitHub unless they choose it.")
+        val base = SYSTEM + identityLine(store.current()?.second.orEmpty(), store.current()?.first?.name.orEmpty()) + "\n\nThe user's selected app language is ${com.aura.agent.ui.AppLocale.aiName(app.extras.language.value)}; reply in that language unless the user writes in another one (Hinglish stays Hinglish)." + (if (long) "\n\n" + LONG_ANSWERS else "") + (if (mode.prompt.isNotBlank()) "\n\n" + mode.prompt else "") + (if (memory.isNotBlank()) "\n\n" + memory else "") + (if (notes.isNotBlank()) "\n\n" + notes else "") + (if (plan) "\n\n" + PLAN_MODE else "") + ToolsVault.promptBlock(app.extras.vault.value).let { if (it.isBlank()) "" else "\n\n" + it } + (if (app.extras.hasSandbox()) SandboxKeys.promptNote(SandboxKeys.of(app)).let { if (it.isBlank()) "" else "\n\nOn the sandbox (the cloud_* tools): " + it } else "") + (if (repo.isNotBlank()) "\n\nActive repository for this chat: $repo. Repo tools use it by default and the codespace opens it automatically. Other repositories can be cloned with cloud_clone." + (if (others.isNotEmpty()) "\nAlso attached to this chat: ${others.joinToString(", ")}. The user connected them on purpose: pass repo to a tool to work in one of them (for example repo=\"${others.first()}\"), and use cloud_clone to bring one into the codespace." else "") else "\n\nNo repository is attached to this chat. If the user wants code written, ask in their language where it should go: a GitHub repository (an existing one or a new one with github_create_repo) or their phone (the phone workspace). Do not push anything to GitHub unless they choose it.")
         val withTeam = if (team != null) base + "\n\n" + Teams.leadPrompt(team, store) else base
         if (skills.isEmpty()) return withTeam
         return withTeam + "\n\nAvailable skills (call use_skill with the name to load the full instructions when the task matches):\n" +

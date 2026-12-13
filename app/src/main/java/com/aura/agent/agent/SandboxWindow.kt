@@ -32,22 +32,36 @@ class SandboxWindow(private val app: App) {
     @Volatile var online: () -> Boolean = { CloudTasks.isOnline(app) }
     @Volatile var schedule: () -> Unit = { CloudTasks.scheduleWake(app) }
 
-    fun enabled() = app.extras.windowMode.value && app.extras.sandboxUrl.value.isNotBlank()
+    fun enabled() = app.extras.windowMode.value && app.extras.hasSandbox()
 
     suspend fun pending(chatId: String): MessageEntity? = dao.messagesOnce(chatId).lastOrNull { it.role == "switch" && it.toolName == WINDOW }
 
-    fun client(): CloudClient =
-        CloudClient(app.extras.sandboxUrl.value, "", app.extras.sandboxUser.value.takeIf { it.isNotBlank() }?.let { it to app.extras.sandboxPass.value }) { SandboxKeys.env(SandboxKeys.of(app)) }
+    /** the sandbox of this chat (each chat keeps the one it was given, its files are there); without a chat, the first one */
+    fun sandboxOf(chatId: String?): com.aura.agent.data.SandboxConn? =
+        if (chatId != null) app.sandboxes.of(chatId) else app.extras.allSandboxes().firstOrNull()
+
+    fun client(chatId: String? = null): CloudClient {
+        val sb = sandboxOf(chatId) ?: app.extras.allSandboxes().firstOrNull()
+            ?: com.aura.agent.data.SandboxConn(com.aura.agent.data.Extras.MAIN_SANDBOX, "", app.extras.sandboxUrl.value, app.extras.sandboxUser.value, app.extras.sandboxPass.value)
+        return app.sandboxes.client(sb)
+    }
 
     /**
-     * Settings > Update the sandbox server: brings the server on the sandbox up to the app's version now. Never while a task runs there.
-     * Returns a line for the user.
+     * Settings > Update the sandbox server: brings the server on every sandbox up to the app's version now. Never while a task runs
+     * there. Returns a line for the user (one per sandbox when there are more).
      */
     suspend fun updateServerNow(): String {
-        val c = client()
+        val all = app.extras.allSandboxes()
+        if (all.size <= 1) return updateOne(client(), all.firstOrNull()?.id)
+        val lines = ArrayList<String>()
+        for (sb in all) lines += sb.name + ": " + updateOne(app.sandboxes.client(sb), sb.id)
+        return lines.joinToString("\n")
+    }
+
+    private suspend fun updateOne(c: CloudClient, sandboxId: String?): String {
         c.healthProblem()?.let { return "Your sandbox did not answer: $it." }
         val before = c.serverVersion()
-        val ok = c.updateServerIfOld(busyHere = busyElsewhere(null), force = true)
+        val ok = c.updateServerIfOld(busyHere = busyElsewhere(null, sandboxId), force = true)
         val after = c.serverVersion()
         return when {
             ok -> "Updated: your sandbox now runs Aura server v$after (it was v$before)."
@@ -56,11 +70,14 @@ class SandboxWindow(private val app: App) {
         }
     }
 
-    /** another chat's task that this phone still waits for (recent ones only: a row left from days ago does not block updates) */
-    private suspend fun busyElsewhere(rowId: String?): Boolean {
+    /** another chat's task on the same sandbox that this phone still waits for (recent ones only: a row left from days ago does not block updates) */
+    private suspend fun busyElsewhere(rowId: String?, sandboxId: String?): Boolean {
         val since = System.currentTimeMillis() - 6 * 3600_000L
-        return dao.windowPending().any { it.id != rowId && it.toolCallId != null && it.createdAt > since }
+        return dao.windowPending().any { it.id != rowId && it.toolCallId != null && it.createdAt > since && (sandboxId == null || sandboxOf(it.chatId)?.id == sandboxId) }
     }
+
+    /** chats whose task is being sent right now (the sandbox may be asked for first): a poll in between leaves them alone */
+    private val sending = ConcurrentHashMap.newKeySet<String>()
 
     /** status rows the user stopped: a poll that was already on its way must not bring them back */
     private val stopped = ConcurrentHashMap.newKeySet<String>()
@@ -80,7 +97,8 @@ class SandboxWindow(private val app: App) {
         val row = MessageEntity(Ids.id(), chatId, "switch", SENDING, Ids.now() + 1, toolName = WINDOW, toolArgs = "0")
         dao.upsertMessage(row)
         nameChat(chatId)
-        send(row)
+        sending += chatId
+        try { send(row) } finally { sending -= chatId }
     }
 
     /**
@@ -99,21 +117,30 @@ class SandboxWindow(private val app: App) {
         // marked as handed over first: the task can read it (and say so) before this call even returns
         dao.upsertMessage(msg.copy(toolName = GIVEN))
         // its files go to the sandbox first, and its photos with it as images
-        val content = withExtra(if (attachments != null) userContent(msg, saveAttachments(listOf(msg)), withImages = true) else null, videos)
+        val content = withExtra(if (attachments != null) userContent(msg, saveAttachments(chatId, listOf(msg)), withImages = true) else null, videos)
         val said = if (videos.isBlank()) text else text + "\n\n" + videos
-        val ok = try { client().agentSay(id, said, content) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
+        val ok = try { client(chatId).agentSay(id, said, content) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
         if (!ok) dao.message(msg.id)?.takeIf { it.toolName == GIVEN }?.let { dao.upsertMessage(it.copy(toolName = QUEUED)) }   // sent with the next task
     }
 
     private suspend fun send(row: MessageEntity, resume: Boolean = false) {
         if (!online()) { setStatus(row, WAITING); schedule(); return }
+        // which sandbox: a task cut off by a restart goes on where its files are; a new one is given the chat's own sandbox when it is
+        // free, otherwise (with more than one) the user picks one or a free one is taken
+        val many = app.extras.allSandboxes().size > 1
+        val sb = (if (resume) app.extras.sandboxOf(row.chatId) else null)
+            ?: app.sandboxes.forChat(row.chatId) { setStatus(row, it) }
+            ?: return fail(row, "No sandbox is connected. Add one in Settings > Cloud services, or switch window mode off.")
+        if (row.id in stopped) return
+        if (many) setStatus(row, "Sending to ${sb.name}...")
         val included = dao.messagesOnce(row.chatId).filter { it.role == "user" && (it.toolName == QUEUED || it.toolName == GIVEN) }
         val body = buildBody(row.chatId, resume) ?: return fail(row, "Window mode needs a model from an OpenAI-style provider (one that answers /chat/completions). Pick one in Settings, or switch window mode off.")
         try {
             // an older server on the sandbox is brought up to the app's version first, so new fixes reach it without the user doing
             // anything; never while another chat's task runs there, because a restart would cut it off
-            client().updateServerIfOld(busyElsewhere(row.id)) { setStatus(row, it) }
-            val id = client().agentStart(body)
+            val c = app.sandboxes.client(sb)
+            c.updateServerIfOld(busyElsewhere(row.id, sb.id)) { setStatus(row, it) }
+            val id = c.agentStart(body)
             setStatus(row, if (resume) RESUMED else WORKING, id, "0")
             // every queued message that was in the conversation went with this task
             for (m in included) dao.upsertMessage(m.copy(toolName = null))
@@ -137,7 +164,7 @@ class SandboxWindow(private val app: App) {
             put("system", app.runner.windowPrompt(github = ghToken.isNotBlank(), team = team))
             // the AI team the lead runs on the sandbox: each member's instructions and, where the sandbox can call it, its own model
             if (team != null) put("team", Teams.forWindow(team, app.store, dao.chat(chatId)?.repo.orEmpty(), TEAM_NOTE))
-            put("messages", history(dao.messagesOnce(chatId), resume, saveAttachments(dao.messagesOnce(chatId).filter { it.role == "user" && !it.compacted }.takeLast(12))))
+            put("messages", history(dao.messagesOnce(chatId), resume, saveAttachments(chatId, dao.messagesOnce(chatId).filter { it.role == "user" && !it.compacted }.takeLast(12))))
             put("chat", chatId)
             // the sandbox is the user's own machine: with GitHub connected, git push and the build tools work there too.
             // The token stays in that task's memory only and is hidden from every output.
@@ -163,8 +190,8 @@ class SandboxWindow(private val app: App) {
      * The files the user attached are copied to the sandbox (~/aura-work/uploads), so the agent can open and use them (a photo as an
      * app icon, a PDF to read). Returns phone path -> sandbox path for every file that is there.
      */
-    private suspend fun saveAttachments(msgs: List<MessageEntity>): Map<String, String> {
-        val base = app.extras.sandboxUrl.value.trim()
+    private suspend fun saveAttachments(chatId: String, msgs: List<MessageEntity>): Map<String, String> {
+        val base = sandboxOf(chatId)?.url?.trim().orEmpty()
         val out = HashMap<String, String>()
         for (a in msgs.flatMap { com.aura.agent.data.Attachments.parse(it.attachments) }) {
             val key = "$base|${a.path}"
@@ -173,7 +200,7 @@ class SandboxWindow(private val app: App) {
             val f = java.io.File(a.path)
             if (!f.isFile || f.length() > 50L * 1024 * 1024) continue
             val there = "~/aura-work/uploads/" + f.nameWithoutExtension.take(60) + "-" + Integer.toHexString(a.path.hashCode()) + (if (f.extension.isNotBlank()) "." + f.extension else "")
-            try { client().upload(there, f.readBytes()); savedOnSandbox[key] = there; out[a.path] = there }
+            try { client(chatId).upload(there, f.readBytes()); savedOnSandbox[key] = there; out[a.path] = there }
             catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
         }
         return out
@@ -185,12 +212,16 @@ class SandboxWindow(private val app: App) {
     private suspend fun pollOnce(chatId: String): Boolean {
         val row = pending(chatId) ?: return true
         val id = row.toolCallId
-        if (id == null) { send(row, resume = (resumes[row.id] ?: 0) > 0); return pending(chatId) == null }
-        if (!app.extras.sandboxUrl.value.isNotBlank()) { fail(row, "The sandbox address was removed, so the work cannot be read."); return true }
+        if (id == null) {
+            if (chatId in sending) return false   // being sent right now (perhaps waiting for the user to pick a sandbox)
+            send(row, resume = (resumes[row.id] ?: 0) > 0); return pending(chatId) == null
+        }
+        if (!app.extras.hasSandbox()) { fail(row, "The sandbox address was removed, so the work cannot be read."); return true }
+        if (sandboxOf(chatId) == null) { fail(row, "The sandbox this chat worked on was removed, so the work cannot be read."); return true }
         if (!online()) { if (row.content != WAITING) setStatus(row, WAITING); return false }
         val cursor = row.toolArgs?.toIntOrNull() ?: 0
         val p = try {
-            client().agentEvents(id, cursor)
+            client(chatId).agentEvents(id, cursor)
         } catch (e: IOException) {
             if (row.content != WAITING) setStatus(row, WAITING); schedule(); return false
         } catch (e: TaskGone) {
@@ -227,7 +258,7 @@ class SandboxWindow(private val app: App) {
                     if (call != null) {
                         // a file the agent gave the user (send_file): fetched from the sandbox and shown as a card with Download and Share
                         val file = ev["file"] as? JsonObject
-                        val got = file?.let { fetchFile(it) }
+                        val got = file?.let { fetchFile(chatId, it) }
                         val note = if (file != null && got == null) "\n(The file could not be fetched from the sandbox. Ask the AI to send it again.)" else ""
                         dao.upsertMessage(call.copy(content = s("d") + note, isError = ev["err"]?.jsonPrimitive?.booleanOrNull == true || (file != null && got == null),
                             attachments = got?.let { com.aura.agent.data.Attachments.toJson(listOf(it)) } ?: call.attachments))
@@ -259,7 +290,7 @@ class SandboxWindow(private val app: App) {
     }
 
     /** Downloads a file the sandbox agent sent into the app's own folder; null when it cannot be fetched (after a few tries). */
-    private suspend fun fetchFile(f: JsonObject): com.aura.agent.data.Attachment? {
+    private suspend fun fetchFile(chatId: String, f: JsonObject): com.aura.agent.data.Attachment? {
         val path = f["path"]?.jsonPrimitive?.contentOrNull ?: return null
         val name = com.aura.agent.data.ImageFiles.safeName(f["name"]?.jsonPrimitive?.contentOrNull?.ifBlank { null } ?: path.substringAfterLast('/'))
         val dir = java.io.File(app.filesDir, "generated").also { it.mkdirs() }
@@ -268,7 +299,7 @@ class SandboxWindow(private val app: App) {
         while (dest.exists()) { dest = java.io.File(dir, "$stem ($n)$ext"); n++ }
         repeat(3) { attempt ->
             try {
-                client().downloadTo(path, dest)
+                client(chatId).downloadTo(path, dest)
                 val mime = if (dest.name.endsWith(".apk", true)) "application/vnd.android.package-archive" else AndroidActions.mimeOf(dest)
                 val head = dest.inputStream().use { s -> ByteArray(8192).let { b -> b.copyOf(maxOf(0, s.read(b))) } }
                 val kind = com.aura.agent.data.Previewable.kind(dest.name, mime, head)
@@ -294,12 +325,13 @@ class SandboxWindow(private val app: App) {
     suspend fun cancel(chatId: String, quiet: Boolean = false) {
         val row = pending(chatId) ?: return
         stopped += row.id
+        app.sandboxes.dismiss(chatId)   // a question about which sandbox to use ends with the task
         dao.deleteMessage(row.id)
         for (m in dao.messagesOnce(chatId)) if (m.role == "user" && (m.toolName == QUEUED || m.toolName == GIVEN)) dao.upsertMessage(m.copy(toolName = null))
         if (!quiet) dao.upsertMessage(MessageEntity(Ids.id(), chatId, "assistant", "Stopped.", Ids.now(), isError = true))
         row.toolCallId?.let { id ->
-            runCatching { kotlinx.coroutines.withTimeout(20_000) { client().agentCancel(id) } }
-            runCatching { kotlinx.coroutines.withTimeout(20_000) { client().agentDelete(id) } }
+            runCatching { kotlinx.coroutines.withTimeout(20_000) { client(chatId).agentCancel(id) } }
+            runCatching { kotlinx.coroutines.withTimeout(20_000) { client(chatId).agentDelete(id) } }
         }
     }
 
@@ -330,7 +362,7 @@ class SandboxWindow(private val app: App) {
         dao.deleteMessage(row.id)
         resumes.remove(row.id)
         dao.touch(row.chatId, Ids.now())
-        runCatching { client().agentDelete(taskId) }
+        runCatching { client(row.chatId).agentDelete(taskId) }
         nameChat(row.chatId)
         // messages that came too late for this task are the next task (unless the user stopped it)
         val waiting = dao.messagesOnce(row.chatId).filter { it.role == "user" && (it.toolName == QUEUED || it.toolName == GIVEN) }

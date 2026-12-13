@@ -39,17 +39,14 @@ class CloudTasks(private val app: App) {
     /** true when the gateway address is the user's own Aura sandbox (same host as the sandbox address) */
     internal fun isOwnSandbox(base: String = app.extras.gatewayUrl.value): Boolean {
         val gwHost = Gateway.normalize(base)?.let { runCatching { java.net.URI(it).host }.getOrNull() } ?: return false
-        val sbHost = runCatching { java.net.URI(app.extras.sandboxUrl.value.trim()).host }.getOrNull() ?: return false
-        return sbHost.equals(gwHost, ignoreCase = true)
+        return app.extras.allSandboxes().any { it.host().equals(gwHost, ignoreCase = true) }
     }
 
     internal fun login(base: String = app.extras.gatewayUrl.value): Pair<String, String>? {
         Gateway.login(base)?.let { return it }
         val gwHost = Gateway.normalize(base)?.let { runCatching { java.net.URI(it).host }.getOrNull() } ?: return null
-        val sb = app.extras.sandboxUrl.value.trim()
-        val sbHost = runCatching { java.net.URI(sb).host }.getOrNull()
-        val user = app.extras.sandboxUser.value
-        return if (sbHost != null && sbHost.equals(gwHost, ignoreCase = true) && user.isNotBlank()) user to app.extras.sandboxPass.value else null
+        // any of the user's sandboxes at that host: its own login (most have none)
+        return app.extras.allSandboxes().firstOrNull { it.host().equals(gwHost, ignoreCase = true) }?.auth()
     }
 
     suspend fun pending(chatId: String): MessageEntity? = dao.messagesOnce(chatId).lastOrNull { it.role == "switch" && it.toolName == "gateway" }

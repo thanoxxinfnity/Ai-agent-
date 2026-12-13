@@ -345,6 +345,8 @@ fun ChatHost(vm: MainVM) {
                 Text("Improved by AI · Show original", color = A.accent, fontSize = 12.sp,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 2.dp).clickable { input = orig; vm.improved.value = null }.testTag("improve-original"))
             }
+            // more than one sandbox and a task needs one: which (free / busy shown), or type the answer
+            SandboxQuestion(vm, currentId)
             if (tasksSheet) RunningTasksSheet(bgJobs, mySchedules, onStop = { vm.stopBgJob(it) }, onCancelCheck = { vm.cancelScheduled(it) }) { tasksSheet = false }
             Composer(
                 value = input, onValue = { input = it }, running = running || remoteBusy, modelLabel = modelLabel,
