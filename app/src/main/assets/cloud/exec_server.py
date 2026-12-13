@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "22"
+VERSION = "23"
 
 import base64, hmac, json, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -647,6 +647,18 @@ def _explain(code, body):
 
 
 RETRY_CODES = (408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529)
+# a provider that says it is busy ("the admission queue is full, retry shortly") is asked again from this machine for this long in
+# all, so the task goes on by itself once the provider has room; Stop ends the wait
+BUSY_FOR = int(os.environ.get("AURA_BUSY_FOR", str(2 * 3600)))
+RETRY_SCALE = float(os.environ.get("AURA_RETRY_SCALE", "1"))   # tests make the waits short
+
+
+def _busy_error(code, body):
+    """busy, overloaded or rate limited for now: worth waiting for (an empty balance or a used-up quota is not)"""
+    b = (body or "").lower()
+    if any(w in b for w in ("quota", "billing", "insufficient", "credit", "payment", "balance")):
+        return False
+    return code in (429, 503, 529) or any(w in b for w in ("busy", "queue", "overload", "capacity", "try again", "retry"))
 
 
 def _sse_to_message(text):
@@ -857,7 +869,12 @@ def _llm_call(spec, system, messages, task=None, tools=True):
     dropped = set()
     which = 0
     busy = 0
-    for attempt in range(14):
+    busy_until = None
+    other = 0   # failures that are not "busy": these end the call after 14
+    attempt = -1
+    while True:
+        attempt += 1
+        waiting = False   # this failure is the provider saying it is busy: wait for it much longer than for other failures
         try:
             payload = {k: v for k, v in body.items() if k not in dropped}
             payload["model"] = models[which]
@@ -891,6 +908,7 @@ def _llm_call(spec, system, messages, task=None, tools=True):
                 which += 1
                 continue
             busy += 1
+            waiting = _busy_error(e.code, e.body)
         except Cancelled:
             raise
         except RelayError as e:
@@ -898,13 +916,21 @@ def _llm_call(spec, system, messages, task=None, tools=True):
             break
         except Exception as e:
             last = "could not reach the provider from this machine: %s" % e
-        if attempt == 13:
-            break
-        # a busy provider ("try again shortly") is waited for a few minutes in all, with the wait shown to the user
-        wait = min(2 * (2 ** attempt), 30)
+        if waiting:
+            if busy_until is None:
+                busy_until = time.time() + BUSY_FOR * RETRY_SCALE
+            if time.time() > busy_until:
+                break
+        else:
+            other += 1
+            if other >= 14:
+                break
+        # a busy provider is asked again and again, at most once a minute after the first ten minutes, with the wait shown
+        long_wait = busy_until is not None and time.time() > busy_until - (BUSY_FOR - 600) * RETRY_SCALE
+        wait = min(2 * (2 ** min(attempt, 5)), 60 if long_wait else 30) * RETRY_SCALE
         if task is not None and busy:
-            task["live"] = "The model is busy, trying again in %ds (try %d)" % (wait, attempt + 2)
-        for _ in range(int(wait * 4)):
+            task["live"] = "The model is busy, trying again in %ds (try %d)" % (max(1, round(wait)), attempt + 2)
+        for _ in range(max(1, int(wait * 4))):
             if task is not None and task.get("cancel"):
                 raise Cancelled()
             time.sleep(0.25)

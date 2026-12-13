@@ -14,7 +14,7 @@ import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
 /** A real Aura server in a temporary home, with stand-ins for blender and godot, for the studio tests. */
-class StudioRig {
+class StudioRig(env: Map<String, String> = emptyMap()) {
     val home: File = Files.createTempDirectory("studiohome").toFile()
     private val server: Process
     val base: String
@@ -39,7 +39,7 @@ class StudioRig {
         File(home, "aura-studio/.android-ready").writeText("4.8-stable")
         val port = java.net.ServerSocket(0).use { it.localPort }
         val pb = ProcessBuilder("python3", File("src/main/assets/cloud/exec_server.py").absolutePath).directory(home).redirectErrorStream(true).redirectOutput(File(home, "server.log"))
-        pb.environment().apply { put("HOME", home.absolutePath); put("AURA_PORT", port.toString()); put("AURA_HOST", "127.0.0.1"); remove("AURA_USER"); remove("AURA_PASS") }
+        pb.environment().apply { put("HOME", home.absolutePath); put("AURA_PORT", port.toString()); put("AURA_HOST", "127.0.0.1"); remove("AURA_USER"); remove("AURA_PASS"); putAll(env) }
         server = pb.start()
         base = "http://127.0.0.1:$port"
         val up = (1..100).any { runCatching { java.net.URL("$base/health").openStream().use { it.readBytes() } }.isSuccess || run { Thread.sleep(100); false } }
