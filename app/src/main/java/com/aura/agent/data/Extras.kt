@@ -54,6 +54,25 @@ data class ApprovalRule(val id: String, val pattern: String, val allow: Boolean)
 @Serializable
 data class ProjectInfo(val id: String, val name: String, val instructions: String = "", val createdAt: Long = 0)
 
+/**
+ * One member of an AI team: a name, what they do (their role and the user's instructions for them), the model they run on
+ * (empty = the lead's model) and whether they may change files and run commands or only read and research.
+ */
+@Serializable
+data class TeamMember(
+    val id: String,
+    val name: String,
+    val role: String = "",
+    val instructions: String = "",
+    val providerId: String = "",
+    val model: String = "",
+    val canChange: Boolean = false,
+)
+
+/** An AI team the user built: the main AI leads it and hands each member the part of a big task that fits their role. */
+@Serializable
+data class AiTeam(val id: String, val name: String, val goal: String = "", val members: List<TeamMember> = emptyList())
+
 /** What a chat has used: requests, tokens and the cost where the provider lists prices. */
 @Serializable
 data class UsageStat(val requests: Int = 0, val tokensIn: Long = 0, val tokensOut: Long = 0, val costUsd: Double = 0.0, val estimated: Boolean = false, val unpriced: Int = 0)
@@ -93,6 +112,26 @@ class Extras(ctx: Context) {
     } catch (e: Throwable) {
         ctx.getSharedPreferences("aura_extras_plain", Context.MODE_PRIVATE)
     }
+
+    // ---- AI teams: the user's own teams, and which one the AI leads ("" = it works alone, "auto" = it forms its own) ----
+    private val _teams = MutableStateFlow(runCatching { AppJson.decodeFromString<List<AiTeam>>(prefs.getString("teams", "[]") ?: "[]") }.getOrDefault(emptyList()))
+    val teams: StateFlow<List<AiTeam>> = _teams.asStateFlow()
+    private val _activeTeam = MutableStateFlow(prefs.getString("activeTeam", "") ?: "")
+    val activeTeam: StateFlow<String> = _activeTeam.asStateFlow()
+    private fun saveTeams() { prefs.edit().putString("teams", AppJson.encodeToString(_teams.value)).apply() }
+    /** Adds or replaces a team (kept to 20 teams of up to 8 members, every member with a name). */
+    @Synchronized fun saveTeam(t: AiTeam) {
+        val members = t.members.map { it.copy(name = it.name.trim().take(40), role = it.role.trim().take(80), instructions = it.instructions.trim().take(2000)) }
+            .filter { it.name.isNotBlank() }.distinctBy { it.name.lowercase() }.take(com.aura.agent.agent.Teams.MAX_MEMBERS)
+        val clean = t.copy(name = t.name.trim().take(40).ifBlank { "My team" }, goal = t.goal.trim().take(400), members = members)
+        _teams.value = if (_teams.value.any { it.id == t.id }) _teams.value.map { if (it.id == t.id) clean else it } else (_teams.value + clean).takeLast(20)
+        saveTeams()
+    }
+    @Synchronized fun removeTeam(id: String) {
+        _teams.value = _teams.value.filterNot { it.id == id }; saveTeams()
+        if (_activeTeam.value == id) setActiveTeam("")
+    }
+    fun setActiveTeam(id: String) { _activeTeam.value = id; prefs.edit().putString("activeTeam", id).apply() }
 
     // ---- answer length ----
     private val _longAnswers = MutableStateFlow(prefs.getBoolean("longAnswers", false))

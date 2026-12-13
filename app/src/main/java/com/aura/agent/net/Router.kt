@@ -167,4 +167,34 @@ object LlmRouter {
         }
         throw lastErr ?: LlmError("No provider answered.")
     }
+
+    /**
+     * A team member's turn: on the member's own model [pick] when it has one. When that model is busy, rate limited, refused or
+     * unreachable before it wrote anything, or when the member has no model of its own, the turn goes to the lead's model the
+     * usual way, so one member's provider never stops the team.
+     */
+    suspend fun streamOn(
+        store: Store, pick: Pair<Provider, String>?, system: String, msgs: List<LlmMsg>, tools: List<ToolDef>,
+        onTokens: (Provider, String, Tokens) -> Unit = { _, _, _ -> }, onSwitch: (String) -> Unit = {}, onText: (String) -> Unit,
+    ): List<ToolCall> {
+        if (pick != null) {
+            val (p, m) = pick
+            val key = Cooldowns.key(p, m)
+            if (Cooldowns.remaining(key) == 0L) {
+                var emitted = false
+                try {
+                    val r = Llm.stream(p, m, system, msgs, tools, { emitted = true; onText(it) }, 1, {}, null, {}, { Quota.tokens(p, it.prompt + it.completion); onTokens(p, m, it) })
+                    Cooldowns.succeeded(key)
+                    return r
+                } catch (e: LlmError) {
+                    if (emitted || !switchable(e)) throw e
+                    penalize(key, e); onSwitch("$m ${reason(e).removePrefix("it ")}")
+                } catch (e: IOException) {
+                    if (emitted) throw e
+                    Cooldowns.markFailure(key); onSwitch("$m did not answer (network)")
+                }
+            } else onSwitch("$m is resting after an error")
+        }
+        return stream(store, system, msgs, tools, Hooks(onTokens = onTokens), onText = onText)
+    }
 }

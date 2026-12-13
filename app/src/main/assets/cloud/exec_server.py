@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "18"
+VERSION = "19"
 
 import base64, hmac, json, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -624,6 +624,9 @@ def _activity(name, a):
         return "Stopping a watch"
     if name == "use_skill":
         return "Loading the " + short(a.get("name"), 30) + " skill"
+    if name == "team_assign":
+        n = len(a.get("assignments") or [])
+        return "Team at work: %d assignment%s" % (n, "" if n == 1 else "s")
     if name == "github_wait_run":
         return "Waiting for the build"
     if name == "github_run_logs":
@@ -1149,6 +1152,15 @@ CHAT_TOOLS = [
     _fn("watch_stop", "Stop a watch you started (its id is in the watch result).", {"id": {"type": "string"}}, ["id"]),
 ]
 
+TEAM_TOOL = _fn("team_assign", "Hand parts of the work to members of your AI team (listed in YOUR TEAM). Each assignment names a member and a task "
+                "that stands alone; the members work at the same time on their own models and you get one merged report of what each did. "
+                "Use it for big or many-sided tasks.",
+                {"assignments": {"type": "array", "description": "Up to 6 assignments, one per member", "items": {"type": "object", "properties": {
+                    "member": {"type": "string", "description": "The member's name from YOUR TEAM"},
+                    "task": {"type": "string", "description": "Everything the member needs: goal, folder, files, what to report"},
+                    "role": {"type": "string", "description": "Auto team only: the role of a new specialist"}}, "required": ["member", "task"]}}},
+                ["assignments"])
+
 SKILL_TOOL = _fn("use_skill", "Load the full instructions of one of the skills listed in the system prompt.", {"name": {"type": "string"}}, ["name"])
 
 
@@ -1158,6 +1170,8 @@ def _task_tools(task):
         tools += GH_TOOLS
     if task.get("skills"):
         tools.append(SKILL_TOOL)
+    if task.get("team"):
+        tools.append(TEAM_TOOL)
     return tools
 
 
@@ -1213,6 +1227,8 @@ def _extra_tool(name, a, task):
         return "Scheduled: you will be woken in %g minutes with your note. End your turn now with a short message for the user." % mins, False
     if name == "send_file":
         return _send_file(task, a)
+    if name == "team_assign":
+        return _team_assign(task, a)
     if name == "watch":
         return _watch_start(task, a)
     if name == "watch_stop":
@@ -1231,6 +1247,176 @@ def _extra_tool(name, a, task):
     if name.startswith("github_"):
         return _gh_tool(task, name, a)
     return None
+
+
+# ---- AI teams: the lead (this task's model) hands parts of the work to members, each with a role and its own model.
+# Members who only read work at the same time; members who change things take turns. A member's own model failing falls back to
+# the lead's model. Members never get the team tool, wake-ups, watches or send_file: only the lead talks to the user.
+TEAM_MAX = 6
+TEAM_STEPS = 14
+TEAM_PARALLEL = 3
+TEAM_READ_TOOLS = {"read_file", "list_dir", "search_files", "web_search", "research", "fetch_url", "use_skill"}
+TEAM_NEVER = {"team_assign", "schedule_check", "watch", "watch_stop", "send_file"}
+
+
+class _MemberTask(dict):
+    """What a member's model calls see: the member's own tools, the lead task's Stop, and a live line that says who is working."""
+
+    def __init__(self, parent, name, tools):
+        super().__init__(tools=tools)
+        self.parent, self.name = parent, name
+
+    def get(self, k, d=None):
+        if k in ("cancel", "live_fixed"):
+            return self.parent.get(k, d)
+        return super().get(k, d)
+
+    def __getitem__(self, k):
+        if k == "cancel":
+            return self.parent["cancel"]
+        return super().__getitem__(k)
+
+    def __setitem__(self, k, v):
+        if k == "live":
+            self.parent["live"] = ("%s: %s" % (self.name, v))[:90]
+            return
+        super().__setitem__(k, v)
+
+
+def _team_clean(t):
+    """The team the app sent, checked: names, prompts, and a member's own model only when its address is a real one."""
+    if not isinstance(t, dict):
+        return None
+    out = []
+    for m in (t.get("members") or [])[:8]:
+        if not isinstance(m, dict) or not str(m.get("name") or "").strip() or not str(m.get("system") or "").strip():
+            continue
+        spec = m.get("spec") if isinstance(m.get("spec"), dict) else None
+        if spec and (not str(spec.get("url", "")).startswith(("http://", "https://")) or not spec.get("model")):
+            spec = None
+        out.append({"name": str(m["name"]).strip()[:40], "role": str(m.get("role") or "")[:80], "can_change": bool(m.get("can_change")),
+                    "system": str(m["system"])[:12000], "spec": spec, "model": str(m.get("model") or "")[:80]})
+    if not out:
+        return None
+    return {"name": str(t.get("name") or "Team")[:40], "members": out, "auto": bool(t.get("auto")),
+            "specialist": str(t.get("specialist") or "")[:12000]}
+
+
+def _team_member(team, name, role, extra):
+    allm = team["members"] + extra
+    low = name.lower()
+    for m in allm:
+        if m["name"].lower() == low:
+            return m
+    for m in allm:
+        if low in m["name"].lower() or m["name"].lower() in low:
+            return m
+    if not team.get("auto") or not team.get("specialist") or not role:   # a specialist needs a role: a misspelled name is not one
+        return None
+    m = {"name": name[:40], "role": (role or name)[:80], "can_change": False, "spec": None, "model": "the lead's model",
+         "system": team["specialist"].replace("{name}", name[:40]).replace("{role}", (role or name)[:80])}
+    extra.append(m)
+    return m
+
+
+def _member_run(task, m, text):
+    allowed = None if m["can_change"] else TEAM_READ_TOOLS
+    tools = [t for t in task["tools"] if t["function"]["name"] not in TEAM_NEVER and (allowed is None or t["function"]["name"] in allowed)]
+    names = {t["function"]["name"] for t in tools}
+    sub = _MemberTask(task, m["name"], tools)
+    msgs = [{"role": "user", "content": text}]
+    spec = dict(m["spec"]) if m.get("spec") else task["spec"]
+    limit = 480 if m["can_change"] else 240
+    deadline = time.time() + limit
+    last = ""
+    sub["live"] = "working"
+    for step in range(TEAM_STEPS):
+        if task["cancel"]:
+            raise Cancelled()
+        if time.time() > deadline:
+            return "%s was stopped after %d seconds. Last notes: %s" % (m["name"], limit, _split_think(last)[0].strip()[:2000])
+        try:
+            resp = _llm_call(spec, m["system"], msgs, sub)
+        except RuntimeError:
+            if spec is task["spec"]:
+                raise
+            spec = task["spec"]   # the member's own model is down: the lead's model takes over
+            resp = _llm_call(spec, m["system"], msgs, sub)
+        msg = (resp.get("choices") or [{}])[0].get("message") or {}
+        last, calls = msg.get("content") or "", msg.get("tool_calls") or []
+        msgs.append(dict({"role": "assistant", "content": last}, **({"tool_calls": calls} if calls else {})))
+        if not calls:
+            answer = _split_think(last)[0].strip()
+            return (answer or last.strip())[:2500] or "(%s returned nothing)" % m["name"]
+        for c in calls:
+            fn = c.get("function") or {}
+            name = fn.get("name", "")
+            cid = c.get("id") or ("m%d" % step)
+            if name not in names:
+                out = "ERROR: %s cannot use %s (%s)." % (m["name"], name, "read and research only" if allowed else "not for team members")
+            else:
+                try:
+                    args = json.loads(fn.get("arguments") or "{}")
+                except ValueError:
+                    args = {}
+                sub["live"] = _activity(name, args if isinstance(args, dict) else {})
+                out, _err = _agent_tool(name, fn.get("arguments"), task)
+                out = _hide(out, _task_secrets(task))
+            msgs.append({"role": "tool", "tool_call_id": cid, "content": out[:3500]})
+    return ("%s ran out of steps. Last notes: %s" % (m["name"], _split_think(last)[0].strip()))[:2500]
+
+
+def _team_assign(task, a):
+    team = task.get("team")
+    if not team:
+        return "ERROR: no team is selected. Do the work yourself.", True
+    items = [x for x in (a.get("assignments") or []) if isinstance(x, dict) and str(x.get("member") or "").strip() and str(x.get("task") or "").strip()]
+    if not items:
+        return "ERROR: assignments required: [{\"member\": \"name\", \"task\": \"...\"}]. Members: " + ", ".join(m["name"] for m in team["members"]), True
+    todo = items[:TEAM_MAX]
+    extra = []
+    members = [_team_member(team, str(x["member"]).strip(), str(x.get("role") or "").strip(), extra) for x in todo]
+    results = [None] * len(todo)
+    gate = threading.Semaphore(TEAM_PARALLEL)
+    writer = threading.Lock()
+
+    def work(i):
+        m = members[i]
+        if m is None:
+            results[i] = (False, "There is no member named \"%s\". Members: %s.%s" % (todo[i]["member"], ", ".join(x["name"] for x in team["members"]),
+                          " To add a specialist, give a role too." if team.get("auto") else ""))
+            return
+        try:
+            if m["can_change"]:
+                with writer, gate:
+                    results[i] = (True, _member_run(task, m, str(todo[i]["task"])))
+            else:
+                with gate:
+                    results[i] = (True, _member_run(task, m, str(todo[i]["task"])))
+        except Cancelled:
+            results[i] = (False, "Stopped.")
+        except Exception as e:
+            results[i] = (False, "%s could not finish: %s" % (m["name"], str(e)[:300]))
+
+    threads = [threading.Thread(target=work, args=(i,), daemon=True) for i in range(len(todo))]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    if task["cancel"]:
+        raise Cancelled()
+    done = sum(1 for r in results if r and r[0])
+    b = ["Team \"%s\": %d of %d assignments done" % (team["name"], done, len(todo)) +
+         (", %d not started (the limit is %d per call)" % (len(items) - len(todo), TEAM_MAX) if len(items) > len(todo) else "") + "."]
+    for i, x in enumerate(todo):
+        m = members[i]
+        who = ("%s (%s)" % (m["name"], m.get("model") or "the lead's model")) if m else str(x["member"])
+        ok, text = results[i] or (False, "(no answer)")
+        b.append("\n### %s: %s%s\n%s" % (who, " ".join(str(x["task"]).split())[:80], "" if ok else " (failed)", text.strip()))
+    failed = [members[i]["name"] if members[i] else str(todo[i]["member"]) for i in range(len(todo)) if not (results[i] and results[i][0])]
+    if failed:
+        b.append("\nNot done: %s. Assign it again with a narrower task, or do it yourself." % "; ".join(failed))
+    return "\n".join(b), False
 
 
 # ---- files for the user's chat
@@ -1777,6 +1963,7 @@ def _agent_run(tid):
             task["key_info"] = None
             task["skills"] = None
             task["tools"] = None
+            task["team"] = None
             task["done"] = True
             task["live"] = ""
             task["finished_at"] = time.time()
@@ -1803,7 +1990,7 @@ def _agent_start(data):
         AGENTS[tid] = {"events": [], "done": False, "cancel": False, "proc": None, "finished_at": None, "spec": spec, "inbox": [], "live": "Starting",
                        "system": data.get("system") or "", "messages": data.get("messages") or [], "chat": str(data.get("chat") or ""),
                        "gh": {"token": str(gh.get("token") or ""), "user": str(gh.get("user") or "")}, "skills": skills,
-                       "keys": keys, "key_info": info}
+                       "keys": keys, "key_info": info, "team": _team_clean(data.get("team"))}
     threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()
     return tid
 

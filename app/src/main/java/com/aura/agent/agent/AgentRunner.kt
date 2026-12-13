@@ -491,7 +491,7 @@ class AgentRunner(private val app: App) {
         var tStart = 0L; var tEnd = 0L; var lastThinkEmit = 0L
         val streamed = try {
             LlmRouter.stream(
-                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), store.thinkMode.value, memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId)), llm, Tools.defs + app.mcp.defs(),
+                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), store.thinkMode.value, memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId), Teams.active(app)), llm, Tools.defs + app.mcp.defs() + Teams.defs(app),
                 LlmRouter.Hooks(
                     onSwitch = { msg -> dao.upsertMessage(MessageEntity(Ids.id(), chatId, "switch", msg, placeholder.createdAt - 1)) },
                     onWait = { sec -> status.value = "Rate limited, retrying in ${sec}s" },
@@ -521,7 +521,7 @@ class AgentRunner(private val app: App) {
             throw e
         }
         // a model without tool support wrote the call as text ({"tool":"read_lines",...}): run it as a real call instead of stopping on the JSON
-        val known = (Tools.defs.map { it.name } + app.mcp.defs().map { it.name }).toSet()
+        val known = (Tools.defs.map { it.name } + app.mcp.defs().map { it.name } + Teams.defs(app).map { it.name }).toSet()
         val recovered = if (streamed.isEmpty()) Persist.textCalls(sb.toString(), known) else null
         val calls = recovered ?: streamed
         // a closing think tag with no opening one (the reasoning began in an earlier step) moves what came before it into the reasoning
@@ -569,8 +569,8 @@ class AgentRunner(private val app: App) {
         val memory = memoryBlock(chatId)
         val notes = projectNotes(repos)
         val session = sessionNotes(chatId)
-        val full = systemPrompt(repos, store.thinkMode.value, memory, app.extras.longAnswers.value, notes + session, app.extras.planOn(chatId))
-        val tools = (Tools.defs + app.mcp.defs()).sumOf { it.name.length + it.description.length + it.params.toString().length }
+        val full = systemPrompt(repos, store.thinkMode.value, memory, app.extras.longAnswers.value, notes + session, app.extras.planOn(chatId), Teams.active(app))
+        val tools = (Tools.defs + app.mcp.defs() + Teams.defs(app)).sumOf { it.name.length + it.description.length + it.params.toString().length }
         val live = dao.messagesOnce(chatId).filter { !it.compacted && it.role != "switch" }
         fun t(n: Int) = Tokens.estimate(n)
         val extra = memory.length + notes.length + session.length
@@ -670,8 +670,8 @@ class AgentRunner(private val app: App) {
     }
 
     /** Window mode: the same instructions Aura always has, plus which tools exist when the sandbox itself runs the task. */
-    fun windowPrompt(github: Boolean = false): String = systemPrompt() + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
-        "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check, watch, watch_stop, send_file and use_skill" +
+    fun windowPrompt(github: Boolean = false, team: com.aura.agent.data.AiTeam? = null): String = systemPrompt(team = team) + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
+        "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check, watch, watch_stop, send_file, use_skill" + (if (team != null) ", ${Teams.TOOL}" else "") +
         (if (github) ", plus github_list_runs, github_wait_run, github_run_logs, github_latest_release, github_run_workflow and github_api" else "") + ". " +
         "For current facts, news, prices or versions call research (free live search across the web, news, Wikipedia and developer sites that also reads the best pages). " +
         "Anything that keeps running or takes long (a dev server, a watcher, a long build) goes to bash with background true; then job_output reads it and can wait for a line like 'ready', and job_stop ends it. " +
@@ -684,13 +684,14 @@ class AgentRunner(private val app: App) {
         "(git, curl, python, node) and never pretend to have called a tool you do not have. Never write a tool result yourself: results only come from real tool calls. Work in ~/aura-work unless told otherwise. " +
         "Secrets: never print or save a key; the sandbox has no access to the phone's key vault."
 
-    private fun systemPrompt(repos: List<String> = emptyList(), mode: ThinkMode = ThinkMode.DEFAULT, memory: String = "", long: Boolean = false, notes: String = "", plan: Boolean = false): String {
+    private fun systemPrompt(repos: List<String> = emptyList(), mode: ThinkMode = ThinkMode.DEFAULT, memory: String = "", long: Boolean = false, notes: String = "", plan: Boolean = false, team: com.aura.agent.data.AiTeam? = null): String {
         val skills = store.enabledSkills()
         val repo = repos.firstOrNull().orEmpty()
         val others = repos.drop(1)
         val base = SYSTEM + identityLine(store.current()?.second.orEmpty(), store.current()?.first?.name.orEmpty()) + "\n\nThe user's selected app language is ${com.aura.agent.ui.AppLocale.aiName(app.extras.language.value)}; reply in that language unless the user writes in another one (Hinglish stays Hinglish)." + (if (long) "\n\n" + LONG_ANSWERS else "") + (if (mode.prompt.isNotBlank()) "\n\n" + mode.prompt else "") + (if (memory.isNotBlank()) "\n\n" + memory else "") + (if (notes.isNotBlank()) "\n\n" + notes else "") + (if (plan) "\n\n" + PLAN_MODE else "") + ToolsVault.promptBlock(app.extras.vault.value).let { if (it.isBlank()) "" else "\n\n" + it } + (if (app.extras.sandboxUrl.value.isNotBlank()) SandboxKeys.promptNote(SandboxKeys.of(app)).let { if (it.isBlank()) "" else "\n\nOn the sandbox (the cloud_* tools): " + it } else "") + (if (repo.isNotBlank()) "\n\nActive repository for this chat: $repo. Repo tools use it by default and the codespace opens it automatically. Other repositories can be cloned with cloud_clone." + (if (others.isNotEmpty()) "\nAlso attached to this chat: ${others.joinToString(", ")}. The user connected them on purpose: pass repo to a tool to work in one of them (for example repo=\"${others.first()}\"), and use cloud_clone to bring one into the codespace." else "") else "\n\nNo repository is attached to this chat. If the user wants code written, ask in their language where it should go: a GitHub repository (an existing one or a new one with github_create_repo) or their phone (the phone workspace). Do not push anything to GitHub unless they choose it.")
-        if (skills.isEmpty()) return base
-        return base + "\n\nAvailable skills (call use_skill with the name to load the full instructions when the task matches):\n" +
+        val withTeam = if (team != null) base + "\n\n" + Teams.leadPrompt(team, store) else base
+        if (skills.isEmpty()) return withTeam
+        return withTeam + "\n\nAvailable skills (call use_skill with the name to load the full instructions when the task matches):\n" +
             skills.joinToString("\n") { "- ${it.name}: ${it.description}" }
     }
 

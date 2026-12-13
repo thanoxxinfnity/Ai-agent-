@@ -154,6 +154,7 @@ fun ChatHost(vm: MainVM) {
     }
     LaunchedEffect(prefill) { prefill?.let { input = it; vm.prefill.value = null } }
     var picker by remember { mutableStateOf(false) }
+    var teamSheet by remember { mutableStateOf(false) }
     var repoPicker by remember { mutableStateOf(false) }
     var addRepoMode by remember { mutableStateOf(false) }
     var newRepoFirst by remember { mutableStateOf(false) }
@@ -184,6 +185,9 @@ fun ChatHost(vm: MainVM) {
     val auto by vm.store.autoMode.collectAsState()
     val thinkMode by vm.store.thinkMode.collectAsState()
     val planOn by vm.planOn.collectAsState()
+    val activeTeam by vm.extras.activeTeam.collectAsState()
+    val myTeams by vm.extras.teams.collectAsState()
+    val teamLabel = teamName(activeTeam, myTeams)
     // keyed on the store values so the chip updates as soon as a provider or model changes
     val current = remember(providers, activeProvider, activeModel) { vm.store.current() }
     val hasModel = remember(providers, activeProvider, activeModel, auto) { current != null || (auto && vm.store.candidates().isNotEmpty()) }
@@ -349,6 +353,7 @@ fun ChatHost(vm: MainVM) {
                 attachments = pending, onRemoveAttachment = vm::removePending,
                 onPickImages = { pickImages.launch("image/*") }, onPickFiles = { pickFiles.launch("*/*") },
                 mode = thinkMode, plan = planOn, onPlan = { vm.setPlan(it) },
+                team = teamLabel, onTeam = { teamSheet = true },
                 onModel = { picker = true },
                 onSend = { vm.send(input); input = "" }, onStop = { if (remoteBusy && !running) vm.cloudStopWaiting() else vm.stop() },
                 micState = dState, partial = dPartial,
@@ -376,15 +381,21 @@ fun ChatHost(vm: MainVM) {
         onAuto = { vm.store.setAuto(true); picker = false },
         priceFilter = priceFilter, onPriceFilter = { vm.extras.setPriceFilter(it) },
         mode = thinkMode, onMode = { vm.store.setThinkMode(it) }, plan = planOn, onPlan = { vm.setPlan(it) },
+        team = teamLabel, teamSize = remember(activeTeam, myTeams, providers) { com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store)?.members?.size ?: 0 },
+        onTeam = { picker = false; teamSheet = true },
         onPick = { p, m -> vm.store.select(p, m); picker = false },
         onDismiss = { picker = false }, onSetup = { picker = false; vm.go(Route.Settings) },
     )
+    if (teamSheet) TeamSheet(vm) { teamSheet = false }
 }
 
 // ---------------------------------------------------------------- messages
 
 @Composable
 private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
+    // the typing effect is for answers that arrive while the chat is open; what was there when it opened shows whole
+    val typingOn by vm.store.typingEffect.collectAsState()
+    val atOpen = remember(messages.firstOrNull()?.chatId) { messages.mapTo(HashSet()) { it.id } }
     val liveState = vm.runner.live.collectAsState()
     val thinkLiveState = vm.runner.liveThink.collectAsState()
     val voiceState = vm.voice.state.collectAsState()
@@ -485,7 +496,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
                 Text("Or reply to change the plan", color = A.dim, fontSize = 12.sp)
             }
         }
-        items(rowsReversed, key = { it.key }) { row -> if (row is ChatRow.Steps) ToolGroup(row.steps) { summaryStep = row.steps.first().id } else { val m = (row as ChatRow.One).m; MessageItem(m, liveState, thinkLiveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }, onStop = { vm.cloudStopWaiting() }, onUser = onUser) { vm.speak(m.id, m.content) } } }
+        items(rowsReversed, key = { it.key }) { row -> if (row is ChatRow.Steps) ToolGroup(row.steps) { summaryStep = row.steps.first().id } else { val m = (row as ChatRow.One).m; MessageItem(m, liveState, thinkLiveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }, onStop = { vm.cloudStopWaiting() }, onUser = onUser, fresh = typingOn && m.id !in atOpen) { vm.speak(m.id, m.content) } } }
     }
     AnimatedVisibility(
         visible = !atBottom, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
@@ -510,7 +521,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
 }
 
 @Composable
-private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, thinkLive: State<Map<String, com.aura.agent.agent.AgentRunner.ThinkLive>>, restoreCount: Int?, onRestore: () -> Unit, voice: State<com.aura.agent.agent.VoiceState>, onShare: (Attachment) -> Unit, onSave: (Attachment) -> Unit, onPreview: (Attachment) -> Unit, onEdit: (Attachment) -> Unit, showActions: Boolean = true, suggestOk: Boolean = false, onSuggest: (String) -> Unit = {}, onStop: () -> Unit = {}, onUser: (UserAction, MessageEntity) -> Unit = { _, _ -> }, onSpeak: () -> Unit) {
+private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, thinkLive: State<Map<String, com.aura.agent.agent.AgentRunner.ThinkLive>>, restoreCount: Int?, onRestore: () -> Unit, voice: State<com.aura.agent.agent.VoiceState>, onShare: (Attachment) -> Unit, onSave: (Attachment) -> Unit, onPreview: (Attachment) -> Unit, onEdit: (Attachment) -> Unit, showActions: Boolean = true, suggestOk: Boolean = false, onSuggest: (String) -> Unit = {}, onStop: () -> Unit = {}, onUser: (UserAction, MessageEntity) -> Unit = { _, _ -> }, fresh: Boolean = false, onSpeak: () -> Unit) {
     when (m.role) {
         "user" -> if (m.toolName == com.aura.agent.agent.SandboxWindow.QUEUED || m.toolName == com.aura.agent.agent.SandboxWindow.GIVEN) {
             Column(Modifier.fillMaxWidth().alpha(0.65f).testTag("queued"), horizontalAlignment = Alignment.End) {
@@ -526,13 +537,15 @@ private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, thin
             // card and no stray <think> or </think> ever shows in the answer
             val raw = streaming ?: m.content
             val (text, tagThought) = remember(raw) { if (m.isError) raw to null else com.aura.agent.net.ThinkSplit.whole(raw) }
+            // a new answer is typed out letter by letter, with a caret at the end until it is complete
+            val (typed, typing) = typedText(m.id, text, animate = fresh && !m.isError, streaming = streaming != null)
             val thought = listOfNotNull((tl?.text ?: m.thinking)?.ifBlank { null }, tagThought).joinToString("\n\n")
             if (text.isBlank() && thought.isBlank() && tl == null) return
             // one Column so the card always sits above the answer (a lazy item with several children is laid out in reverse in this reversed list)
             Column(Modifier.fillMaxWidth()) {
             if (thought.isNotBlank() || tl != null) ThinkingCard(thought, tl?.startedAt, if (tl != null && streaming == null) 0L else m.thinkMs, answering = streaming != null)
             if (text.isBlank()) return@Column
-            if (m.isError) ErrorRow(text) else AssistantText(text, showActions = streaming == null && showActions, restoreCount = restoreCount, onRestore = onRestore, msgId = m.id, voice = voice, onSpeak = onSpeak)
+            if (m.isError) ErrorRow(text) else AssistantText(if (typing) typed + Typewriter.CARET else text, showActions = streaming == null && showActions && !typing, restoreCount = restoreCount, onRestore = onRestore, msgId = m.id, voice = voice, onSpeak = onSpeak)
             }
         }
         "note" -> {}
@@ -1061,6 +1074,7 @@ private fun Composer(
     value: String, onValue: (String) -> Unit, running: Boolean, modelLabel: String,
     attachments: List<Attachment>, onRemoveAttachment: (Attachment) -> Unit, onPickImages: () -> Unit, onPickFiles: () -> Unit,
     mode: com.aura.agent.agent.ThinkMode, plan: Boolean = false, onPlan: (Boolean) -> Unit = {},
+    team: String? = null, onTeam: () -> Unit = {},
     onModel: () -> Unit, onSend: () -> Unit, onStop: () -> Unit,
     micState: com.aura.agent.agent.DictationState = com.aura.agent.agent.DictationState.Idle, partial: String = "", onMic: () -> Unit = {},
     queued: List<MainVM.QueueItem> = emptyList(), onQueueSendNow: () -> Unit = {}, onQueueRemove: (String) -> Unit = {}, onQueueEdit: (String) -> Unit = {},
@@ -1123,6 +1137,19 @@ private fun Composer(
                         Text("Plan", color = A.accent, fontSize = 13.sp, maxLines = 1)
                         Spacer(Modifier.width(4.dp))
                         AIcon(R.drawable.ic_close, tint = A.accent, size = 12.dp)
+                    }
+                }
+                // the team the AI leads stays in sight too; tapping it opens the team sheet
+                if (team != null) {
+                    Spacer(Modifier.width(6.dp))
+                    Row(
+                        Modifier.widthIn(max = 120.dp).clip(CircleShape).border(1.dp, A.accent, CircleShape).clickable(onClick = onTeam)
+                            .padding(start = 8.dp, end = 10.dp, top = 6.dp, bottom = 6.dp).testTag("team-chip"),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        AIcon(R.drawable.ic_team, tint = A.accent, size = 14.dp)
+                        Spacer(Modifier.width(4.dp))
+                        Text(team, color = A.accent, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
                 Spacer(Modifier.width(6.dp))
@@ -1423,6 +1450,7 @@ private fun DrawerContent(
 private fun ModelPicker(
     providers: List<com.aura.agent.data.Provider>, activeProvider: String, activeModel: String, auto: Boolean, onAuto: () -> Unit, priceFilter: String, onPriceFilter: (String) -> Unit,
     mode: com.aura.agent.agent.ThinkMode, onMode: (com.aura.agent.agent.ThinkMode) -> Unit, plan: Boolean, onPlan: (Boolean) -> Unit,
+    team: String? = null, teamSize: Int = 0, onTeam: () -> Unit = {},
     onPick: (String, String) -> Unit, onDismiss: () -> Unit, onSetup: () -> Unit,
 ) {
     var q by remember { mutableStateOf("") }
@@ -1469,6 +1497,7 @@ private fun ModelPicker(
                     }
                 }
                 item(key = "effort") { EffortSection(mode, onMode, plan, onPlan) }
+                item(key = "team") { TeamRow(team, teamSize, onTeam) }
                 item(key = "price-filter") { PriceFilterRow(priceFilter, onPriceFilter, Modifier.padding(top = 6.dp)) }
                 providers.forEach { p ->
                     val models = (p.models + p.defaultModel).filter { it.isNotBlank() }.distinct().filter { q.isBlank() || it.contains(q, true) }.filter { m -> p.fitsPrice(m, priceFilter) }.filter { m -> com.aura.agent.net.ModelGuard.reason(p, m) == null || (!auto && p.id == activeProvider && m == activeModel) }

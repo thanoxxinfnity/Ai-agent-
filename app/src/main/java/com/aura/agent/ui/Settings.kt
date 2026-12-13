@@ -563,6 +563,15 @@ fun SettingsScreen(vm: MainVM) {
                         }
                         AuraSwitch(serif, "serif-answers") { vm.store.setSerifAnswers(it) }
                     }
+                    val typing by vm.store.typingEffect.collectAsState()
+                    Spacer(Modifier.height(10.dp))
+                    CardRow {
+                        Column(Modifier.weight(1f)) {
+                            Text("Typing effect", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                            Text("New answers appear letter by letter, as if someone were typing them. Off: they appear at once.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+                        }
+                        AuraSwitch(typing, "typing-effect") { vm.store.setTypingEffect(it) }
+                    }
                 }
             }
             item {

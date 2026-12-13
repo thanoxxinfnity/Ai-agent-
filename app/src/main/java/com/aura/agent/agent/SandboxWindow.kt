@@ -131,9 +131,12 @@ class SandboxWindow(private val app: App) {
         val (p, model) = app.store.current() ?: return null
         val spec = Llm.windowSpec(p, model) ?: return null
         val ghToken = app.store.githubToken.value
+        val team = Teams.active(app)
         return buildJsonObject {
             put("spec", spec)
-            put("system", app.runner.windowPrompt(github = ghToken.isNotBlank()))
+            put("system", app.runner.windowPrompt(github = ghToken.isNotBlank(), team = team))
+            // the AI team the lead runs on the sandbox: each member's instructions and, where the sandbox can call it, its own model
+            if (team != null) put("team", Teams.forWindow(team, app.store, dao.chat(chatId)?.repo.orEmpty(), TEAM_NOTE))
             put("messages", history(dao.messagesOnce(chatId), resume, saveAttachments(dao.messagesOnce(chatId).filter { it.role == "user" && !it.compacted }.takeLast(12))))
             put("chat", chatId)
             // the sandbox is the user's own machine: with GitHub connected, git push and the build tools work there too.
@@ -357,6 +360,8 @@ class SandboxWindow(private val app: App) {
         /** a user message waiting to be handed to the sandbox, and one handed over but not read yet */
         const val QUEUED = "queued"
         const val GIVEN = "given"
+        /** what a team member running on the sandbox is told about where it is */
+        const val TEAM_NOTE = "\n\nYou run on the user's own sandbox machine (Linux) with the tools you are given; work in ~/aura-work unless the task says otherwise. Never print or save a key."
         const val MAX_RESUMES = 3
         private const val STEP_CHARS = 9000
 

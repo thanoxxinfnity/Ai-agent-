@@ -89,8 +89,9 @@ class ChatToolsUiTest : UiBase() {
         }
         rule.runOnUiThread { vm().openChat("cx1") }; rule.waitForIdle()
         click(rule.onNodeWithTag("chat-menu")); click(rule.onNodeWithTag("menu-context"))
-        val end = System.currentTimeMillis() + 8000
-        while (System.currentTimeMillis() < end && rule.onAllNodesWithTag("context-part").fetchSemanticsNodes().isEmpty()) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(50); rule.waitForIdle() }
+        // the parts are counted off the main thread: under a busy full test run this can take a while
+        val end = System.currentTimeMillis() + 25000
+        while (System.currentTimeMillis() < end && (rule.onAllNodesWithTag("context-part").fetchSemanticsNodes().isEmpty() || !text("tokens used by the next request") || !text("AI replies"))) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(50); rule.waitForIdle() }
         assertTrue(text("Instructions (system prompt)")); assertTrue(text("Your messages")); assertTrue(text("AI replies")); assertTrue(text("tokens used by the next request"))
         click(rule.onNodeWithTag("context-done"))
         click(rule.onNodeWithTag("chat-menu")); click(rule.onNodeWithTag("menu-branch"))

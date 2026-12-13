@@ -155,6 +155,10 @@ class Store(ctx: Context) {
     private val _serif = MutableStateFlow(prefs.getBoolean("serifAnswers", true))
     val serifAnswers = _serif.asStateFlow()
     fun setSerifAnswers(v: Boolean) { _serif.value = v; prefs.edit().putBoolean("serifAnswers", v).apply() }
+    /** new answers appear letter by letter, as if someone were typing them */
+    private val _typing = MutableStateFlow(prefs.getBoolean("typingEffect", true))
+    val typingEffect = _typing.asStateFlow()
+    fun setTypingEffect(v: Boolean) { _typing.value = v; prefs.edit().putBoolean("typingEffect", v).apply() }
     private val _supaUrl = MutableStateFlow(s("supaUrl", BuildConfig.SUPABASE_URL))
     val supaUrl = _supaUrl.asStateFlow()
     private val _supaKey = MutableStateFlow(s("supaKey", BuildConfig.SUPABASE_KEY))
