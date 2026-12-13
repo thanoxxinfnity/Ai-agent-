@@ -122,13 +122,16 @@ object TermBridges {
     private fun detect(r: Response, base: String, auth: String?, token: String?, chain: Interceptor.Chain): TermKind? {
         val server = r.header("Server").orEmpty()
         if (server.startsWith("ttyd", true)) return TermKind.TTYD
-        if (r.code in 200..299 && r.header("Content-Type").orEmpty().contains("json")) return null
         if (server.contains("Tornado", true)) return TermKind.JUPYTER
+        // Aura's server (old or new) answers in JSON, also for a path it does not have
+        if (r.header("Content-Type").orEmpty().contains("json")) return null
         if (r.code != 404 && r.code != 405 && r.code != 403 && r.code != 401) return null
         val peek = runCatching { r.peekBody(8192).string() }.getOrDefault("")
         if (peek.contains("jupyter", true)) return TermKind.JUPYTER
         if (peek.contains("gotty", true)) return TermKind.GOTTY
         if (peek.contains("ttyd", true)) return TermKind.TTYD
+        // an empty answer comes from an API, never from a terminal's page
+        if (peek.isBlank()) return null
         // a terminal answers its own page at the root: one look there, remembered for a minute
         val seen = plain[base]
         if (seen != null && System.currentTimeMillis() - seen < 60_000) return null
