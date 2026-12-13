@@ -486,6 +486,7 @@ fun SettingsScreen(vm: MainVM) {
             item { Section(stringResource(R.string.sec_vercel)) { VercelSection(vm) } }
             item { Section(stringResource(R.string.sec_free)) { FreeProvidersSection(vm) } }
             item { Section("Cloud services") { CloudServicesSection(vm) } }
+            item { Section("Headless Blender & Godot Studio (3D Tools)") { StudioSection(vm) } }
             item { Section("YouTube") { YouTubeSection(vm) } }
             item { Section(stringResource(R.string.sec_images)) { ImageGeneratorsSection(vm) } }
             item { Section(stringResource(R.string.sec_scheduled)) { ScheduledChecksSection(vm) } }

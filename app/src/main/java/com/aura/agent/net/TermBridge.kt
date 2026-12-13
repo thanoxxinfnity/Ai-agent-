@@ -156,7 +156,7 @@ object TermBridges {
 
     /** sent with every sandbox request: the free plans of common tunnels show a warning page to browsers unless told not to */
     val TUNNEL_HEADERS = listOf(
-        "ngrok-skip-browser-warning" to "1",      // ngrok
+        "ngrok-skip-browser-warning" to "true",   // ngrok
         "bypass-tunnel-reminder" to "1",          // localtunnel (loca.lt)
         "X-Pinggy-No-Screen" to "1",              // pinggy
         "X-Daytona-Skip-Preview-Warning" to "true", // Daytona previews

@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "21"
+VERSION = "22"
 
 import base64, hmac, json, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -734,26 +734,46 @@ def _blocked(e):
     return "error code: 1010" in b or "error code: 1020" in b or "blocked" in b or "not allowed" in b or "access denied" in b
 
 
-def _relay(root, task, url, payload):
+def _ask_phone(root, task, ask, live, late):
+    """Puts a request for the phone on the task and waits for its answer (the app reads it while it follows the task)."""
     with RELAY_LOCK:
         _RELAY_SEQ[0] += 1
-        rid = "m%d" % _RELAY_SEQ[0]
-    ask = {"id": rid, "url": url, "body": payload, "ev": threading.Event(), "answer": None, "taken": 0}
+        ask["id"] = "%s%d" % (ask.get("kind", "m")[0], _RELAY_SEQ[0])
+    ask.update({"ev": threading.Event(), "answer": None, "taken": 0})
     with AGENTS_LOCK:
-        root.setdefault("asks", {})[rid] = ask
-    task["live"] = "Thinking (your phone reaches the model for this machine)"
+        root.setdefault("asks", {})[ask["id"]] = ask
+    task["live"] = live
     try:
         end = time.time() + RELAY_WAIT
         while not ask["ev"].wait(0.25):
             if task.get("cancel"):
                 raise Cancelled()
             if time.time() > end:
-                raise RelayError("this machine cannot reach the model's provider, and the phone did not make the call for it "
-                                 "(open Aura so it can, or use a model whose provider this machine can reach)")
+                raise RelayError(late)
     finally:
         with AGENTS_LOCK:
-            (root.get("asks") or {}).pop(rid, None)
-    a = ask["answer"] or {}
+            (root.get("asks") or {}).pop(ask["id"], None)
+    return ask["answer"] or {}
+
+
+def _phone_tool(task, name, a):
+    """a tool the app runs itself (the 3D studio): the phone does it and gives back what the model reads"""
+    ans = _ask_phone(_root(task), task, {"kind": "tool", "name": name, "args": a, "call": task.get("cur_call") or "", "url": ""},
+                     "Working in your 3D studio" if name.startswith("studio_") else "Your phone is running " + name,
+                     "the phone did not run %s (open Aura so it can)" % name)
+    if ans.get("error"):
+        return "ERROR: %s" % ans["error"], True
+    return str(ans.get("text") or ""), bool(ans.get("err"))
+
+
+def _phone_tool_names(task):
+    return {(t.get("function") or {}).get("name") for t in (_root(task).get("phone_tools") or []) if isinstance(t, dict)}
+
+
+def _relay(root, task, url, payload):
+    a = _ask_phone(root, task, {"kind": "model", "url": url, "body": payload}, "Thinking (your phone reaches the model for this machine)",
+                   "this machine cannot reach the model's provider, and the phone did not make the call for it "
+                   "(open Aura so it can, or use a model whose provider this machine can reach)")
     if a.get("error"):
         raise RelayError("this machine cannot reach the model's provider, and the phone could not either: %s" % str(a["error"])[:300])
     code = int(a.get("code") or 200)
@@ -803,13 +823,21 @@ def _llm_answer(data):
         ask = ((t or {}).get("asks") or {}).get(str(data.get("id") or ""))
     if ask is None:
         return False
-    ask["answer"] = {"code": data.get("code"), "text": data.get("text"), "error": data.get("error")}
+    ask["answer"] = {"code": data.get("code"), "text": data.get("text"), "error": data.get("error"), "err": bool(data.get("err"))}
     ask["ev"].set()
     return True
 
 
 def _asks(t):
-    return [{"id": a["id"], "url": a["url"]} for a in list((t.get("asks") or {}).values()) if a["answer"] is None]
+    out = []
+    for a in list((t.get("asks") or {}).values()):
+        if a["answer"] is not None:
+            continue
+        x = {"id": a["id"], "url": a.get("url") or "", "kind": a.get("kind", "model")}
+        if x["kind"] == "tool":
+            x.update({"name": a["name"], "args": a["args"], "call": a.get("call") or ""})
+        out.append(x)
+    return out
 
 
 def _llm_call(spec, system, messages, task=None, tools=True):
@@ -1289,7 +1317,7 @@ SKILL_TOOL = _fn("use_skill", "Load the full instructions of one of the skills l
 
 
 def _task_tools(task):
-    tools = list(AGENT_TOOLS) + BG_TOOLS + CHAT_TOOLS
+    tools = list(AGENT_TOOLS) + BG_TOOLS + CHAT_TOOLS + list(task.get("phone_tools") or [])
     if _gh_token(task):
         tools += GH_TOOLS
     if task.get("skills"):
@@ -1687,6 +1715,8 @@ def _agent_tool(name, args_json, task):
         a = json.loads(args_json or "{}")
         if not isinstance(a, dict):
             a = {}
+        if name in _phone_tool_names(task):
+            return _phone_tool(task, name, a)
         extra = _extra_tool(name, a, task)
         if extra is not None:
             return extra
@@ -2013,6 +2043,7 @@ def _agent_run(tid):
                         args = {}
                     task["live"] = _activity(name, args if isinstance(args, dict) else {})
                     _agent_event(task, {"t": "tool", "id": cid, "name": name, "args": fn.get("arguments") or "{}"})
+                    task["cur_call"] = cid
                     out, err = _agent_tool(name, fn.get("arguments"), task)
                     out = _hide(out, _task_secrets(task))
                     tools_used += 1
@@ -2114,7 +2145,9 @@ def _agent_start(data):
         AGENTS[tid] = {"events": [], "done": False, "cancel": False, "proc": None, "finished_at": None, "spec": spec, "inbox": [], "live": "Starting",
                        "system": data.get("system") or "", "messages": data.get("messages") or [], "chat": str(data.get("chat") or ""),
                        "gh": {"token": str(gh.get("token") or ""), "user": str(gh.get("user") or "")}, "skills": skills,
-                       "keys": keys, "key_info": info, "team": _team_clean(data.get("team")), "relay": bool(data.get("relay")), "asks": {}}
+                       "keys": keys, "key_info": info, "team": _team_clean(data.get("team")), "relay": bool(data.get("relay")), "asks": {},
+                       "phone_tools": [t for t in (data.get("phone_tools") or []) if isinstance(t, dict) and isinstance(t.get("function"), dict)
+                                       and str(t["function"].get("name") or "").startswith("studio_")][:12]}
     threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()
     return tid
 

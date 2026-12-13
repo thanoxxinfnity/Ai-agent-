@@ -172,6 +172,8 @@ class SandboxWindow(private val app: App) {
             // a sandbox that cannot reach the model's provider (a host that lets only a few sites through) gives its model calls to this
             // phone, which makes them with the user's key and hands the answers back
             put("relay", true)
+            // the 3D studio's tools: the sandbox asks this phone to run them (the studio may be another machine)
+            app.studio.defs().takeIf { it.isNotEmpty() }?.let { put("phone_tools", StudioHub.forWindow(it)) }
             // the sandbox is the user's own machine: with GitHub connected, git push and the build tools work there too.
             // The token stays in that task's memory only and is hidden from every output.
             if (ghToken.isNotBlank()) putJsonObject("github") { put("token", ghToken); put("user", app.store.githubUser.value) }
@@ -317,6 +319,7 @@ class SandboxWindow(private val app: App) {
 
     private suspend fun relayOne(chatId: String, task: String, a: RelayAsk) {
         val c = client(chatId)
+        if (a.kind == "tool") return toolFor(chatId, c, task, a)
         val p = Llm.providerAt(app.store.providers.value, a.url)
         if (p == null) {
             val host = runCatching { java.net.URI(a.url).host }.getOrNull() ?: a.url.take(60)
@@ -332,6 +335,23 @@ class SandboxWindow(private val app: App) {
         catch (e: Exception) { err = e.message ?: e.javaClass.simpleName }
         repeat(4) { i ->
             try { c.llmAnswer(task, a.id, code, text, err); return }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { kotlinx.coroutines.delay(3000L * (i + 1)) }
+        }
+    }
+
+    /** a tool the sandbox task asked this phone to run (the 3D studio's); a file it makes goes on that step's card in the chat */
+    private suspend fun toolFor(chatId: String, c: CloudClient, task: String, a: RelayAsk) {
+        val files = ArrayList<com.aura.agent.data.Attachment>()
+        val (text, err) = if (a.name in StudioHub.NAMES) app.studio.run(a.name, a.args ?: JsonObject(emptyMap())) { files += it }
+            else "ERROR: this app cannot run ${a.name}" to true
+        if (files.isNotEmpty()) {
+            val step = dao.messagesOnce(chatId).lastOrNull { it.role == "tool" && a.call.isNotBlank() && it.toolCallId == a.call }
+            if (step != null) dao.upsertMessage(step.copy(attachments = com.aura.agent.data.Attachments.toJson(com.aura.agent.data.Attachments.parse(step.attachments) + files)))
+            else dao.upsertMessage(MessageEntity(Ids.id(), chatId, "assistant", "", Ids.now(), attachments = com.aura.agent.data.Attachments.toJson(files)))
+        }
+        repeat(4) { i ->
+            try { c.llmAnswer(task, a.id, 200, text, null, err); return }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { kotlinx.coroutines.delay(3000L * (i + 1)) }
         }

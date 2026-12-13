@@ -476,7 +476,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
         set
     }
     // a long run of finished tool steps folds into one card, so the chat reads as a conversation instead of a wall of cards
-    val liveIds = liveState.value.keys
+    val liveIds = liveState.value.keys + thinkLiveState.value.keys
     val rowsReversed = remember(messages, liveIds) {
         ChatRow.build(messages.filterNot { it.role == "user" && (it.toolName == com.aura.agent.agent.SandboxWindow.QUEUED || it.toolName == com.aura.agent.agent.SandboxWindow.GIVEN) }, liveIds).asReversed()
     }
@@ -881,7 +881,10 @@ internal sealed class ChatRow(val key: String) {
     class Steps(val steps: List<MessageEntity>) : ChatRow("steps-" + steps.first().id)
     companion object {
         const val MIN_GROUP = 1
-        fun build(messages: List<MessageEntity>, live: Set<String>): List<ChatRow> {
+        fun build(all: List<MessageEntity>, live: Set<String>): List<ChatRow> {
+            // rows that show nothing (the empty turn that only carries the tool calls, a hidden note) are left out: they would break a
+            // run of steps into single lines and leave empty gaps between them
+            val messages = all.filterNot { hidden(it, live) }
             val out = ArrayList<ChatRow>()
             var i = 0
             while (i < messages.size) {
@@ -900,6 +903,8 @@ internal sealed class ChatRow(val key: String) {
             return out
         }
         private fun isStep(m: MessageEntity) = m.role == "tool" && m.toolName != "suggest_actions" && Attachments.parse(m.attachments).isEmpty()
+        private fun hidden(m: MessageEntity, live: Set<String>) = m.id !in live && (m.role == "note" ||
+            (m.role == "assistant" && !m.isError && m.content.isBlank() && m.thinking.isNullOrBlank() && Attachments.parse(m.attachments).isEmpty()))
     }
 }
 
@@ -911,7 +916,10 @@ internal sealed class ChatRow(val key: String) {
 private fun ToolGroup(steps: List<MessageEntity>, onOpen: () -> Unit) {
     val failed = steps.count { it.isError }
     val title = remember(steps.map { it.id }) { com.aura.agent.agent.StepSummary.title(steps.map { it.toolName.orEmpty() to it.toolArgs }) }
-    val added = remember(steps.map { it.id }) { steps.sumOf { st -> com.aura.agent.agent.StepView.diffs(st.toolName.orEmpty(), st.toolArgs).sumOf { it.added } } }
+    val (added, removed) = remember(steps.map { it.id }) {
+        val d = steps.flatMap { st -> com.aura.agent.agent.StepView.diffs(st.toolName.orEmpty(), st.toolArgs) }
+        d.sumOf { it.added } to d.sumOf { it.removed }
+    }
     // the mark of what the run did most: commands win, else the commonest kind (a web search shows the search mark)
     val mark = remember(steps.map { it.id }) {
         val marks = steps.map { com.aura.agent.agent.StepView.mark(it.toolName.orEmpty()) }
@@ -928,6 +936,7 @@ private fun ToolGroup(steps: List<MessageEntity>, onOpen: () -> Unit) {
         Spacer(Modifier.width(10.dp))
         Text(title, color = A.dim, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).testTag("step-group-title"))
         if (added > 0) Text("  +$added", color = if (A.dark) androidx.compose.ui.graphics.Color(0xFF8FD69A) else androidx.compose.ui.graphics.Color(0xFF2F7A35), fontSize = 14.sp, maxLines = 1)
+        if (removed > 0) Text(" -$removed", color = A.danger, fontSize = 14.sp, maxLines = 1)
         if (failed > 0) Text("  ·  $failed failed", color = A.danger, fontSize = 13.sp, maxLines = 1)
         Spacer(Modifier.width(6.dp))
         AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 16.dp)

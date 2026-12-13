@@ -19,8 +19,11 @@ class TaskGone : Exception("the sandbox does not know this task (it probably res
 class AgentPoll(val events: List<JsonObject>, val done: Boolean, val next: Int, val live: String = "", val unread: List<String> = emptyList(),
                 val asks: List<RelayAsk> = emptyList())
 
-/** a model call the sandbox could not make itself (it cannot reach the provider) and waits for the phone to make: [url] is the provider's */
-data class RelayAsk(val id: String, val url: String)
+/**
+ * Something a sandbox task waits for this phone to do: a model call it cannot make itself (it cannot reach the provider; [url] is the
+ * provider's), or ([kind] "tool") a tool the app runs, such as the 3D studio's ([name], [args], [call] = the step's call id).
+ */
+data class RelayAsk(val id: String, val url: String, val kind: String = "model", val name: String = "", val args: JsonObject? = null, val call: String = "")
 
 /** A command the agent left running on the sandbox (a dev server, a watcher, a long build). [tail] = its last lines, secrets hidden. */
 data class BgJob(val id: String, val cmd: String, val running: Boolean, val exit: Int?, val started: Long, val ended: Long, val tail: String) {
@@ -201,7 +204,8 @@ class CloudClient(
                 (o["asks"] as? JsonArray).orEmpty().mapNotNull { a ->
                     val j = a as? JsonObject ?: return@mapNotNull null
                     val id = j["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
-                    RelayAsk(id, j["url"]?.jsonPrimitive?.contentOrNull.orEmpty())
+                    RelayAsk(id, j["url"]?.jsonPrimitive?.contentOrNull.orEmpty(), j["kind"]?.jsonPrimitive?.contentOrNull ?: "model",
+                        j["name"]?.jsonPrimitive?.contentOrNull.orEmpty(), j["args"] as? JsonObject, j["call"]?.jsonPrimitive?.contentOrNull.orEmpty())
                 })
         }
     }
@@ -218,10 +222,11 @@ class CloudClient(
     }
 
     /** the provider's answer (status and body as it came) or why the phone could not get one */
-    suspend fun llmAnswer(task: String, id: String, code: Int, text: String?, error: String?): Boolean =
+    suspend fun llmAnswer(task: String, id: String, code: Int, text: String?, error: String?, err: Boolean = false): Boolean =
         json("/agent/llm_answer", buildJsonObject {
             put("task", task); put("id", id); put("code", code)
             text?.let { put("text", it) }; error?.let { put("error", it) }
+            if (err) put("err", true)
         }, 120).jsonObject["ok"]?.jsonPrimitive?.booleanOrNull == true
 
     /** The background jobs the agent started in this chat (dev servers, long builds): running or recently finished. Empty on an older server. */

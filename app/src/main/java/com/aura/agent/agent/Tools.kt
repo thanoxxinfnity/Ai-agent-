@@ -190,6 +190,10 @@ object Tools {
         if (name in ToolsSchedule.NAMES) return if (ctx.readOnly) "ERROR: workers cannot schedule wake-ups." else ToolsSchedule.run(ctx, name, a)
         if (name in ToolsVault.NAMES) return ToolsVault.run(ctx, name, a)
         if (name in ToolsFiles.NAMES) return ToolsFiles.run(ctx, name, a)
+        if (name in StudioHub.NAMES) {
+            if (ctx.readOnly && name != "studio_send_file") return "ERROR: workers cannot run tools on the 3D studio."
+            return ctx.app.studio.run(name, a, ctx.emit) { ctx.produced += it }.first
+        }
         if (name in LocalTools.NAMES) return LocalTools.run(ctx, name, a)
         if (ctx.app.mcp.owns(name)) return ctx.app.mcp.call(ctx, name, a)
         if (name in CLOUD_TOOLS) return runCloud(name, a, ctx)

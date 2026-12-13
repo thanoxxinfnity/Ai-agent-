@@ -122,3 +122,36 @@ class SandboxLookShot : UiBase() {
         sandbox.shutdown()
     }
 }
+
+/** Window mode: the five commands of a sandbox task read as one line (build/chat-window-steps.png). */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class WindowStepsShot : UiBase() {
+    /** a sandbox task stores an empty turn with the tool call before every step: the five commands still read as one line */
+    @Test fun sandbox_commands_fold_into_one_line() {
+        rule.mainClock.autoAdvance = false
+        fun settle() { repeat(20) { rule.mainClock.advanceTimeBy(100); org.robolectric.shadows.ShadowLooper.idleMainLooper() } }
+        settle()
+        rule.onNodeWithText("Skip for now").performClick(); settle()
+        val app = rule.activity.application as App
+        val dao = app.db.dao(); val id = Ids.id(); var t = Ids.now()
+        runBlocking {
+            dao.upsertChat(ChatEntity(id, "Isle of beasts", t, t, titled = true))
+            dao.upsertMessage(MessageEntity(Ids.id(), id, "user", "continue", ++t))
+            for ((i, c) in listOf("cd ~/aura-work/isle-of-beasts && git status", "cd ~/aura-work/isle-of-beasts/app && ./gradlew assembleDebug",
+                    "cd ~/aura-work/isle-of-beasts/app && ls build/outputs/apk", "cd ~/aura-work/isle-of-beasts && git add -A && git commit -m build",
+                    "cd ~/aura-work/isle-of-beasts/app && ./gradlew test").withIndex()) {
+                dao.upsertMessage(MessageEntity("w-t-$i", id, "assistant", "", ++t, toolCalls = "[{\"id\":\"c$i\",\"name\":\"bash\",\"args\":\"{}\"}]"))
+                dao.upsertMessage(MessageEntity("w-t-$i-r", id, "tool", "ok\n[exit 0]", ++t, toolCallId = "c$i", toolName = "bash", toolArgs = """{"command":"$c"}"""))
+            }
+            dao.upsertMessage(MessageEntity(Ids.id(), id, "assistant", "The game builds and its tests pass.", ++t))
+        }
+        rule.runOnUiThread { vm().openChat(id) }
+        settle(); Thread.sleep(500); settle()
+        screenAll("build/chat-window-steps.png")
+        assertTrue(rule.onRoot(useUnmergedTree = true).printToString(), rule.onAllNodesWithText("Ran 5 commands", substring = true).fetchSemanticsNodes().isNotEmpty())
+        org.junit.Assert.assertEquals(1, rule.onAllNodesWithTag("step-group").fetchSemanticsNodes().size)
+        screenAll("build/chat-window-steps.png")
+    }
+}

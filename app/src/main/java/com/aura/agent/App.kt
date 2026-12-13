@@ -31,6 +31,8 @@ class App : Application() {
     /** answers made in the user's Cloud Agent Gateway while the phone is offline or closed */
     val cloud: com.aura.agent.agent.CloudTasks by lazy { com.aura.agent.agent.CloudTasks(this) }
     val window: com.aura.agent.agent.SandboxWindow by lazy { com.aura.agent.agent.SandboxWindow(this) }
+    /** the 3D studio: headless Blender and Godot on the user's own machine */
+    val studio: com.aura.agent.agent.StudioHub by lazy { com.aura.agent.agent.StudioHub(this) }
     /** the user's sandboxes when there is more than one: which chat works where, and the question "which sandbox?" */
     val sandboxes: com.aura.agent.agent.SandboxPool by lazy { com.aura.agent.agent.SandboxPool(this) }
     lateinit var supabase: Supabase
@@ -45,6 +47,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         com.aura.agent.net.CloudClient.bundledScript = { runCatching { assets.open("cloud/exec_server.py").bufferedReader().readText() }.getOrNull() }
+        com.aura.agent.agent.StudioHub.SETUP_SCRIPT = { runCatching { assets.open("cloud/studio_setup.sh").bufferedReader().readText() }.getOrNull() }
         com.aura.agent.net.TermBridges.relayScript = { runCatching { assets.open("cloud/aura_relay.py").bufferedReader().readText() }.getOrNull() }
         com.aura.agent.net.Gateway.bundledScript = { runCatching { assets.open("cloud/aura_gateway.js").bufferedReader().readText() }.getOrNull() }
         val prev = Thread.getDefaultUncaughtExceptionHandler()

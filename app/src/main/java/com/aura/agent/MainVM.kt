@@ -153,6 +153,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
 
     /** the user's sandboxes: the question "which sandbox?" when more than one is connected */
     val sandboxes get() = a.sandboxes
+    val studio get() = a.studio
     val scheduled get() = a.extras.scheduled
     fun cancelScheduled(checkId: String) = a.extras.removeScheduled(checkId)
 

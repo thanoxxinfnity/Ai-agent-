@@ -116,6 +116,8 @@ class Extras(ctx: Context) {
         const val POLLINATIONS = "pollinations"
         /** the id of the first sandbox (the one in the older single fields) */
         const val MAIN_SANDBOX = "main"
+        /** the 3D studio machine (Settings > Headless Blender & Godot Studio) */
+        const val STUDIO = "studio"
         const val MAX_SANDBOXES = 10
     }
     private val prefs: SharedPreferences = try {
@@ -295,6 +297,29 @@ class Extras(ctx: Context) {
         _sandboxUser.value = user.trim(); _sandboxPass.value = pass
         prefs.edit().putString("sandboxUser", _sandboxUser.value).putString("sandboxPass", _sandboxPass.value).apply()
     }
+
+    // ---- the 3D studio: a machine with headless Blender and Godot; the login is optional (HTTP Basic), stored encrypted like the rest ----
+    private val _studioUrl = MutableStateFlow(prefs.getString("studioUrl", "") ?: "")
+    val studioUrl: StateFlow<String> = _studioUrl.asStateFlow()
+    private val _studioUser = MutableStateFlow(prefs.getString("studioUser", "") ?: "")
+    val studioUser: StateFlow<String> = _studioUser.asStateFlow()
+    private val _studioPass = MutableStateFlow(prefs.getString("studioPass", "") ?: "")
+    val studioPass: StateFlow<String> = _studioPass.asStateFlow()
+    /** a blank password keeps the saved one (it is never shown again); no username means no login */
+    fun setStudio(url: String, user: String, pass: String) {
+        _studioUrl.value = url.trim().trimEnd('/'); _studioUser.value = user.trim()
+        _studioPass.value = if (_studioUser.value.isBlank()) "" else pass.ifEmpty { _studioPass.value }
+        prefs.edit().putString("studioUrl", _studioUrl.value).putString("studioUser", _studioUser.value).putString("studioPass", _studioPass.value).apply()
+    }
+    /** safe mode: Blender and Godot never run at the same time on the studio (an 8 GB machine stays safe); on by default */
+    private val _studioSafe = MutableStateFlow(prefs.getBoolean("studioSafe", true))
+    val studioSafe: StateFlow<Boolean> = _studioSafe.asStateFlow()
+    fun setStudioSafe(on: Boolean) { _studioSafe.value = on; prefs.edit().putBoolean("studioSafe", on).apply() }
+    /** the auto-setup adds the APK export kit (Java, Android SDK, Godot's templates) after Blender and Godot */
+    private val _studioApk = MutableStateFlow(prefs.getBoolean("studioApk", true))
+    val studioApk: StateFlow<Boolean> = _studioApk.asStateFlow()
+    fun setStudioApk(on: Boolean) { _studioApk.value = on; prefs.edit().putBoolean("studioApk", on).apply() }
+    fun studio(): SandboxConn? = _studioUrl.value.trim().takeIf { it.isNotBlank() }?.let { SandboxConn(STUDIO, "3D Studio", it, _studioUser.value, _studioPass.value) }
 
     // ---- image generators ----
     private val _images = MutableStateFlow(runCatching { AppJson.decodeFromString<List<ImageEndpoint>>(prefs.getString("imageEndpoints", "[]") ?: "[]") }.getOrDefault(emptyList()))

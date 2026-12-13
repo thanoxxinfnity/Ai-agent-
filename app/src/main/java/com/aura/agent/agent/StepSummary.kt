@@ -15,7 +15,7 @@ object StepSummary {
     }
 
     private fun kind(name: String): Kind = when {
-        name in setOf("cloud_exec", "termux_run", "bash", "exec", "verify_project", "run_command", "shell") -> Kind.RUN
+        name in setOf("cloud_exec", "termux_run", "bash", "exec", "verify_project", "run_command", "shell", "studio_shell", "studio_blender", "studio_godot") -> Kind.RUN
         name in setOf("github_read_file", "read_lines", "folder_read", "cloud_download", "read_file", "read_panel", "github_list_files", "folder_list", "list_dir") -> Kind.READ
         name in setOf("edit_file_diff", "cloud_edit_file", "folder_write", "folder_edit", "github_write_files", "write_file", "edit_file",
             "attachment_to_cloud", "attachment_to_repo", "cloud_upload", "push_folder_to_repo", "update_panel", "create_panel") -> Kind.EDIT

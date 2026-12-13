@@ -491,7 +491,7 @@ class AgentRunner(private val app: App) {
         var tStart = 0L; var tEnd = 0L; var lastThinkEmit = 0L
         val streamed = try {
             LlmRouter.stream(
-                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), store.thinkMode.value, memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId), Teams.active(app)), llm, Tools.defs + app.mcp.defs() + Teams.defs(app),
+                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), store.thinkMode.value, memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId), Teams.active(app)), llm, Tools.defs + app.mcp.defs() + Teams.defs(app) + app.studio.defs(),
                 LlmRouter.Hooks(
                     onSwitch = { msg -> dao.upsertMessage(MessageEntity(Ids.id(), chatId, "switch", msg, placeholder.createdAt - 1)) },
                     onWait = { sec -> status.value = "Rate limited, retrying in ${sec}s" },
@@ -521,7 +521,7 @@ class AgentRunner(private val app: App) {
             throw e
         }
         // a model without tool support wrote the call as text ({"tool":"read_lines",...}): run it as a real call instead of stopping on the JSON
-        val known = (Tools.defs.map { it.name } + app.mcp.defs().map { it.name } + Teams.defs(app).map { it.name }).toSet()
+        val known = (Tools.defs.map { it.name } + app.mcp.defs().map { it.name } + Teams.defs(app).map { it.name } + app.studio.defs().map { it.name }).toSet()
         val recovered = if (streamed.isEmpty()) Persist.textCalls(sb.toString(), known) else null
         val calls = recovered ?: streamed
         // a closing think tag with no opening one (the reasoning began in an earlier step) moves what came before it into the reasoning
@@ -570,7 +570,7 @@ class AgentRunner(private val app: App) {
         val notes = projectNotes(repos)
         val session = sessionNotes(chatId)
         val full = systemPrompt(repos, store.thinkMode.value, memory, app.extras.longAnswers.value, notes + session, app.extras.planOn(chatId), Teams.active(app))
-        val tools = (Tools.defs + app.mcp.defs() + Teams.defs(app)).sumOf { it.name.length + it.description.length + it.params.toString().length }
+        val tools = (Tools.defs + app.mcp.defs() + Teams.defs(app) + app.studio.defs()).sumOf { it.name.length + it.description.length + it.params.toString().length }
         val live = dao.messagesOnce(chatId).filter { !it.compacted && it.role != "switch" }
         fun t(n: Int) = Tokens.estimate(n)
         val extra = memory.length + notes.length + session.length
