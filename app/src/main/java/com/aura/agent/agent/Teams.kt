@@ -133,13 +133,22 @@ object Teams {
     /** The model of the team in use when its lead has one: the chat runs on it while the team is selected. */
     fun leadModel(app: App): Pair<Provider, String>? = leadOf(active(app), app.store)
 
+    /** True when the user gave this member a role or instructions of their own; otherwise the lead gives it a role with each task. */
+    @Suppress("UNUSED_PARAMETER")
+    fun fixedRole(team: AiTeam, m: TeamMember): Boolean = m.role.isNotBlank() || m.instructions.isNotBlank()
+
+    /** Members the lead gives a role to with each task. */
+    fun flexible(team: AiTeam): List<TeamMember> = if (team.id == AUTO) emptyList() else team.members.filterNot { fixedRole(team, it) }
+
     private fun oneLine(s: String, max: Int) = s.replace(Regex("\\s+"), " ").trim().let { if (it.length > max) it.take(max - 3) + "..." else it }
 
     /** Who is on the team and what each one does: every member and the lead see the same list. */
     fun roster(team: AiTeam, store: Store): String = team.members.joinToString("\n") { m ->
-        val role = m.role.takeIf { it.isNotBlank() && !it.equals(m.name, true) }?.let { " ($it)" }.orEmpty()
-        "- ${m.name}$role: " + oneLine(m.instructions.ifBlank { m.role.ifBlank { "general help" } }, 300) +
-            " [model: ${modelLabel(m, store)}; " + (if (m.canChange) "can change files and run commands" else "reads and researches only") + "]"
+        val what = if (fixedRole(team, m) || team.id == AUTO) {
+            val role = m.role.takeIf { it.isNotBlank() && !it.equals(m.name, true) }?.let { " ($it)" }.orEmpty()
+            "$role: " + oneLine(m.instructions.ifBlank { m.role.ifBlank { "general help" } }, 300)
+        } else ": no fixed role, the lead gives one with each task"
+        "- ${m.name}$what [model: ${modelLabel(m, store)}; " + (if (m.canChange) "can change files and run commands" else "reads and researches only") + "]"
     }
 
     /** What the lead is told about its team, at the end of its instructions. */
@@ -148,6 +157,19 @@ object Teams {
         if (team.goal.isNotBlank()) append(" (its purpose: ${oneLine(team.goal, 300)})")
         append(". The members, and what each one does:\n").append(roster(team, store))
         if (team.leadNote.isNotBlank()) append("\n\nHow the user wants you to lead: ").append(team.leadNote.trim().take(2000))
+        if (team.leadAssigns) {
+            append("\n\nThe user wants you to run the work through this team: for every task that is more than a quick question or a small fix, ")
+            append("make a short plan and give every member a part that fits them (their role and their model), then check and combine what they report.")
+        }
+        val free = flexible(team)
+        if (free.isNotEmpty()) {
+            append("\n\nYou decide who does what: ")
+            append(if (free.size == team.members.size) "the user left the roles to you. " else "${free.joinToString { it.name }} have no fixed role. ")
+            append("For a big task, give each of them the role that fits the work, their model and whether they can change things ")
+            append("(for example a planner, a coder, a tester, a researcher or a reviewer), and put it as \"role\" in each $TOOL assignment, ")
+            append("with the member's name exactly as listed. Keep a member's role while the task lasts unless the work changes, ")
+            append("and say the roles to the user in one short line before you start.")
+        }
         append("\n\nHow to lead it: for a big or many-sided task, first make a short plan, then hand each member the part that fits their role with ")
         append("$TOOL. Do quick questions and small fixes yourself; do not call the team for them. ")
         append("Assignments in one $TOOL call run at the same time (members who change things take turns); when one part needs another's result, ")
@@ -159,10 +181,13 @@ object Teams {
     }
 
     /** A member's own instructions: who they are, the whole team, and to do only their part. */
-    fun memberPrompt(team: AiTeam, m: TeamMember, store: Store, repo: String = "", writes: Boolean = m.canChange): String = buildString {
+    fun memberPrompt(team: AiTeam, m: TeamMember, store: Store, repo: String = "", writes: Boolean = m.canChange, given: String = ""): String = buildString {
         append("You are ${m.name}, a member of the AI team \"${team.name}\". The lead (the main assistant, on ${leadLabel(team, store)}) plans the work and gives each member a part. ")
-        if (m.role.isNotBlank()) append("Your role: ${oneLine(m.role, 100)}. ")
-        if (m.instructions.isNotBlank()) append("\nYour instructions: ${m.instructions.trim().take(2000)}\n")
+        if (fixedRole(team, m) || team.id == AUTO) {
+            if (m.role.isNotBlank()) append("Your role: ${oneLine(m.role, 100)}. ")
+            if (m.instructions.isNotBlank()) append("\nYour instructions: ${m.instructions.trim().take(2000)}\n")
+        } else if (given.isNotBlank()) append("Your role for this task, given by the lead: ${oneLine(given, 100)}. Work the way that role does. ")
+        else append("The lead gives you your role with each task; it is in the task. ")
         append("\nThe whole team, so you know who does what:\n").append(roster(team, store))
         append("\n\nDo only your part. When something belongs to another member's role, do not do it: say in your report what they should do. ")
         append(if (writes) "You may change files and run commands with your tools, but only what your task needs. " else "You can read and research only; you cannot change anything. ")
@@ -185,7 +210,7 @@ object Teams {
                         putJsonObject("properties") {
                             putJsonObject("member") { put("type", "string"); put("description", "The member's name from YOUR TEAM") }
                             putJsonObject("task") { put("type", "string"); put("description", "Everything the member needs: goal, repository or folder, files, what to report") }
-                            putJsonObject("role") { put("type", "string"); put("description", "Auto team only: the role of a new specialist") }
+                            putJsonObject("role") { put("type", "string"); put("description", "The member's role for this task when the lead decides the roles; in the Auto team, also the role of a new specialist") }
                         }
                         putJsonArray("required") { add("member"); add("task") }
                     }
@@ -211,7 +236,8 @@ object Teams {
         val all = team.members + extra
         all.firstOrNull { it.name.equals(a.member, true) }?.let { return it }
         all.firstOrNull { it.name.contains(a.member, true) || a.member.contains(it.name, true) }?.let { return it }
-        if (team.id != AUTO || a.role.isBlank()) return null   // a specialist needs a role: a misspelled name is not one
+        if (team.id != AUTO) return null
+        if (a.role.isBlank()) return null   // a specialist needs a role: a misspelled name is not one
         val pick = strongest(store, 3 + extra.size + 1).lastOrNull() ?: strongest(store, 1).firstOrNull()
         return TeamMember("auto-" + Ids.id(), a.member.take(40), a.role.ifBlank { a.member }.take(80), "A specialist the lead added for one task.",
             pick?.first?.id.orEmpty(), pick?.second.orEmpty(), false).also { extra += it }
@@ -251,8 +277,9 @@ object Teams {
         putJsonArray("members") {
             for (m in team.members) add(buildJsonObject {
                 put("name", m.name)
-                put("role", m.role)
+                put("role", if (fixedRole(team, m) || team.id == AUTO) m.role else "")
                 put("can_change", m.canChange)
+                if (!fixedRole(team, m) && team.id != AUTO) put("flex", true)   // the sandbox adds the role the lead gives with each task
                 put("system", memberPrompt(team, m, store, repo) + note)
                 // a member's own model goes along only when the sandbox can call it (an OpenAI-style provider); else it uses the lead's
                 val own = (modelOf(m, store) ?: leadOf(team, store))?.let { (p, model) -> Llm.windowSpec(p, model) }
@@ -279,7 +306,9 @@ class TeamWork(private val app: App) {
         val todo = list.take(Teams.MAX_ASSIGNMENTS)
         val extra = ArrayList<TeamMember>()
         val members = todo.map { Teams.memberFor(team, it, app.store, extra) }
-        val who = todo.mapIndexed { i, a -> members[i]?.let { m -> m.name + " (" + Teams.modelLabel(m, app.store) + ")" } ?: a.member }
+        // a member without a fixed role works in the role the lead gave for this task
+        fun given(i: Int) = members[i]?.takeIf { !Teams.fixedRole(team, it) && team.id != Teams.AUTO }?.let { todo[i].role }.orEmpty()
+        val who = todo.mapIndexed { i, a -> members[i]?.let { m -> m.name + (given(i).takeIf { it.isNotBlank() }?.let { " as ${it.take(60)}" } ?: "") + " (" + Teams.modelLabel(m, app.store) + ")" } ?: a.member }
         val gate = Semaphore(maxParallel)
         val writer = Mutex()
         val results = todo.mapIndexed { i, a ->
@@ -291,7 +320,7 @@ class TeamWork(private val app: App) {
                     val limit = if (writes) Teams.WRITER_TIMEOUT_MS else Teams.READER_TIMEOUT_MS
                     return try {
                         parent.emit("${m.name} started: ${a.task.take(100)}\n")
-                        val text = kotlinx.coroutines.withTimeout(limit) { runMember(team, m, a.task, parent, writes) }
+                        val text = kotlinx.coroutines.withTimeout(limit) { runMember(team, m, a.task, parent, writes, given(i)) }
                         parent.emit("${m.name} finished\n")
                         Swarm.Result(i, a.task, text, Swarm.Result.Status.OK)
                     } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
@@ -308,7 +337,7 @@ class TeamWork(private val app: App) {
         Teams.merge(team, results, who, skipped = list.size - todo.size)
     }
 
-    private suspend fun runMember(team: AiTeam, m: TeamMember, task: String, parent: ToolCtx, writes: Boolean): String {
+    private suspend fun runMember(team: AiTeam, m: TeamMember, task: String, parent: ToolCtx, writes: Boolean, given: String = ""): String {
         val ctx = if (writes) ToolCtx(
             app, parent.chatId, parent.turnId, parent.cloud, parent.outDir, parent.state, parent.emit,
             approve = parent.approve, askSecret = parent.askSecret, activeRepo = parent.activeRepo, extraRepos = parent.extraRepos, mode = parent.mode,
@@ -316,7 +345,7 @@ class TeamWork(private val app: App) {
         ) else ToolCtx(app, parent.chatId, parent.turnId, parent.cloud, parent.outDir, RunState(), readOnly = true, approve = { _, _ -> false }, activeRepo = parent.activeRepo, extraRepos = parent.extraRepos)
         val defs = if (writes) (Tools.defs + app.mcp.defs()).filter { it.name !in notForMembers }
             else Tools.defs.filter { it.name in ToolsPro.READ_ONLY || it.name in LocalTools.READ_ONLY }
-        val system = Teams.memberPrompt(team, m, app.store, parent.activeRepo, writes)
+        val system = Teams.memberPrompt(team, m, app.store, parent.activeRepo, writes, given)
         val pick = Teams.modelOf(m, app.store)
         val lead = Teams.leadOf(team, app.store)
         val msgs = arrayListOf(LlmMsg("user", task))

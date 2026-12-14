@@ -72,11 +72,13 @@ data class TeamMember(
 /**
  * An AI team the user built: the lead plans and hands each member the part of a big task that fits their role. The lead runs on
  * [leadModel] of [leadProviderId] when the user picked one (else on the chat's model), with the user's own [leadNote] for how to lead.
+ * With [leadAssigns] the lead gives every member their work on each task; a member's role is optional (one the user typed is kept,
+ * the others get theirs from the lead).
  */
 @Serializable
 data class AiTeam(
     val id: String, val name: String, val goal: String = "", val members: List<TeamMember> = emptyList(),
-    val leadProviderId: String = "", val leadModel: String = "", val leadNote: String = "",
+    val leadProviderId: String = "", val leadModel: String = "", val leadNote: String = "", val leadAssigns: Boolean = false,
 )
 
 /** What a chat has used: requests, tokens and the cost where the provider lists prices. */
@@ -143,10 +145,19 @@ class Extras(ctx: Context) {
     private val _activeTeam = MutableStateFlow(prefs.getString("activeTeam", "") ?: "")
     val activeTeam: StateFlow<String> = _activeTeam.asStateFlow()
     private fun saveTeams() { prefs.edit().putString("teams", AppJson.encodeToString(_teams.value)).apply() }
-    /** Adds or replaces a team (kept to 20 teams of up to 8 members, every member with a name). */
+    /** Adds or replaces a team (kept to 20 teams of up to 8 members). A member left without a name is called "Member 2" and so on. */
     @Synchronized fun saveTeam(t: AiTeam) {
-        val members = t.members.map { it.copy(name = it.name.trim().take(40), role = it.role.trim().take(80), instructions = it.instructions.trim().take(2000)) }
-            .filter { it.name.isNotBlank() }.distinctBy { it.name.lowercase() }.take(com.aura.agent.agent.Teams.MAX_MEMBERS)
+        val trimmed = t.members.map { it.copy(name = it.name.trim().take(40), role = it.role.trim().take(80), instructions = it.instructions.trim().take(2000)) }
+        val taken = trimmed.map { it.name.lowercase() }.filter { it.isNotBlank() }.toMutableSet()
+        val members = trimmed.mapIndexed { i, m ->
+            if (m.name.isNotBlank()) m
+            else {
+                var n = i + 1
+                while ("member $n" in taken) n++
+                taken += "member $n"
+                m.copy(name = "Member $n")
+            }
+        }.distinctBy { it.name.lowercase() }.take(com.aura.agent.agent.Teams.MAX_MEMBERS)
         val clean = t.copy(name = t.name.trim().take(40).ifBlank { "My team" }, goal = t.goal.trim().take(400), members = members, leadNote = t.leadNote.trim().take(2000))
         _teams.value = if (_teams.value.any { it.id == t.id }) _teams.value.map { if (it.id == t.id) clean else it } else (_teams.value + clean).takeLast(20)
         saveTeams()

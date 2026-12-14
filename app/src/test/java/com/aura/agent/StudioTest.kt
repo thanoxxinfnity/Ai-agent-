@@ -71,6 +71,13 @@ class StudioTest {
             // a failing script is an error the AI sees, with what it printed
             val (bad, badErr) = app.studio.run("studio_blender", buildJsonObject { put("script", "raise SystemExit('no mesh here')") })
             assertTrue(bad, badErr && "no mesh here" in bad)
+
+            // Godot exits with 0 after a script error: the tool says it failed all the same
+            val (broken, brokenErr) = app.studio.run("studio_godot", buildJsonObject { put("project", "mygame"); put("args", "--script res://broken.gd") })
+            assertTrue(broken, brokenErr && "Parse Error" in broken && StudioHub.SCRIPT_NOTE in broken)
+            // a tool script cannot keep Godot running until the timeout
+            val (tool, toolErr) = app.studio.run("studio_godot", buildJsonObject { put("project", "mygame"); put("args", "--script res://build.gd") })
+            assertFalse(tool, toolErr); assertTrue(tool, "--script res://build.gd --quit-after 10000" in tool)
         }
         // a studio that does not answer shows as disconnected, with the reason
         app.extras.setStudio("http://127.0.0.1:9", "", "")

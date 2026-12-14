@@ -30,6 +30,7 @@ class StudioRig(env: Map<String, String> = emptyMap()) {
         // an export first asks for the build tools this Godot wants, as the real one does, until sdkmanager has added them
         File(bin, "godot").apply {
             writeText("#!/usr/bin/env bash\nif [ \"\$*\" = \"--headless --version\" ]; then echo 4.8.stable.official.test\n" +
+                "elif [[ \"\$*\" == *broken.gd* ]]; then echo 'SCRIPT ERROR: Parse Error: Expected \":\" after \"if\" condition.'; echo '   at: GDScript::reload (res://broken.gd:4)'; exit 0\n" +
                 "elif [[ \"\$*\" == *--export-debug* ]] && [ ! -f \"\$HOME/aura-studio/android-sdk/installed\" ]; then printf '\\033[91mERROR: Cannot export project with preset \"Android\" due to configuration errors:\\nUnable to find Android SDK package '\"'\"'build-tools/36.1.0'\"'\"'.\\033[0m\\n'; exit 1\n" +
                 "else printf '\\033[92m[ DONE ]\\033[0m\\n'; echo \"godot ran: \$*\"; fi\n")
             setExecutable(true)

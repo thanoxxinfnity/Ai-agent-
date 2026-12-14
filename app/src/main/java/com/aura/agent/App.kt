@@ -48,6 +48,7 @@ class App : Application() {
         super.onCreate()
         com.aura.agent.net.CloudClient.bundledScript = { runCatching { assets.open("cloud/exec_server.py").bufferedReader().readText() }.getOrNull() }
         com.aura.agent.agent.StudioHub.SETUP_SCRIPT = { runCatching { assets.open("cloud/studio_setup.sh").bufferedReader().readText() }.getOrNull() }
+        com.aura.agent.data.StudioSkills.read = { id -> runCatching { assets.open("skills/$id.md").bufferedReader().readText() }.getOrNull() }
         com.aura.agent.net.TermBridges.relayScript = { runCatching { assets.open("cloud/aura_relay.py").bufferedReader().readText() }.getOrNull() }
         com.aura.agent.net.Gateway.bundledScript = { runCatching { assets.open("cloud/aura_gateway.js").bufferedReader().readText() }.getOrNull() }
         val prev = Thread.getDefaultUncaughtExceptionHandler()
@@ -62,6 +63,8 @@ class App : Application() {
         db = Room.databaseBuilder(this, AppDb::class.java, "aura.db").addMigrations(AppDb.MIGRATION_1_2, AppDb.MIGRATION_2_3, AppDb.MIGRATION_3_4, AppDb.MIGRATION_4_5, AppDb.MIGRATION_5_6).fallbackToDestructiveMigration().build()
         store = Store(this)
         extras = com.aura.agent.data.Extras(this)
+        // the Blender and Godot skills are offered only while a 3D studio is set in Settings
+        store.extraSkills = { if (extras.studio() != null) com.aura.agent.data.StudioSkills.ALL else emptyList() }
         mcp = com.aura.agent.agent.McpHub(extras)
         supabase = Supabase(store)
         com.aura.agent.net.Llm.onWireLearned = { id, wire -> store.setWire(id, wire) }

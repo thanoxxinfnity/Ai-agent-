@@ -55,21 +55,16 @@ internal fun markIcon(m: StepView.Mark) = when (m) {
     StepView.Mark.OTHER -> R.drawable.ic_bolt
 }
 
-/** The messages of the turn that [stepId] belongs to, as the Summary lists them: every step and every remark the AI wrote between them. */
-internal fun summaryItems(messages: List<MessageEntity>, stepId: String): List<MessageEntity> {
-    val at = messages.indexOfFirst { it.id == stepId }
-    if (at < 0) return emptyList()
-    var from = at
-    while (from > 0 && messages[from - 1].role != "user") from--
-    var to = at
-    while (to < messages.size - 1 && messages[to + 1].role != "user") to++
-    return messages.subList(from, to + 1).filter {
-        (it.role == "tool" && it.toolName != "suggest_actions") || (it.role == "assistant" && it.content.isNotBlank() && !it.isError)
-    }
-}
+/**
+ * The steps of the folded line that [stepId] opens, the same run the chat shows as "Ran 3 commands": the sheet lists only that run,
+ * not the whole turn or the whole chat. A step still running is part of its run here, so it shows with its spinner.
+ */
+internal fun summaryItems(messages: List<MessageEntity>, stepId: String): List<MessageEntity> =
+    ChatRow.build(messages, emptySet()).firstNotNullOfOrNull { r -> (r as? ChatRow.Steps)?.steps?.takeIf { s -> s.any { it.id == stepId } } }
+        ?: messages.filter { it.id == stepId && it.role == "tool" }
 
 /**
- * Everything the AI did for one message, a line down the left, a small box with a mark for each step
+ * One run of steps, a line down the left, a small box with a mark for each step
  * (a terminal for a command, a page for a file, a magnifier for a search), what the step did, and an arrow to open it. A file it
  * wrote shows its first lines in green with the number of lines added. Tap a step for its full output or the whole change.
  */
@@ -87,7 +82,8 @@ fun SummarySheet(items: List<MessageEntity>, live: Map<String, String>, onDismis
         val cur = items.firstOrNull { it.id == open }
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.94f)) {
             if (cur == null) {
-                SheetHeader("Summary", null, R.drawable.ic_close, onDismiss, "summary-close")
+                val title = remember(items.map { it.id }) { com.aura.agent.agent.StepSummary.title(items.filter { it.role == "tool" }.map { it.toolName.orEmpty() to it.toolArgs }) }
+                SheetHeader(title, null, R.drawable.ic_close, onDismiss, "summary-close")
                 LazyColumn(Modifier.fillMaxSize().testTag("summary-list"), contentPadding = PaddingValues(start = 16.dp, end = 12.dp, top = 6.dp, bottom = 28.dp)) {
                     itemsIndexed(items, key = { _, m -> m.id }) { i, m ->
                         TimelineRow(m, live[m.id], first = i == 0, last = i == items.lastIndex) { open = m.id }
@@ -106,7 +102,7 @@ private fun SheetHeader(title: String, sub: String?, icon: Int, onIcon: () -> Un
     Box(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp).heightIn(min = 56.dp)) {
         IconBtn(icon, onIcon, modifier = Modifier.align(Alignment.CenterStart).testTag(tag), size = 44.dp)
         Column(Modifier.align(Alignment.Center).padding(horizontal = 56.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(title, color = A.text, fontSize = 19.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center)
+            Text(title, color = A.text, fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, overflow = TextOverflow.Ellipsis, textAlign = TextAlign.Center, modifier = Modifier.testTag("$tag-title"))
             if (sub != null) Text(sub, color = A.dim, fontSize = 14.sp, maxLines = 1)
         }
     }

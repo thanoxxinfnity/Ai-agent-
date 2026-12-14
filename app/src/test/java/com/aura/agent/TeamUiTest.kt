@@ -22,8 +22,8 @@ class TeamUiTest : UiBase() {
         if (rule.onAllNodesWithText("Skip for now").fetchSemanticsNodes().isNotEmpty()) { rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle() }
         val app = rule.activity.application as App
         app.store.setTheme("dark")
-        app.extras.teams.value.forEach { app.extras.removeTeam(it.id) }
-        app.extras.setActiveTeam("")
+        // the screen's model may still hold the app of an earlier test in this class: clear the teams both see
+        for (ex in listOf(app.extras, vm().extras)) { ex.teams.value.forEach { ex.removeTeam(it.id) }; ex.setActiveTeam("") }
         app.store.upsertProvider(Provider("pt", "Test AI", "https://t.example/v1", "k", models = listOf("big-pro", "small-mini"), defaultModel = "big-pro"))
         app.store.select("pt", "big-pro")
         runBlocking {
@@ -113,6 +113,43 @@ class TeamUiTest : UiBase() {
         rule.onNodeWithTag("team-off").performClick(); rule.waitForIdle()
         assertEquals("", app.extras.activeTeam.value)
         assertTrue("no chip while the AI works alone", rule.onAllNodesWithTag("team-chip").fetchSemanticsNodes().isEmpty())
+        app.store.setTheme("system")
+    }
+
+    @Test fun a_quick_team_needs_only_members_and_the_lead_gives_the_roles() {
+        val app = open()
+        teamRow()
+        rule.onNodeWithTag("team-row").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("team-new").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("team-name").performTextInput("Quick team")
+        // a new team starts with the lead deciding: a member has only an optional name, a model and the change switch
+        rule.onNodeWithTag("team-editor").performScrollToNode(hasTestTag("lead-assigns"))
+        rule.onNodeWithTag("lead-assigns").assertIsOn()
+        assertTrue(text("Just add members. The lead gives every member their work on each task; a role you type is kept."))
+        // everything about a member is optional
+        rule.onNodeWithTag("team-editor").performScrollToNode(hasTestTag("member-what-0"))
+        assertTrue(text("Role (optional)") && text("Empty: the lead decides"))
+        repeat(2) {
+            rule.onNodeWithTag("team-editor").performScrollToNode(hasTestTag("member-add"))
+            rule.onNodeWithTag("member-add").performClick(); rule.waitForIdle()
+        }
+        rule.onNodeWithTag("team-editor").performScrollToNode(hasTestTag("member-head-2"))
+        assertTrue(text("Member 3 · role from the lead"))
+        screenAll("build/team-editor-quick.png")
+        // the user may still say who handles what: the third member gets a role, the others get theirs from the lead
+        rule.onNodeWithTag("team-editor").performScrollToNode(hasTestTag("member-role-2"))
+        rule.onNodeWithTag("member-role-2").performTextInput("Tester")
+        rule.onNodeWithTag("team-editor").performScrollToNode(hasTestTag("member-head-2"))
+        assertTrue(text("Member 3 · Tester"))
+        rule.onNodeWithTag("team-save").assertIsEnabled().performClick(); rule.waitForIdle()
+        val ex = vm().extras   // what the screen saved to
+        val t = ex.teams.value.single()
+        assertEquals("Quick team", t.name)
+        assertTrue(t.leadAssigns)
+        assertEquals(listOf("Member 1", "Member 2", "Member 3"), t.members.map { it.name })
+        assertEquals(listOf("", "", "Tester"), t.members.map { it.role })
+        assertTrue("members the lead places may build", t.members.all { it.canChange })
+        assertEquals(t.id, ex.activeTeam.value)
         app.store.setTheme("system")
     }
 }

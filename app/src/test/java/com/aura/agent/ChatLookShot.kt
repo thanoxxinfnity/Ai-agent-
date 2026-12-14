@@ -44,14 +44,18 @@ class ChatLookShot : UiBase() {
             bmp = android.graphics.Bitmap.createBitmap(v.width, v.height, android.graphics.Bitmap.Config.ARGB_8888).also { v.draw(android.graphics.Canvas(it)) }
         }
         java.io.File("build/chat-look.png").outputStream().use { bmp!!.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
-        // the line opens the Summary: every step of the turn on a timeline, the files with their diffs, the AI's words between
+        // the line opens its own steps on a timeline, the files with their diffs
         rule.onAllNodesWithText("Ran 3 commands", substring = true)[0].performClick(); settle(); Thread.sleep(300); settle()
         assertTrue("summary sheet", rule.onAllNodesWithTag("summary-sheet", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
         val titles = rule.onAllNodesWithTag("summary-step-title", useUnmergedTree = true).fetchSemanticsNodes()
             .mapNotNull { n -> n.config.getOrElseNullable(androidx.compose.ui.semantics.SemanticsProperties.Text) { null }?.joinToString("") }
         assertTrue(titles.toString(), "Ran ./gradlew build" in titles && "Edited Main.kt" in titles && "Created MainTest.kt" in titles)
         assertTrue("the diffs are shown", rule.onAllNodesWithTag("summary-diff", useUnmergedTree = true).fetchSemanticsNodes().size >= 2)
-        assertTrue("the AI's words sit between the steps", rule.onAllNodesWithTag("summary-text", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty())
+        // the sheet holds only the run that was tapped, titled like its line: not the later search, not the whole chat
+        org.junit.Assert.assertEquals(6, titles.size)
+        assertTrue(titles.toString(), titles.none { "kotlin 2.1" in it })
+        val head = rule.onNodeWithTag("summary-close-title", useUnmergedTree = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString("")
+        assertTrue(head, head.startsWith("Ran 3 commands"))
         screenAll("build/summary-sheet.png")
         // a step opens on its own page: the whole diff, and back
         rule.onAllNodesWithText("Created MainTest.kt", useUnmergedTree = true)[0].performClick(); settle(); Thread.sleep(300); settle()

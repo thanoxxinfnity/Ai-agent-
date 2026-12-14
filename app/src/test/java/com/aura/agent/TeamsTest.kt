@@ -211,4 +211,81 @@ class TeamsTest {
             app.extras.setActiveTeam("")
         } finally { server.shutdown() }
     }
+
+    @Test fun members_added_blank_get_their_roles_from_the_lead() {
+        reset()
+        val onLead = CopyOnWriteArrayList<String>()
+        val member1 = CopyOnWriteArrayList<String>()
+        val member2 = CopyOnWriteArrayList<String>()
+        var turns = 0
+        val server = MockWebServer()
+        fun text(t: String) = MockResponse().setHeader("Content-Type", "text/event-stream").setBody("data: {\"choices\":[{\"delta\":{\"content\":${org.json.JSONObject.quote(t)}}}]}\n\ndata: [DONE]\n\n")
+        fun tool(name: String, args: String) = MockResponse().setHeader("Content-Type", "text/event-stream").setBody(
+            "data: {\"choices\":[{\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"c${System.nanoTime()}\",\"function\":{\"name\":\"$name\",\"arguments\":${org.json.JSONObject.quote(args)}}}]}}]}\n\ndata: [DONE]\n\n")
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(r: RecordedRequest): MockResponse {
+                val body = r.body.readUtf8()
+                val sys = runCatching { Json.parseToJsonElement(body).jsonObject["messages"].toString() }.getOrDefault(body)
+                return when {
+                    sys.contains("You are Member 1") -> { member1 += sys; text("Member 1 report: the code is written") }
+                    sys.contains("You are Member 2") -> { member2 += sys; text("Member 2 report: all tests pass") }
+                    !body.contains("\"tools\"") -> text("Team title")
+                    else -> {
+                        onLead += sys
+                        if (turns++ == 0) tool("team_assign", "{\"assignments\":[{\"member\":\"Member 1\",\"role\":\"Coder\",\"task\":\"write MainActivity\"},{\"member\":\"Member 2\",\"role\":\"Tester\",\"task\":\"test it\"}]}")
+                        else text("Done by the team.")
+                    }
+                }
+            }
+        }
+        server.start()
+        try {
+            app.store.setSupabase("", "", false)
+            app.store.upsertProvider(Provider("chatp", "Chat", server.url("/v1").toString().trimEnd('/'), "k", models = listOf("chat-model"), defaultModel = "chat-model"))
+            app.store.select("chatp", "chat-model")
+            // the user only added two members: no names, no roles
+            app.extras.saveTeam(AiTeam("lb", "Quick team", "", listOf(TeamMember("m1", "", "", canChange = true), TeamMember("m2", "  ", "")), leadAssigns = true))
+            val saved = app.extras.teams.value.first { it.id == "lb" }
+            assertEquals("a member without a name is numbered", listOf("Member 1", "Member 2"), saved.members.map { it.name })
+            app.extras.setActiveTeam("lb")
+            val prompt = Teams.leadPrompt(saved, app.store)
+            assertTrue(prompt, prompt.contains("the user left the roles to you") && prompt.contains("Member 1: no fixed role"))
+            assertTrue("the lead hands work to every member", prompt.contains("give every member a part that fits them"))
+            val chat = Ids.id()
+            runBlocking {
+                app.db.dao().upsertChat(ChatEntity(chat, "New chat", Ids.now(), Ids.now()))
+                app.db.dao().upsertMessage(MessageEntity(Ids.id(), chat, "user", "build me an app", Ids.now()))
+            }
+            app.runner.start(chat)
+            val end = System.currentTimeMillis() + 40_000
+            while (System.currentTimeMillis() < end && app.runner.active.value.isNotEmpty()) Thread.sleep(30)
+            Thread.sleep(300)
+            val msgs = runBlocking { app.db.dao().messagesOnce(chat) }
+            assertEquals("Done by the team.", msgs.last { it.role == "assistant" }.content)
+            assertTrue("Member 1 works as the coder the lead made it: $member1", member1.single().contains("Your role for this task, given by the lead: Coder"))
+            assertTrue("Member 2 works as the tester: $member2", member2.single().contains("Your role for this task, given by the lead: Tester"))
+            val report = msgs.first { it.role == "tool" && it.toolName == Teams.TOOL }.content
+            assertTrue(report, report.contains("Member 1 as Coder") && report.contains("Member 2 as Tester") && report.contains("all tests pass"))
+            assertTrue("the lead saw the report", onLead.last().contains("Member 2 as Tester"))
+            app.extras.setActiveTeam("")
+        } finally { server.shutdown() }
+    }
+
+    @Test fun a_role_the_user_typed_stays_and_the_lead_decides_the_rest() {
+        reset()
+        val typed = AiTeam("rt", "Typed", "", listOf(TeamMember("1", "Coder", "Developer", "Writes the code."), TeamMember("2", "Helper", "")))
+        val r = Teams.roster(typed, app.store)
+        assertTrue(r, r.contains("Coder (Developer): Writes the code.") && r.contains("Helper: no fixed role"))
+        assertEquals("only the member without a role is the lead's to place", listOf("Helper"), Teams.flexible(typed).map { it.name })
+        assertTrue(Teams.leadPrompt(typed, app.store).contains("Helper have no fixed role"))
+        assertFalse("without the switch the lead is not told to use everyone", Teams.leadPrompt(typed, app.store).contains("give every member a part"))
+        val byLead = typed.copy(leadAssigns = true)
+        assertTrue(Teams.leadPrompt(byLead, app.store).contains("give every member a part"))
+        assertEquals("a role the user typed is kept while the lead hands out the work", listOf("Helper"), Teams.flexible(byLead).map { it.name })
+        assertTrue(Teams.memberPrompt(byLead, byLead.members[0], app.store).contains("Your role: Developer"))
+        assertTrue(Teams.memberPrompt(byLead, byLead.members[1], app.store, given = "Reviewer").contains("given by the lead: Reviewer"))
+        assertTrue(Teams.memberPrompt(byLead, byLead.members[1], app.store).contains("The lead gives you your role with each task"))
+        val w = Teams.forWindow(byLead, app.store).toString()
+        assertTrue(w, w.contains("\"flex\":true") && w.contains("\"role\":\"Developer\""))
+    }
 }

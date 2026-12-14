@@ -131,7 +131,7 @@ class StudioHub(private val app: App) {
                     if (args.isBlank()) return "ERROR: args required, for example: --path ~/aura-studio/projects/mygame --export-debug \"Android\" ~/aura-studio/out/mygame.apk" to true
                     val project = s("project").replace(Regex("[^A-Za-z0-9._-]"), "")
                     val path = if (project.isNotBlank() && "--path" !in args) " --path \"\$S/projects/$project\"" else ""
-                    val cmd = PRE + locked("godot --headless$path $args") + " 2>&1"
+                    val cmd = PRE + locked("godot --headless$path ${guard(args)}") + " 2>&1"
                     var r = c.execStream(cmd, timeout, null, emptyMap()) { emit(it) }
                     // each Godot version wants its own Android build tools: what it asks for is added once, then the export runs again
                     val missing = sdkPackages(r.stdout + r.stderr)
@@ -141,7 +141,10 @@ class StudioHub(private val app: App) {
                             missing.joinToString(" ") { "'$it'" } + " 2>&1 | tail -5", 1800, null, emptyMap()) { emit(it) }
                         r = c.execStream(cmd, timeout, null, emptyMap()) { emit(it) }
                     }
-                    finish(c, r.exit, clean(r.stdout + r.stderr), s("output"), give)
+                    val out = clean(r.stdout + r.stderr)
+                    // Godot exits with 0 after a script error: the run did not do its job all the same
+                    if (r.exit == 0 && scriptErrors(out)) return "exit 0, but with script errors\n$out\n\n$SCRIPT_NOTE" to true
+                    finish(c, r.exit, out, s("output"), give)
                 }
                 "studio_shell" -> {
                     val cmd = (a["command"] as? JsonPrimitive)?.contentOrNull.orEmpty()
@@ -222,6 +225,18 @@ class StudioHub(private val app: App) {
             ).joinToString(" · ")
         }
 
+        /**
+         * A tool script that fails before its quit() leaves Godot running until the timeout: a --script run gets a frame limit of
+         * its own (a few seconds of headless frames), unless it is only a check or already has one.
+         */
+        fun guard(args: String): String =
+            if ("--script" in args && "--check-only" !in args && "--quit-after" !in args) args.replace(Regex("--script\\s+(\\S+)")) { "${it.value} --quit-after 10000" } else args
+
+        /** what Godot prints when a script did not compile or stopped with an error */
+        fun scriptErrors(out: String): Boolean = Regex("SCRIPT ERROR|SHADER ERROR|Parse Error:|Compile Error:|Failed to load script").containsMatchIn(out)
+
+        const val SCRIPT_NOTE = "NOTE: Godot printed script or shader errors (above), so this step did not work even though it exited with 0. Fix the file and line it names, then run it again."
+
         /** "Unable to find Android SDK package 'build-tools/36.1.0'" -> build-tools;36.1.0, the name sdkmanager takes */
         fun sdkPackages(out: String): Set<String> = Regex("Android SDK package '([A-Za-z0-9._/;-]+)'").findAll(out).map { it.groupValues[1].replace('/', ';') }.toSet()
 
@@ -242,7 +257,8 @@ class StudioHub(private val app: App) {
                 "Run a Blender Python script (bpy) headless on the user's 3D studio machine (Settings > Headless Blender & Godot Studio): model, sculpt, " +
                     "texture, render or convert, then export. Start from an empty scene with bpy.ops.wm.read_factory_settings(use_empty=True). Export a model with " +
                     "bpy.ops.export_scene.gltf(filepath='/home/.../aura-studio/out/name.glb', export_format='GLB') (use os.path.expanduser('~/aura-studio/out/name.glb')), " +
-                    "and pass that path as output so the user gets the file in the chat. Print what you made. The script runs with the folder ~/aura-studio/projects as current directory.",
+                    "and pass that path as output so the user gets the file in the chat. Print what you made. The script runs with the folder ~/aura-studio/projects as current directory. " +
+                    "Load the skill blender-models (use_skill) before your first Blender script in a chat.",
                 buildJsonObject {
                     put("type", "object")
                     putJsonObject("properties") {
@@ -260,7 +276,9 @@ class StudioHub(private val app: App) {
                     "the project needs an export_presets.cfg with a preset name=\"Android\" platform=\"Android\" whose options have gradle_build/use_gradle_build=false, " +
                     "architectures/arm64-v8a=true and package/unique_name=\"com.example.game\"; project.godot needs [rendering] textures/vram_compression/import_etc2_astc=true; " +
                     "run --import once before the first export; the studio's APK kit must be set up, and it signs with its debug key). Projects live in ~/aura-studio/projects/<name> " +
-                    "(write project.godot, .tscn scenes and .gd scripts there with studio_shell). Pass output to give the user a file it made (an .apk).",
+                    "(write project.godot, .tscn scenes and .gd scripts there with studio_shell). Pass output to give the user a file it made (an .apk). " +
+                    "Godot exits with 0 even after a script error: this tool reports such a run as an error. A --script run without --quit-after gets --quit-after 10000. " +
+                    "Load the skill godot-games (use_skill) before making or changing a game; godot-editor for tile maps, animation, particles, shaders, UI themes and screenshots; godot-ads for ads.",
                 buildJsonObject {
                     put("type", "object")
                     putJsonObject("properties") {

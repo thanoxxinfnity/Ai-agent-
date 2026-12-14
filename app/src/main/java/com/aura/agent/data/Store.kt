@@ -174,7 +174,9 @@ class Store(ctx: Context) {
     private val _skillsOff = MutableStateFlow(s("skillsOff").split(",").filter { it.isNotBlank() }.toSet())
     val skillsOff: StateFlow<Set<String>> = _skillsOff.asStateFlow()
 
-    fun allSkills(): List<Skill> = Skills.builtin + _userSkills.value
+    /** skills that come with a connection: the 3D studio's skills while a studio is set (the app fills this in) */
+    @Volatile var extraSkills: () -> List<Skill> = { emptyList() }
+    fun allSkills(): List<Skill> = Skills.builtin + extraSkills() + _userSkills.value
     fun enabledSkills(): List<Skill> = allSkills().filter { it.id !in _skillsOff.value }
     fun setSkillEnabled(id: String, on: Boolean) {
         _skillsOff.value = if (on) _skillsOff.value - id else _skillsOff.value + id

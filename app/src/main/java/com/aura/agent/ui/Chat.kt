@@ -425,7 +425,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
         }
     }
     selectText?.let { SelectTextDialog(it) { selectText = null } }
-    // the Summary sheet of one turn's work (opened from its folded steps)
+    // the sheet of one folded run of steps: only that run, titled the way the chat line reads
     var summaryStep by rememberSaveable { mutableStateOf<String?>(null) }
     summaryStep?.let { sid ->
         val items = remember(messages, sid) { summaryItems(messages, sid) }
@@ -911,7 +911,7 @@ internal sealed class ChatRow(val key: String) {
 
 /**
  * A run of finished steps as one quiet line, the way a coding assistant shows its work: a terminal mark, "Ran 3 commands, read 2 files"
- * (or what a single step did) and an arrow. Tap it for the Summary of the turn: every step with its output and the files it changed.
+ * (or what a single step did) and an arrow. Tap it for that run's steps, each with its output and the files it changed.
  */
 @Composable
 private fun ToolGroup(steps: List<MessageEntity>, onOpen: () -> Unit) {

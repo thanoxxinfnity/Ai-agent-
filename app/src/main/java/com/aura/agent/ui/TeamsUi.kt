@@ -104,7 +104,7 @@ fun TeamSheet(vm: MainVM, onDismiss: () -> Unit) {
                     Text("YOUR TEAMS", color = A.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, start = 4.dp))
                 }
                 if (teams.isEmpty()) item(key = "none") {
-                    Text("No teams yet. Make one with the roles you need, like a planner, a coder and a tester, each on the model you choose.",
+                    Text("No teams yet. Make one: just add members and let the lead give each one a role, or set the roles yourself, each on the model you choose.",
                         color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 4.dp))
                 }
                 items(teams, key = { it.id }) { t ->
@@ -113,7 +113,8 @@ fun TeamSheet(vm: MainVM, onDismiss: () -> Unit) {
                         onEdit = { isNew = false; editing = t }) { vm.extras.setActiveTeam(t.id); onDismiss() }
                 }
                 item(key = "new") {
-                    PillButton("Create a team", { isNew = true; editing = AiTeam(Ids.id(), "", "", listOf(TeamMember(Ids.id(), "", ""))) },
+                    // a new team starts simple: the lead decides who does what, the user only adds members
+                    PillButton("Create a team", { isNew = true; editing = AiTeam(Ids.id(), "", "", listOf(TeamMember(Ids.id(), "", "", canChange = true)), leadAssigns = true) },
                         Modifier.fillMaxWidth().padding(top = 6.dp, bottom = 20.dp).testTag("team-new"), primary = false, icon = R.drawable.ic_plus)
                 }
             }
@@ -166,7 +167,8 @@ private val EXAMPLES = listOf(
 /**
  * Make or change a team: its name and purpose, then who leads it (the lead's model and how it should lead) in a box of its own,
  * then the members who do the work, each with a name, role, instructions, model and whether they may change things. Members show
- * as short rows; tap one to change it. A new member opens on its own.
+ * as short rows; tap one to change it. A new member opens on its own. When the lead decides who does what, a member needs nothing
+ * typed: the lead gives each one a role with every task.
  */
 @Composable
 private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, onBack: () -> Unit, onSaved: (AiTeam) -> Unit, onDelete: () -> Unit) {
@@ -177,7 +179,8 @@ private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, on
     val list = androidx.compose.foundation.lazy.rememberLazyListState()
     val scope = rememberCoroutineScope()
     fun member(id: String, f: (TeamMember) -> TeamMember) { draft = draft.copy(members = draft.members.map { if (it.id == id) f(it) else it }) }
-    val ok = draft.name.isNotBlank() && draft.members.any { it.name.isNotBlank() }
+    val ok = draft.name.isNotBlank() && draft.members.isNotEmpty()   // a member left without a name is saved as "Member 2" and so on
+    val byLead = draft.leadAssigns
     // a member without a model of its own works on the lead's: say which one that is
     val leadModel = Teams.leadOf(draft, vm.store)?.second
     fun memberModel(m: TeamMember) = Teams.modelOf(m, vm.store)?.second ?: ("the lead's model" + (leadModel?.let { " ($it)" } ?: ""))
@@ -221,15 +224,24 @@ private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, on
                 if (modelFor == LEAD) ModelList(vm, draft.leadProviderId, draft.leadModel, "The chat's model", "The model picked for the chat leads") { pid, model ->
                     draft = draft.copy(leadProviderId = pid, leadModel = model); modelFor = null
                 }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("The lead decides who does what", color = A.text, fontSize = 14.sp)
+                        Text(if (byLead) "Just add members. The lead gives every member their work on each task; a role you type is kept." else "The lead calls the team when it needs it. Members left without a role get theirs from the lead.",
+                            color = A.dim, fontSize = 12.sp, lineHeight = 16.sp)
+                    }
+                    AuraSwitch(byLead, "lead-assigns") { v -> draft = draft.copy(leadAssigns = v) }
+                }
                 Field("How the lead works (optional)", draft.leadNote, { draft = draft.copy(leadNote = it.take(2000)) },
-                    placeholder = "Plan first, give the code to Coder and have Tester check every change.", singleLine = false, minLines = 2, tag = "lead-note")
+                    placeholder = if (byLead) "Plan first, have one member build and another test every change." else "Plan first, give the code to Coder and have Tester check every change.",
+                    singleLine = false, minLines = 2, tag = "lead-note")
             }
         }
 
         item(key = "mh") {
             Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 SectionHead("MEMBERS  ${draft.members.size}/${Teams.MAX_MEMBERS}", Modifier.weight(1f))
-                Text("They do the work the lead gives them", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp, end = 4.dp))
+                Text(if (byLead) "The lead gives each one a role" else "They do the work the lead gives them", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp, end = 4.dp))
             }
         }
         itemsIndexed(draft.members, key = { _, m -> m.id }) { i, m ->
@@ -243,7 +255,8 @@ private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, on
                     }
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(m.name.ifBlank { "Member ${i + 1}" } + (m.role.takeIf { it.isNotBlank() && !it.equals(m.name, true) }?.let { " · $it" } ?: ""),
+                        val role = if (m.role.isBlank() && m.instructions.isBlank()) " · role from the lead" else m.role.takeIf { it.isNotBlank() && !it.equals(m.name, true) }?.let { " · $it" } ?: ""
+                        Text(m.name.ifBlank { "Member ${i + 1}" } + role,
                             color = A.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(memberModel(m) + if (m.canChange) " · can make changes" else " · reads only", color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
@@ -251,9 +264,10 @@ private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, on
                     AIcon(R.drawable.ic_chevron_down, tint = A.dim, size = 14.dp, modifier = Modifier.padding(end = 8.dp).rotate(if (isOpen) 180f else 0f))
                 }
                 if (isOpen) Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Field("Name", m.name, { v -> member(m.id) { it.copy(name = v.take(40)) } }, placeholder = ex.first, tag = "member-name-$i")
-                    Field("Role", m.role, { v -> member(m.id) { it.copy(role = v.take(80)) } }, placeholder = ex.second, tag = "member-role-$i")
-                    Field("What they do", m.instructions, { v -> member(m.id) { it.copy(instructions = v.take(2000)) } }, placeholder = ex.third, singleLine = false, minLines = 2, tag = "member-what-$i")
+                    // everything is optional: what is left empty, the lead decides
+                    Field("Name (optional)", m.name, { v -> member(m.id) { it.copy(name = v.take(40)) } }, placeholder = if (byLead) "Member ${i + 1}" else ex.first, tag = "member-name-$i")
+                    Field("Role (optional)", m.role, { v -> member(m.id) { it.copy(role = v.take(80)) } }, placeholder = if (byLead) "Empty: the lead decides" else ex.second, tag = "member-role-$i")
+                    Field("What they do (optional)", m.instructions, { v -> member(m.id) { it.copy(instructions = v.take(2000)) } }, placeholder = if (byLead) "Empty: the lead gives the work" else ex.third, singleLine = false, minLines = 2, tag = "member-what-$i")
                     ModelRow(memberModel(m), modelFor == m.id, "member-model-$i") { modelFor = if (modelFor == m.id) null else m.id }
                     if (modelFor == m.id) ModelList(vm, m.providerId, m.model, "The lead's model", "Works on the same model as the lead") { pid, model -> member(m.id) { it.copy(providerId = pid, model = model) }; modelFor = null }
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -268,7 +282,7 @@ private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, on
         }
         item(key = "add") {
             PillButton("Add a member", {
-                val fresh = TeamMember(Ids.id(), "", "")
+                val fresh = TeamMember(Ids.id(), "", "", canChange = byLead)   // when the lead decides, a member may do any part, building included
                 draft = draft.copy(members = draft.members + fresh); open = fresh.id; modelFor = null
                 // the new member's card comes into view, open, with the others folded
                 scope.launch { list.animateScrollToItem(list.layoutInfo.totalItemsCount.coerceAtLeast(1) - 1) }

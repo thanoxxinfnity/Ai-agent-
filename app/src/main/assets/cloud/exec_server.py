@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "23"
+VERSION = "24"
 
 import base64, hmac, json, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1336,7 +1336,7 @@ TEAM_TOOL = _fn("team_assign", "Hand parts of the work to members of your AI tea
                 {"assignments": {"type": "array", "description": "Up to 6 assignments, one per member", "items": {"type": "object", "properties": {
                     "member": {"type": "string", "description": "The member's name from YOUR TEAM"},
                     "task": {"type": "string", "description": "Everything the member needs: goal, folder, files, what to report"},
-                    "role": {"type": "string", "description": "Auto team only: the role of a new specialist"}}, "required": ["member", "task"]}}},
+                    "role": {"type": "string", "description": "The member's role for this task when the lead decides the roles; in the Auto team, also the role of a new specialist"}}, "required": ["member", "task"]}}},
                 ["assignments"])
 
 SKILL_TOOL = _fn("use_skill", "Load the full instructions of one of the skills listed in the system prompt.", {"name": {"type": "string"}}, ["name"])
@@ -1473,7 +1473,7 @@ def _team_clean(t):
         if spec and (not str(spec.get("url", "")).startswith(("http://", "https://")) or not spec.get("model")):
             spec = None
         out.append({"name": str(m["name"]).strip()[:40], "role": str(m.get("role") or "")[:80], "can_change": bool(m.get("can_change")),
-                    "system": str(m["system"])[:12000], "spec": spec, "model": str(m.get("model") or "")[:80]})
+                    "system": str(m["system"])[:12000], "spec": spec, "model": str(m.get("model") or "")[:80], "flex": bool(m.get("flex"))})
     if not out:
         return None
     return {"name": str(t.get("name") or "Team")[:40], "members": out, "auto": bool(t.get("auto")),
@@ -1497,8 +1497,11 @@ def _team_member(team, name, role, extra):
     return m
 
 
-def _member_run(task, m, text):
+def _member_run(task, m, text, role=""):
     allowed = None if m["can_change"] else TEAM_READ_TOOLS
+    system = m["system"]
+    if m.get("flex") and role:   # no fixed role: the lead gave one with this task
+        system += "\n\nYour role for this task, given by the lead: %s. Work the way that role does." % " ".join(role.split())[:100]
     tools = [t for t in task["tools"] if t["function"]["name"] not in TEAM_NEVER and (allowed is None or t["function"]["name"] in allowed)]
     names = {t["function"]["name"] for t in tools}
     sub = _MemberTask(task, m["name"], tools)
@@ -1514,12 +1517,12 @@ def _member_run(task, m, text):
         if time.time() > deadline:
             return "%s was stopped after %d seconds. Last notes: %s" % (m["name"], limit, _split_think(last)[0].strip()[:2000])
         try:
-            resp = _llm_call(spec, m["system"], msgs, sub)
+            resp = _llm_call(spec, system, msgs, sub)
         except RuntimeError:
             if spec is task["spec"]:
                 raise
             spec = task["spec"]   # the member's own model is down: the lead's model takes over
-            resp = _llm_call(spec, m["system"], msgs, sub)
+            resp = _llm_call(spec, system, msgs, sub)
         msg = (resp.get("choices") or [{}])[0].get("message") or {}
         last, calls = msg.get("content") or "", msg.get("tool_calls") or []
         msgs.append(dict({"role": "assistant", "content": last}, **({"tool_calls": calls} if calls else {})))
@@ -1558,6 +1561,9 @@ def _team_assign(task, a):
     gate = threading.Semaphore(TEAM_PARALLEL)
     writer = threading.Lock()
 
+    def given(i):
+        return str(todo[i].get("role") or "").strip() if members[i] and members[i].get("flex") else ""
+
     def work(i):
         m = members[i]
         if m is None:
@@ -1567,10 +1573,10 @@ def _team_assign(task, a):
         try:
             if m["can_change"]:
                 with writer, gate:
-                    results[i] = (True, _member_run(task, m, str(todo[i]["task"])))
+                    results[i] = (True, _member_run(task, m, str(todo[i]["task"]), given(i)))
             else:
                 with gate:
-                    results[i] = (True, _member_run(task, m, str(todo[i]["task"])))
+                    results[i] = (True, _member_run(task, m, str(todo[i]["task"]), given(i)))
         except Cancelled:
             results[i] = (False, "Stopped.")
         except Exception as e:
@@ -1588,7 +1594,7 @@ def _team_assign(task, a):
          (", %d not started (the limit is %d per call)" % (len(items) - len(todo), TEAM_MAX) if len(items) > len(todo) else "") + "."]
     for i, x in enumerate(todo):
         m = members[i]
-        who = ("%s (%s)" % (m["name"], m.get("model") or "the lead's model")) if m else str(x["member"])
+        who = ("%s%s (%s)" % (m["name"], (" as " + given(i)[:60]) if given(i) else "", m.get("model") or "the lead's model")) if m else str(x["member"])
         ok, text = results[i] or (False, "(no answer)")
         b.append("\n### %s: %s%s\n%s" % (who, " ".join(str(x["task"]).split())[:80], "" if ok else " (failed)", text.strip()))
     failed = [members[i]["name"] if members[i] else str(todo[i]["member"]) for i in range(len(todo)) if not (results[i] and results[i][0])]

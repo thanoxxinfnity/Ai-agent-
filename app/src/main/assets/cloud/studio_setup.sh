@@ -76,11 +76,19 @@ godot_tag() {
   fetch -m 20 https://api.github.com/repos/godotengine/godot/releases/latest 2>/dev/null | grep -m1 '"tag_name"' | sed -E 's/.*"tag_name": *"([^"]+)".*/\1/' || true
 }
 
+# a virtual screen and software OpenGL, so the AI can take real pictures of a game (xvfb-run godot --rendering-driver opengl3 --write-movie)
+screenshots() {
+  command -v xvfb-run >/dev/null 2>&1 && return 0
+  can_apt || return 0
+  say "Godot: adding a virtual screen for game screenshots..."
+  apt_install xvfb xauth libgl1-mesa-dri libgl1 >/dev/null 2>&1 || say "(game screenshots are not available: xvfb could not be installed)"
+}
+
 install_godot() {
   local tag v asset dir
   tag="$(godot_tag)"; [ -z "$tag" ] && tag="4.3-stable"
   v="$(godot_version)"
-  if [ -n "$v" ] && { [ "$GODOT_VERSION" = latest ] && [ -f "$S/.godot-tag" ] && [ "$(cat "$S/.godot-tag")" = "$tag" ] || [[ "$v" == "${tag%-stable}"* ]]; }; then say "Godot $v is ready (headless)."; return 0; fi
+  if [ -n "$v" ] && { [ "$GODOT_VERSION" = latest ] && [ -f "$S/.godot-tag" ] && [ "$(cat "$S/.godot-tag")" = "$tag" ] || [[ "$v" == "${tag%-stable}"* ]]; }; then screenshots; say "Godot $v is ready (headless)."; return 0; fi
   case "$ARCH" in x86_64) asset="Godot_v${tag}_linux.x86_64";; aarch64|arm64) asset="Godot_v${tag}_linux.arm64";; *) say "FAILED: Godot has no build for $ARCH."; return 1;; esac
   say "Godot: downloading $tag..."
   if ! fetch -o "$S/dl/$asset.zip" "https://github.com/godotengine/godot/releases/download/$tag/$asset.zip"; then
@@ -91,7 +99,7 @@ install_godot() {
   rm -f "$S/dl/$asset.zip"; chmod +x "$dir/$asset"; ln -sf "$dir/$asset" "$BIN/godot"; echo "$tag" >"$S/.godot-tag"
   v="$(godot_version)"
   if [ -z "$v" ] && can_apt; then say "Godot: adding the few system libraries it needs..."; apt_install libfontconfig1 libgl1 >/dev/null 2>&1; v="$(godot_version)"; fi
-  [ -n "$v" ] && { say "Godot $v installed (headless)."; return 0; }
+  [ -n "$v" ] && { screenshots; say "Godot $v installed (headless)."; return 0; }
   say "FAILED: Godot was downloaded but does not start here: $("$BIN/godot" --headless --version 2>&1 | tail -2 | tr '\n' ' ')"
   return 1
 }

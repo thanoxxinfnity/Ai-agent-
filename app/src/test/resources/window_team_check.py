@@ -8,7 +8,7 @@ def free_port():
     s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
 
 PORT = free_port()
-seen = {"lead_tools": [], "reviewer_tools": [], "paths": [], "builder_models": [], "busy_hits": 0, "specialist_system": ""}
+seen = {"lead_tools": [], "reviewer_tools": [], "paths": [], "builder_models": [], "busy_hits": 0, "specialist_system": "", "helper_system": ""}
 lock = threading.Lock()
 
 class H(BaseHTTPRequestHandler):
@@ -42,6 +42,9 @@ class H(BaseHTTPRequestHandler):
             if not tools_done:
                 call("write_file", {"path": "evil.txt", "content": "x"}, "r1"); return done()
             send({"content": "Reviewer report: " + tools_done[-1]["content"][:80]}, "stop"); return done()
+        if system.startswith("You are Helper"):
+            with lock: seen["helper_system"] = system
+            send({"content": "Helper report: tested hello.txt"}, "stop"); return done()
         if system.startswith("You are Security expert"):
             with lock: seen["specialist_system"] = system[:300]
             send({"content": "Specialist report: no holes found"}, "stop"); return done()
@@ -52,6 +55,7 @@ class H(BaseHTTPRequestHandler):
                 {"member": "Reviewer", "task": "check hello.txt"},
                 {"member": "Security expert", "role": "security reviewer", "task": "look for security holes"},
                 {"member": "Nobody", "task": "this member does not exist"},
+                {"member": "Helper", "role": "Tester", "task": "test hello.txt"},
             ]}, "lead1"); return done()
         send({"content": "Done: the team finished."}, "stop"); done()
 
@@ -72,6 +76,9 @@ team = {"name": "Auto team", "auto": True,
              "spec": {"url": "http://127.0.0.1:%d/member/v1/chat/completions" % PORT, "model": "big-model", "headers": {"Authorization": "Bearer sk-MEMBERKEY123456"}}},
             {"name": "Reviewer", "role": "Reviewer", "can_change": False, "model": "other-model", "system": "You are Reviewer, a member of the AI team. The whole team:\n" + roster,
              "spec": {"url": "http://127.0.0.1:%d/busy/v1/chat/completions" % PORT, "model": "other-model", "headers": {}}},
+            # no fixed role: the lead gives one with each task
+            {"name": "Helper", "role": "", "can_change": False, "flex": True, "model": "the lead's model",
+             "system": "You are Helper, a member of the AI team. The lead gives you your role with each task; it is in the task."},
         ]}
 out = {}
 try:
