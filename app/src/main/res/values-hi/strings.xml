@@ -71,8 +71,8 @@
     <string name="price_free">मुफ़्त</string>
     <string name="price_paid">पेड</string>
     <string name="price_unknown">यह प्रदाता नहीं बताता कि उसके कौन-से मॉडल मुफ़्त हैं, इसलिए कोई भी मुफ़्त नहीं दिखाया गया।</string>
-    <string name="listening">सुन रहा हूँ...</string>
-    <string name="polishing">आपके शब्द ठीक कर रहा हूँ...</string>
+    <string name="listening">Aura Speech-to-Text सुन रहा है...</string>
+    <string name="polishing">Aura आपके शब्द ठीक कर रहा है...</string>
     <string name="show_original">जो मैंने बोला वही दिखाएँ (असली)</string>
     <string name="sec_dictation">आवाज़ से टाइपिंग (माइक)</string>
     <string name="sec_images">इमेज जनरेटर</string>

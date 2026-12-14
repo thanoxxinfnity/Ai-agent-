@@ -321,7 +321,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     }
     fun go(r: Route) { route.value = r }
 
-    /** Mic dictation: the phone listens (online Google speech by default), the text lands in the message box, a model tidies it behind. */
+    /** Mic dictation (Aura Speech-to-Text): the phone listens (online by default), the text lands in the message box, a model tidies it behind. */
     val dictation = com.aura.agent.agent.Dictation(a, com.aura.agent.agent.AndroidSpeechEngine(a) { a.extras.dictationEngine.value != "device" }, com.aura.agent.agent.AndroidStreams(a), viewModelScope)
 
     override fun onCleared() { dictation.release(); super.onCleared() }

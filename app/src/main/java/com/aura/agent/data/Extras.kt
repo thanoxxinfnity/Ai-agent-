@@ -516,7 +516,7 @@ class Extras(ctx: Context) {
     val dictationModel: StateFlow<String> = _dModel.asStateFlow()
     fun setDictationModel(v: String) { val c = if (v == "active") "active" else "free"; _dModel.value = c; prefs.edit().putString("dictationModel", c).apply() }
     private val _dEngine = MutableStateFlow(prefs.getString("dictationEngine", "online").let { if (it == "device") "device" else "online" })
-    /** who turns speech into words: "online" (the Google speech service through the phone, most accurate, default) or "device" (the phone's offline model first) */
+    /** how Aura Speech-to-Text turns speech into words: "online" (the phone's online speech service, most accurate, default) or "device" (the phone's offline model first) */
     val dictationEngine: StateFlow<String> = _dEngine.asStateFlow()
     fun setDictationEngine(v: String) { val c = if (v == "device") "device" else "online"; _dEngine.value = c; prefs.edit().putString("dictationEngine", c).apply() }
     private val _dLang = MutableStateFlow(prefs.getString("dictationLang", "auto").let { l -> if (l == "auto" || com.aura.agent.agent.SpeechLanguages.ALL.any { it.first == l }) l!! else "auto" })

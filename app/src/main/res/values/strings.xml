@@ -75,8 +75,8 @@
     <string name="price_free">Free</string>
     <string name="price_paid">Paid</string>
     <string name="price_unknown">This provider does not say which of its models are free, so none are marked free.</string>
-    <string name="listening">Listening...</string>
-    <string name="polishing">Tidying your words...</string>
+    <string name="listening">Aura Speech-to-Text is listening...</string>
+    <string name="polishing">Aura is tidying your words...</string>
     <string name="show_original">Show what I said (original)</string>
     <string name="sec_dictation">Voice typing (microphone)</string>
     <string name="sec_images">Image generators</string>

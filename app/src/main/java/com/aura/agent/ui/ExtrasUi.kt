@@ -645,19 +645,22 @@ fun DictationSection(vm: MainVM) {
     Text("Tap the mic in the message box and speak; tap it again when you are done. The words appear in the box as soon as you stop. No beep: Aura keeps the system sounds quiet while you speak. Only the words are ever sent to a model, never your voice.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
     Text("Who listens", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Chip("Online (most accurate)", engine == "online", "dictation-engine-online") { vm.extras.setDictationEngine("online") }
-        Chip("On this phone", engine == "device", "dictation-engine-device") { vm.extras.setDictationEngine("device") }
+        Chip("Aura Speech-to-Text (online)", engine == "online", "dictation-engine-online") { vm.extras.setDictationEngine("online") }
+        Chip("On this phone (offline)", engine == "device", "dictation-engine-device") { vm.extras.setDictationEngine("device") }
     }
     Text(
-        if (engine == "online") "Google's speech service through the phone, the same one browsers use for speech recognition: free, no key, most accurate. Needs the internet; without it the phone's offline model is used."
-        else "The phone's offline model first: private and works without internet once the language pack is installed (phone Settings > Google > Offline speech recognition). Less accurate.",
+        if (engine == "online") "Aura Speech-to-Text, online: the most accurate, free, no key. Your voice is turned into words by the phone's online speech service; without internet the phone's offline model is used."
+        else "Aura Speech-to-Text with the phone's offline model first: your voice stays on the phone, and it works without internet once the language pack is downloaded (in phone Settings, search for \"offline speech recognition\"). Less accurate.",
         color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(start = 2.dp, bottom = 10.dp).testTag("dictation-engine-note"),
     )
     Text("Language you speak", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Chip("Auto: " + (if (appLang == "hi") "Hindi" else "English (India)"), lang == "auto", "dictation-lang-auto") { vm.extras.setDictationLang("auto") }
+        val autoHindi = remember(appLang) { vm.dictation.autoLanguage() == "hi-IN" }
+        Chip("Auto: " + (if (autoHindi) "Hindi + English" else "English (India)"), lang == "auto", "dictation-lang-auto") { vm.extras.setDictationLang("auto") }
         com.aura.agent.agent.SpeechLanguages.ALL.forEach { (code, label) -> Chip(label, lang == code, "dictation-lang-$code") { vm.extras.setDictationLang(code) } }
     }
+    if (vm.dictation.hindiOrEnglish()) Text("Hindi is written in pure Hindi (Devanagari) letters, English words in it too; English is written in English.",
+        color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(start = 2.dp, top = 0.dp, bottom = 10.dp).testTag("dictation-script-note"))
     CardRow {
         Column(Modifier.weight(1f)) {
             Text("Keep listening through pauses", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
