@@ -358,7 +358,8 @@ fun ChatHost(vm: MainVM) {
                 mode = thinkMode, plan = planOn, onPlan = { vm.setPlan(it) },
                 team = teamLabel, onTeam = { teamSheet = true },
                 onModel = { picker = true },
-                onSend = { vm.send(input); input = "" }, onStop = { if (remoteBusy && !running) vm.cloudStopWaiting() else vm.stop() },
+                // sending while the mic listens ends listening and takes the words still being heard along; nothing is ever sent without this tap
+                onSend = { val rest = vm.dictation.endForSend(); vm.send(if (rest.isBlank()) input else (input.trimEnd() + " " + rest).trim()); input = "" }, onStop = { if (remoteBusy && !running) vm.cloudStopWaiting() else vm.stop() },
                 micState = dState, partial = dPartial,
                 onMic = {
                     val has = androidx.core.content.ContextCompat.checkSelfPermission(appCtxMic, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
@@ -1180,7 +1181,7 @@ private fun Composer(
                     bg = if (micState == com.aura.agent.agent.DictationState.Listening) A.accent else androidx.compose.ui.graphics.Color.Transparent, modifier = Modifier.requiredSize(40.dp).testTag("mic"))
                 Spacer(Modifier.width(4.dp))
                 // while the agent works the button stops it; once something is typed it sends the message, which the agent reads at its next safe point
-                val hasText = value.isNotBlank() || attachments.isNotEmpty()
+                val hasText = value.isNotBlank() || attachments.isNotEmpty() || (micState == com.aura.agent.agent.DictationState.Listening && partial.isNotBlank())
                 val asStop = running && !hasText
                 val ready = running || hasText
                 Box(

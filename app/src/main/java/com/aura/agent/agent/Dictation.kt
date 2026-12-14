@@ -168,6 +168,12 @@ object VoiceText {
         "sql" to "SQL", "html" to "HTML", "css" to "CSS", "gemini" to "Gemini", "vercel" to "Vercel", "mcp" to "MCP", "ui" to "UI", "javascript" to "JavaScript", "compose" to "Compose")
     private val techRe = Regex("""(?i)\b(${tech.keys.joinToString("|")})\b""")
 
+    /** What goes into the box while the user is still speaking: fillers, repeated words and spacing fixed, nothing else. */
+    fun lightClean(raw: String): String {
+        val t = filler.replace(raw.trim().replace(Regex("""\s+"""), " "), "").replace(stutter) { it.groupValues[1] }.trim()
+        return techRe.replace(t) { tech[it.value.lowercase()] ?: it.value }
+    }
+
     /** Fast local polish, used when no model can be reached: fillers, repeated words, spacing, capital letter and a full stop. */
     fun localClean(raw: String): String {
         var t = raw.trim().replace(Regex("""\s+"""), " ")
@@ -214,10 +220,10 @@ enum class DictationState { Idle, Listening, Polishing }
 class DictationResult(val raw: String, val shown: String, val enhanced: Boolean)
 
 /**
- * Dictation (Aura Speech-to-Text): tap the mic, speak, and the text appears in the message box. It keeps listening through pauses,
- * stretch after stretch, until the mic is tapped again (or a long silence). The words land in the box at once, tidied locally; a model
- * then tidies them properly in the background and swaps its version in, so there is no wait. Only the recognised words are ever sent
- * to a model, never audio.
+ * Dictation (Aura Speech-to-Text), the way a chat app's mic works: tap the mic and speak, and the words appear in the message box as
+ * they are said, stretch after stretch. Pauses never end it and nothing is ever sent on its own: it listens until the mic is tapped
+ * again or the message is sent (or a very long silence). When it ends, the whole of what was said is tidied, locally at once and then
+ * by a model in the background, and swapped in. Only the recognised words are ever sent to a model, never audio.
  */
 class Dictation(
     private val app: App, private val engine: SpeechEngine, private val streams: StreamControl, private val scope: CoroutineScope,
@@ -225,9 +231,15 @@ class Dictation(
     private val unmuteDelayMs: Long = 500,
     /** after a tap on stop, the longest wait for the recognizer's last words */
     private val stopGraceMs: Long = 2500,
+    /** silence after the last words that ends listening on its own (the words stay in the box, unsent) */
+    private val silenceMs: Long = LONG_SILENCE_MS,
+    /** with nothing said at all, how long it listens before saying it heard nothing */
+    private val nothingMs: Long = NOTHING_MS,
+    /** a pause before listening again after the recognizer stumbled */
+    private val retryMs: Long = 300,
 ) {
     val state = MutableStateFlow(DictationState.Idle)
-    /** what has been heard so far in this session, live */
+    /** what is being heard right now and is not in the box yet, live */
     val partial = MutableStateFlow("")
     val error = MutableStateFlow("")
     val last = MutableStateFlow<DictationResult?>(null)
@@ -235,10 +247,13 @@ class Dictation(
     private var muted = emptyList<Int>()
     private var session = 0
     private val said = ArrayList<String>()
+    /** what this session put in the box, stretch by stretch (joined with spaces, as the box joins them) */
+    private val inserted = ArrayList<String>()
     private val guesses = ArrayList<String>()
-    private var quiet = 0
+    private var stumbles = 0
     private var stopping = false
     private var startedAt = 0L
+    private var lastWordsAt = 0L
     private var onText: (String) -> Unit = {}
     private var onPolished: (String, String) -> Unit = { _, _ -> }
 
@@ -256,12 +271,16 @@ class Dictation(
 
     fun toggle(onPolished: (String, String) -> Unit = { _, _ -> }, onText: (String) -> Unit) { if (state.value == DictationState.Listening) stop() else start(onPolished, onText) }
 
-    /** [onText] gets the words as soon as listening ends; [onPolished] later gets (those words, the model's tidy version) to swap in */
+    /**
+     * [onText] gets each stretch of words as soon as it is heard (to add to the box); when listening ends, [onPolished] gets (what this
+     * session put in the box, its tidy version) to swap in, once tidied locally and again when a model has tidied it.
+     */
     fun start(onPolished: (String, String) -> Unit = { _, _ -> }, onText: (String) -> Unit) {
         if (state.value == DictationState.Listening) return
         if (!permissionGranted()) { error.value = "Aura needs the microphone permission. Allow it and tap the mic again."; return }
         error.value = ""; partial.value = ""; last.value = null
-        said.clear(); guesses.clear(); quiet = 0; stopping = false; startedAt = System.currentTimeMillis()
+        said.clear(); inserted.clear(); guesses.clear(); stumbles = 0; stopping = false
+        startedAt = System.currentTimeMillis(); lastWordsAt = startedAt
         this.onText = onText; this.onPolished = onPolished
         val mine = ++session
         state.value = DictationState.Listening
@@ -269,21 +288,32 @@ class Dictation(
         listen(mine)
     }
 
+    private fun keepGoing(): Boolean {
+        val now = System.currentTimeMillis()
+        return app.extras.dictationContinuous.value && !stopping && now - startedAt < MAX_MS &&
+            (if (said.isEmpty()) now - startedAt < nothingMs else now - lastWordsAt < silenceMs)
+    }
+
     private fun listen(mine: Int) {
         engine.start(language(), object : SpeechEngine.Callback {
-            override fun onPartial(text: String) { if (mine == session && state.value == DictationState.Listening) partial.value = (said + text.trim()).filter { it.isNotBlank() }.joinToString(" ") }
+            override fun onPartial(text: String) { if (mine == session && state.value == DictationState.Listening) partial.value = text.trim() }
             override fun onFinal(text: String, alternatives: List<String>) {
                 if (mine != session || state.value != DictationState.Listening) return
+                stumbles = 0
                 val t = text.trim()
-                if (t.isNotEmpty()) { said += t; quiet = 0; guesses += alternatives.map { it.trim() }.filter { it.isNotEmpty() && it != t }.take(2) } else quiet++
-                partial.value = said.joinToString(" ")
-                // keep listening through pauses until stop, a long silence or the time limit
-                val more = app.extras.dictationContinuous.value && !stopping && quiet < (if (said.isEmpty()) 1 else QUIET_STRETCHES) &&
-                    System.currentTimeMillis() - startedAt < MAX_MS
-                if (more) listen(mine) else finish(mine)
+                partial.value = ""
+                if (t.isNotEmpty()) {
+                    said += t; lastWordsAt = System.currentTimeMillis()
+                    guesses += alternatives.map { it.trim() }.filter { it.isNotEmpty() && it != t }.take(2)
+                    // into the box right away, the way it was said; the tidy-up of the whole comes when listening ends
+                    VoiceText.lightClean(t).takeIf { it.isNotBlank() }?.let { inserted += it; onText(it) }
+                }
+                if (keepGoing()) listen(mine) else finish(mine)
             }
             override fun onError(message: String) {
                 if (mine != session || state.value != DictationState.Listening) return
+                // a hiccup between stretches (the service restarting, a moment without network) does not end it: listen again
+                if (++stumbles <= MAX_STUMBLES && keepGoing()) { scope.launch { delay(retryMs * stumbles); if (mine == session && state.value == DictationState.Listening && !stopping) listen(mine) }; return }
                 if (said.isNotEmpty()) finish(mine)   // what was heard before the problem is kept
                 else { error.value = message; reset() }
             }
@@ -299,28 +329,49 @@ class Dictation(
         scope.launch { delay(stopGraceMs); if (mine == session && state.value == DictationState.Listening) finish(mine) }
     }
 
+    /**
+     * The message is being sent while the mic listens: listening ends at once and the words heard but not in the box yet are returned,
+     * so they go with the message. Nothing is tidied or swapped in afterwards.
+     */
+    fun endForSend(): String {
+        if (state.value == DictationState.Polishing) { session++; state.value = DictationState.Idle; return "" }
+        if (state.value != DictationState.Listening) return ""
+        val rest = VoiceText.lightClean(partial.value)
+        session++
+        stopping = true
+        runCatching { engine.stop() }
+        partial.value = ""
+        state.value = DictationState.Idle
+        unmuteSoon()
+        return rest
+    }
+
     private fun reset() { partial.value = ""; state.value = DictationState.Idle; unmuteSoon() }
 
     private fun finish(mine: Int) {
         if (mine != session || state.value != DictationState.Listening) return
         unmuteSoon()
-        val raw = said.joinToString(" ").ifBlank { partial.value }.trim()
-        val alts = guesses.toList()
+        // words still being heard when it ended go in too
+        VoiceText.lightClean(partial.value).takeIf { it.isNotBlank() }?.let { said += partial.value.trim(); inserted += it; onText(it) }
         partial.value = ""
+        val raw = said.joinToString(" ").trim()
+        val alts = guesses.toList()
         if (raw.isBlank()) { error.value = "I did not hear anything. Tap the mic and try again."; state.value = DictationState.Idle; return }
+        val inBox = inserted.joinToString(" ")
         val quick = VoiceText.localClean(raw).ifBlank { raw }
-        last.value = DictationResult(raw, quick, false)
         val polish = onPolished
-        if (!app.extras.dictationEnhance.value) { state.value = DictationState.Idle; onText(quick); return }
+        if (inBox.isNotEmpty() && quick != inBox) polish(inBox, quick)
+        last.value = DictationResult(raw, quick, false)
+        if (!app.extras.dictationEnhance.value) { state.value = DictationState.Idle; return }
         state.value = DictationState.Polishing
-        onText(quick)   // the words are in the box at once; the tidy version follows
         scope.launch {
             val polished = runCatching { Enhancer.polish(app, raw, alts, hindiOrEnglish()) }.getOrNull()
+            if (mine != session) return@launch   // the message was sent meanwhile: nothing is swapped in any more
             if (polished != null) {
                 if (polished != quick) polish(quick, polished)
-                if (mine == session) last.value = DictationResult(raw, polished, true)
+                last.value = DictationResult(raw, polished, true)
             }
-            if (mine == session && state.value == DictationState.Polishing) state.value = DictationState.Idle
+            if (state.value == DictationState.Polishing) state.value = DictationState.Idle
         }
     }
 
@@ -343,10 +394,14 @@ class Dictation(
     companion object {
         /** the system sounds the recognizer's start and stop beeps play on */
         val BEEP_STREAMS = listOf(AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_SYSTEM, AudioManager.STREAM_MUSIC)
-        /** silent stretches in a row (each a few seconds) after speech that end the session on their own */
-        const val QUIET_STRETCHES = 2
+        /** silence after the last words that ends listening on its own */
+        const val LONG_SILENCE_MS = 60_000L
+        /** with nothing said at all */
+        const val NOTHING_MS = 20_000L
+        /** recognizer errors in a row it listens again after */
+        const val MAX_STUMBLES = 3
         /** the longest one dictation runs */
-        const val MAX_MS = 5 * 60_000L
+        const val MAX_MS = 10 * 60_000L
     }
 }
 

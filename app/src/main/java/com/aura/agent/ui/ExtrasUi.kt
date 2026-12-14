@@ -642,7 +642,7 @@ fun DictationSection(vm: MainVM) {
             modifier = Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(if (on) A.accent else A.surface).border(1.dp, if (on) A.accent else A.border, androidx.compose.foundation.shape.CircleShape)
                 .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp).testTag(tag))
     }
-    Text("Tap the mic in the message box and speak; tap it again when you are done. The words appear in the box as soon as you stop. No beep: Aura keeps the system sounds quiet while you speak. Only the words are ever sent to a model, never your voice.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    Text("Tap the mic in the message box and speak. The words appear in the box while you speak, and pauses do not stop it. Nothing is sent until you tap Send; tap the mic again to stop listening. No beep: Aura keeps the system sounds quiet while you speak. Only the words are ever sent to a model, never your voice.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
     Text("Who listens", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Chip("Aura Speech-to-Text (online)", engine == "online", "dictation-engine-online") { vm.extras.setDictationEngine("online") }
@@ -664,7 +664,7 @@ fun DictationSection(vm: MainVM) {
     CardRow {
         Column(Modifier.weight(1f)) {
             Text("Keep listening through pauses", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("Speak as long as you like, with pauses; it stops when you tap the mic or after a long silence. Off: it stops at your first pause.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+            Text("Speak as long as you like, with pauses: it keeps listening until you tap the mic or Send (or a minute of silence). Off: it stops at your first pause. It never sends on its own.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
         }
         AuraSwitch(continuous, "dictation-continuous") { vm.extras.setDictationContinuous(it) }
     }

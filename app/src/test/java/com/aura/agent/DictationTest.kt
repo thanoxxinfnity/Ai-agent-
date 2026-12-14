@@ -114,7 +114,7 @@ class DictationFlowTest {
         app.extras.setDictationEnhance(false)
         val before = m.mainRequests.size
         val (d, e, _) = make(); var got = ""
-        d.start { got = it }; e.cb!!.onFinal("umm send it now please")
+        d.start({ o, n -> got = got.replace(o, n) }) { got = it }; e.cb!!.onFinal("umm send it now please")
         assertTrue(waitUntil { got.isNotEmpty() }); assertEquals("Send it now please.", got); assertEquals(before, m.mainRequests.size)
         app.extras.setDictationEnhance(true)
     }
@@ -165,36 +165,64 @@ class DictationFlowTest {
         assertEquals(1, e.stopped); val cb = e.cb; d.start { }; assertSame("no second session", cb, e.cb)
     }
 
-    @Test fun it_keeps_listening_through_pauses_until_stop_and_joins_what_was_said() {
+    @Test fun it_keeps_listening_through_pauses_the_words_arrive_as_spoken_and_nothing_is_sent_on_its_own() {
         app.extras.setDictationContinuous(true); app.extras.setDictationEnhance(false)
-        val (d, e, _) = make(); var got = ""
-        d.start { got = it }
+        val (d, e, _) = make(); var box = ""
+        d.start({ o, n -> box = box.replace(o, n) }) { t -> box = if (box.isBlank()) t else box.trimEnd() + " " + t }
         e.cb!!.onFinal("build me a notes app")
-        assertEquals("a pause does not end it: the mic listens again", 2, e.starts); assertEquals(DictationState.Listening, d.state.value); assertEquals("", got)
-        e.cb!!.onPartial("with dark mode"); assertEquals("build me a notes app with dark mode", d.partial.value)
+        assertEquals("a pause does not end it: the mic listens again", 2, e.starts); assertEquals(DictationState.Listening, d.state.value)
+        assertEquals("the words are in the box while the user still speaks", "build me a notes app", box)
+        e.cb!!.onPartial("with dark mode"); assertEquals("with dark mode", d.partial.value)
         e.cb!!.onFinal("with dark mode", listOf("with dog mode"))
-        assertEquals(3, e.starts)
+        assertEquals(3, e.starts); assertEquals("build me a notes app with dark mode", box)
+        // silent stretches (the recognizer gives up after a few seconds each) never end it
+        repeat(5) { e.cb!!.onFinal("") }
+        assertEquals(DictationState.Listening, d.state.value); assertEquals(8, e.starts)
+        // a hiccup of the speech service between stretches does not end it either
+        e.cb!!.onError("Speech recognition stopped (code 5).")
+        assertTrue(waitUntil { e.starts == 9 }); assertEquals(DictationState.Listening, d.state.value); assertEquals("", d.error.value)
         d.toggle { }   // the user taps the mic: stop
         assertEquals(1, e.stopped)
         e.cb!!.onFinal("")   // the recognizer answers the stop
-        assertEquals("Build me a notes app with dark mode.", got); assertEquals(DictationState.Idle, d.state.value); assertEquals(3, e.starts)
+        assertEquals("the whole is tidied and swapped in", "Build me a notes app with dark mode.", box); assertEquals(DictationState.Idle, d.state.value)
         app.extras.setDictationContinuous(false); app.extras.setDictationEnhance(true)
     }
 
-    @Test fun a_long_silence_ends_it_and_a_stop_the_recognizer_never_answers_still_ends_it() {
+    @Test fun send_while_listening_takes_the_words_being_heard_along_and_ends_listening() {
+        app.extras.setDictationContinuous(true)
+        val (d, e, _) = make(); var box = ""
+        d.start({ o, n -> box = box.replace(o, n) }) { t -> box = if (box.isBlank()) t else box.trimEnd() + " " + t }
+        e.cb!!.onFinal("make the button blue")
+        e.cb!!.onPartial("and umm bigger")
+        val requests = m.mainRequests.size
+        assertEquals("and bigger", d.endForSend())
+        assertEquals(DictationState.Idle, d.state.value); assertEquals("", d.partial.value)
+        e.cb!!.onFinal("and bigger")   // a late answer from the recognizer changes nothing any more
+        assertEquals("make the button blue", box)
+        Thread.sleep(300); assertEquals("nothing is tidied after the message went", requests, m.mainRequests.size)
+        assertEquals("not listening: nothing to add", "", d.endForSend())
+        app.extras.setDictationContinuous(false)
+    }
+
+    @Test fun a_very_long_silence_ends_listening_and_a_stop_the_recognizer_never_answers_still_ends_it() {
         app.extras.setDictationContinuous(true); app.extras.setDictationEnhance(false)
-        val (d, e, _) = make(); var got = ""
-        d.start { got = it }
-        e.cb!!.onFinal("send the apk"); e.cb!!.onFinal(""); assertEquals(DictationState.Listening, d.state.value)
-        e.cb!!.onFinal("")   // two silent stretches after speech: done
-        assertEquals("Send the APK", got); assertEquals(DictationState.Idle, d.state.value)
-        // nothing said at all: one silent stretch ends it with a clear message
-        val (d2, e2, _) = make(); d2.start { }; e2.cb!!.onFinal("")
-        assertTrue(d2.error.value.contains("did not hear anything")); assertEquals(1, e2.starts)
-        // a stop with no answer from the recognizer: the words heard so far still arrive
+        val e1 = FakeEngine()
+        val d1 = Dictation(app, e1, FakeStreams(), scope, { true }, 20, silenceMs = 150, nothingMs = 150)
+        var got = ""
+        d1.start({ o, n -> got = got.replace(o, n) }) { t -> got = if (got.isBlank()) t else got.trimEnd() + " " + t }
+        e1.cb!!.onFinal("send the apk"); e1.cb!!.onFinal(""); assertEquals(DictationState.Listening, d1.state.value)
+        Thread.sleep(200); e1.cb!!.onFinal("")   // a long silence after the words: listening ends, the words stay (unsent)
+        assertEquals("Send the APK", got); assertEquals(DictationState.Idle, d1.state.value)
+        // nothing said at all for a while: it ends with a clear message
+        val e2 = FakeEngine(); val d2 = Dictation(app, e2, FakeStreams(), scope, { true }, 20, silenceMs = 150, nothingMs = 150)
+        d2.start { }; e2.cb!!.onFinal(""); assertEquals(DictationState.Listening, d2.state.value)
+        Thread.sleep(200); e2.cb!!.onFinal("")
+        assertTrue(d2.error.value.contains("did not hear anything")); assertEquals(2, e2.starts)
+        // a stop with no answer from the recognizer: the words heard so far are tidied all the same
         val (d3, e3, _) = make(); var got3 = ""
-        d3.start { got3 = it }; e3.cb!!.onFinal("open the settings page"); d3.stop()
-        assertTrue(waitUntil { got3.isNotEmpty() }); assertEquals("Open the settings page.", got3)
+        d3.start({ o, n -> got3 = got3.replace(o, n) }) { t -> got3 = if (got3.isBlank()) t else got3.trimEnd() + " " + t }
+        e3.cb!!.onFinal("open the settings page"); assertEquals("open the settings page", got3); d3.stop()
+        assertTrue(waitUntil { got3 == "Open the settings page." })
         app.extras.setDictationContinuous(false); app.extras.setDictationEnhance(true)
     }
 
