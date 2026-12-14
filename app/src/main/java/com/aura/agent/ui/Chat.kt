@@ -148,7 +148,8 @@ fun ChatHost(vm: MainVM) {
     val dState by vm.dictation.state.collectAsState()
     val dPartial by vm.dictation.partial.collectAsState()
     val appCtxMic = androidx.compose.ui.platform.LocalContext.current
-    fun startDictation() = vm.dictation.start { t -> input = if (input.isBlank()) t else input.trimEnd() + " " + t }
+    // the words land at once; the tidy version replaces them when it comes, unless they were edited meanwhile
+    fun startDictation() = vm.dictation.start(onPolished = { old, new -> if (input.contains(old)) input = input.replace(old, new) }) { t -> input = if (input.isBlank()) t else input.trimEnd() + " " + t }
     val micPermission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
         if (ok) startDictation() else vm.dictation.error.value = "Aura needs the microphone permission to type what you say. Allow it in the phone's app settings."
     }
@@ -1105,6 +1106,11 @@ private fun Composer(
                     attachments.forEach { AttachmentChip(it) { onRemoveAttachment(it) } }
                 }
             }
+            // while listening with text already in the box, what is being heard shows above it
+            if (micState == com.aura.agent.agent.DictationState.Listening && value.isNotEmpty()) Text(
+                partial.ifBlank { stringResource(R.string.listening) }, color = A.accent, fontSize = 14.sp, lineHeight = 19.sp, maxLines = 3,
+                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 6.dp).testTag("dictation-live"),
+            )
             Box(Modifier.fillMaxWidth()) {
                 if (value.isEmpty()) Text(
                     when (micState) { com.aura.agent.agent.DictationState.Listening -> partial.ifBlank { stringResource(R.string.listening) }; com.aura.agent.agent.DictationState.Polishing -> stringResource(R.string.polishing); else -> stringResource(R.string.message_hint) },

@@ -49,6 +49,10 @@ class SpeechTextTest {
         assertEquals(text.replace(Regex("\\s+"), " "), chunks.joinToString(" ").replace(Regex("\\s+"), " "))
         assertEquals(SpeechText.MAX_CHARS, SpeechText.clean("a".repeat(9000)).length)
         assertTrue(SpeechText.chunks("").isEmpty())
+        // a short first piece, so the voice starts after one sentence
+        val quick = SpeechText.chunks(text, 600, first = 200)
+        assertTrue(quick[0].length <= 200 && quick.drop(1).all { it.length <= 600 } && quick[1].length > 200)
+        assertEquals(text.replace(Regex("\\s+"), " "), quick.joinToString(" ").replace(Regex("\\s+"), " "))
     }
 
     @Test fun hindi_sentences_split_on_the_danda_and_are_detected() {

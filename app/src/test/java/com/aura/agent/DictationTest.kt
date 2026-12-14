@@ -40,8 +40,8 @@ class VoiceTextTest {
 }
 
 class FakeEngine : SpeechEngine {
-    var cb: SpeechEngine.Callback? = null; var language = ""; var stopped = 0; var destroyed = false
-    override fun start(language: String, cb: SpeechEngine.Callback) { this.language = language; this.cb = cb }
+    var cb: SpeechEngine.Callback? = null; var language = ""; var stopped = 0; var destroyed = false; var starts = 0
+    override fun start(language: String, cb: SpeechEngine.Callback) { this.language = language; this.cb = cb; starts++ }
     override fun stop() { stopped++ }
     override fun destroy() { destroyed = true }
 }
@@ -57,7 +57,7 @@ class FakeStreams(val alreadyMuted: Set<Int> = emptySet(), val refuse: Set<Int> 
 @Config(sdk = [34])
 class DictationFlowTest {
     private val m = Mock().start()
-    private val app = Env.setup(m).also { it.extras.setLanguage("en"); it.extras.setDictationEnhance(true); it.extras.setDictationModel("active") }
+    private val app = Env.setup(m).also { it.extras.setLanguage("en"); it.extras.setDictationEnhance(true); it.extras.setDictationModel("active"); it.extras.setDictationContinuous(false); it.extras.setDictationLang("auto") }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private fun make(engine: FakeEngine = FakeEngine(), streams: FakeStreams = FakeStreams(), granted: Boolean = true) = Triple(Dictation(app, engine, streams, scope, { granted }, 20), engine, streams)
     private fun waitUntil(ms: Long = 6000, c: () -> Boolean): Boolean { val end = System.currentTimeMillis() + ms; while (System.currentTimeMillis() < end) { if (c()) return true; Thread.sleep(20) }; return false }
@@ -66,11 +66,12 @@ class DictationFlowTest {
         m.titleReply = null
         m.script += m.text("Please build me a todo app in Kotlin.")
         val (d, e, _) = make(); var got = ""
-        d.start { got = it }
+        d.start({ o, n -> got = got.replace(o, n) }) { got = it }
         assertEquals(DictationState.Listening, d.state.value); assertEquals("en-IN", e.language)
         e.cb!!.onPartial("please build me"); assertEquals("please build me", d.partial.value)
         e.cb!!.onFinal("umm please build me a todo app in kotlin")
-        assertTrue(waitUntil { got.isNotEmpty() }); assertEquals("Please build me a todo app in Kotlin.", got)
+        assertEquals("the words are in the box at once, tidied locally", "Please build me a todo app in Kotlin.", got)
+        assertTrue(waitUntil { d.state.value == DictationState.Idle && d.last.value?.enhanced == true }); assertEquals("Please build me a todo app in Kotlin.", got)
         assertEquals(DictationResult("umm please build me a todo app in kotlin", "Please build me a todo app in Kotlin.", true).let { Triple(it.raw, it.shown, it.enhanced) }, d.last.value!!.let { Triple(it.raw, it.shown, it.enhanced) })
         assertEquals(DictationState.Idle, d.state.value)
         assertTrue("only words went to the model", m.mainRequests.last().contains("<dictation>") && m.mainRequests.last().contains("umm please build me"))
@@ -80,23 +81,24 @@ class DictationFlowTest {
         app.extras.setLanguage("hi")
         m.script += m.text("मुझे एक नोट्स ऐप बनाना है।")
         val (d, e, _) = make(); var got = ""
-        d.start { got = it }; assertEquals("hi-IN", e.language)
-        e.cb!!.onFinal("मुझे एक नोट्स ऐप बनाना है"); assertTrue(waitUntil { got.isNotEmpty() }); assertEquals("मुझे एक नोट्स ऐप बनाना है।", got)
+        d.start({ o, n -> got = got.replace(o, n) }) { got = it }; assertEquals("hi-IN", e.language)
+        e.cb!!.onFinal("मुझे एक नोट्स ऐप बनाना है"); assertTrue(got.isNotEmpty())
+        assertTrue("the tidy version is swapped in", waitUntil { got == "मुझे एक नोट्स ऐप बनाना है।" })
         app.extras.setLanguage("en")
     }
 
     @Test fun when_the_model_answers_instead_of_cleaning_the_local_clean_up_is_used() {
         m.script += m.text("Sure! Here is a todo app in Kotlin with Room and Compose and everything else you could ever want.")
         val (d, e, _) = make(); var got = ""
-        d.start { got = it }; e.cb!!.onFinal("umm build a todo app in kotlin")
-        assertTrue(waitUntil { got.isNotEmpty() }); assertEquals("Build a todo app in Kotlin.", got); assertFalse(d.last.value!!.enhanced)
+        d.start({ o, n -> got = got.replace(o, n) }) { got = it }; e.cb!!.onFinal("umm build a todo app in kotlin")
+        assertTrue(waitUntil { d.state.value == DictationState.Idle }); assertEquals("Build a todo app in Kotlin.", got); assertFalse(d.last.value!!.enhanced)
     }
 
     @Test fun without_a_working_model_the_words_still_arrive_cleaned_locally() {
         m.script += MockResponse().setResponseCode(401).setBody("{\"error\":\"bad\"}")
         val (d, e, _) = make(); var got = ""
-        d.start { got = it }; e.cb!!.onFinal("hello there my friend")
-        assertTrue(waitUntil { got.isNotEmpty() }); assertEquals("Hello there my friend.", got)
+        d.start({ o, n -> got = got.replace(o, n) }) { got = it }; e.cb!!.onFinal("hello there my friend")
+        assertTrue(waitUntil { d.state.value == DictationState.Idle }); assertEquals("Hello there my friend.", got)
     }
 
     @Test fun with_enhance_off_no_model_is_called_at_all() {
@@ -115,8 +117,8 @@ class DictationFlowTest {
         assertEquals("F" to "small-free", Enhancer.pick(app)!!.let { it.first.id to it.second })
         m.scriptB += m.text("Hello there.")
         val (d, e, _) = make(); var got = ""
-        d.start { got = it }; e.cb!!.onFinal("hello there")
-        assertTrue(waitUntil { got.isNotEmpty() }); assertEquals("Hello there.", got); assertTrue("it used the free host", m.altRequests.any { it.contains("small-free") })
+        d.start({ o, n -> got = got.replace(o, n) }) { got = it }; e.cb!!.onFinal("hello there")
+        assertTrue(waitUntil { got == "Hello there." }); assertTrue("it used the free host", m.altRequests.any { it.contains("small-free") })
         app.extras.setDictationModel("active")
         assertEquals("p", Enhancer.pick(app)!!.first.id)
     }
@@ -154,6 +156,52 @@ class DictationFlowTest {
         assertEquals(1, e.stopped); val cb = e.cb; d.start { }; assertSame("no second session", cb, e.cb)
     }
 
+    @Test fun it_keeps_listening_through_pauses_until_stop_and_joins_what_was_said() {
+        app.extras.setDictationContinuous(true); app.extras.setDictationEnhance(false)
+        val (d, e, _) = make(); var got = ""
+        d.start { got = it }
+        e.cb!!.onFinal("build me a notes app")
+        assertEquals("a pause does not end it: the mic listens again", 2, e.starts); assertEquals(DictationState.Listening, d.state.value); assertEquals("", got)
+        e.cb!!.onPartial("with dark mode"); assertEquals("build me a notes app with dark mode", d.partial.value)
+        e.cb!!.onFinal("with dark mode", listOf("with dog mode"))
+        assertEquals(3, e.starts)
+        d.toggle { }   // the user taps the mic: stop
+        assertEquals(1, e.stopped)
+        e.cb!!.onFinal("")   // the recognizer answers the stop
+        assertEquals("Build me a notes app with dark mode.", got); assertEquals(DictationState.Idle, d.state.value); assertEquals(3, e.starts)
+        app.extras.setDictationContinuous(false); app.extras.setDictationEnhance(true)
+    }
+
+    @Test fun a_long_silence_ends_it_and_a_stop_the_recognizer_never_answers_still_ends_it() {
+        app.extras.setDictationContinuous(true); app.extras.setDictationEnhance(false)
+        val (d, e, _) = make(); var got = ""
+        d.start { got = it }
+        e.cb!!.onFinal("send the apk"); e.cb!!.onFinal(""); assertEquals(DictationState.Listening, d.state.value)
+        e.cb!!.onFinal("")   // two silent stretches after speech: done
+        assertEquals("Send the APK", got); assertEquals(DictationState.Idle, d.state.value)
+        // nothing said at all: one silent stretch ends it with a clear message
+        val (d2, e2, _) = make(); d2.start { }; e2.cb!!.onFinal("")
+        assertTrue(d2.error.value.contains("did not hear anything")); assertEquals(1, e2.starts)
+        // a stop with no answer from the recognizer: the words heard so far still arrive
+        val (d3, e3, _) = make(); var got3 = ""
+        d3.start { got3 = it }; e3.cb!!.onFinal("open the settings page"); d3.stop()
+        assertTrue(waitUntil { got3.isNotEmpty() }); assertEquals("Open the settings page.", got3)
+        app.extras.setDictationContinuous(false); app.extras.setDictationEnhance(true)
+    }
+
+    @Test fun the_chosen_language_is_used_and_the_recognizers_other_guesses_help_the_tidy_up() {
+        app.extras.setDictationLang("ta-IN")
+        val (d, e, _) = make(); d.start { }; assertEquals("ta-IN", e.language); e.cb!!.onFinal(""); app.extras.setDictationLang("auto")
+        m.script += m.text("Push it to GitHub.")
+        val (d2, e2, _) = make(); var got = ""
+        d2.start({ o, n -> got = got.replace(o, n) }) { got = it }
+        e2.cb!!.onFinal("push it to get hub", listOf("push it to github", "push it to get hub"))
+        assertEquals("push it to get hub".let { VoiceText.localClean(it) }, got)
+        assertTrue(waitUntil { got == "Push it to GitHub." })
+        val req = m.mainRequests.last()
+        assertTrue(req, req.contains("<guesses>") && req.contains("push it to github"))
+    }
+
     @Test fun error_codes_are_explained_in_plain_words() {
         for (c in listOf(7, 6, 9, 2, 4, 5, 8, 12, 13, 99)) assertTrue("code $c", AndroidSpeechEngine.describe(c, "hi-IN").length > 20)
         assertTrue(AndroidSpeechEngine.describe(12, "hi-IN").contains("hi-IN") && AndroidSpeechEngine.describe(12, "hi-IN").contains("offline"))
@@ -162,7 +210,8 @@ class DictationFlowTest {
 }
 
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [34])
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class DictationUiTest : UiBase() {
     @Test fun the_mic_button_asks_for_permission_the_settings_have_the_switches_and_the_original_can_be_shown() {
         rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
@@ -178,6 +227,19 @@ class DictationUiTest : UiBase() {
         rule.runOnUiThread { vm().go(Route.Settings) }; rule.waitForIdle()
         rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("dictation-enhance")); rule.waitForIdle()
         assertTrue(text("Voice typing")); assertTrue(text("No beep"))
+        // online speech is the default; the language and listening through pauses can be chosen
+        assertEquals("online", vm().extras.dictationEngine.value)
+        rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("dictation-engine-online")); rule.waitForIdle()
+        screenAll("build/voice-settings.png")
+        rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("dictation-enhance")); rule.waitForIdle()
+        rule.onNodeWithTag("dictation-engine-online").assertExists(); rule.onNodeWithTag("dictation-lang-auto").assertExists()
+        rule.onNodeWithTag("dictation-engine-device").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle()
+        assertEquals("device", vm().extras.dictationEngine.value); assertTrue(text("Less accurate"))
+        vm().extras.setDictationEngine("online")
+        rule.onNodeWithTag("dictation-lang-hi-IN").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle()
+        assertEquals("hi-IN", vm().extras.dictationLang.value); assertEquals("hi-IN", vm().dictation.language())
+        vm().extras.setDictationLang("auto")
+        rule.onNodeWithTag("dictation-continuous").assertIsOn()
         rule.onNodeWithTag("dictation-enhance").assertIsOn()
         rule.onNodeWithTag("dictation-model-free").assertExists()
         rule.onNodeWithTag("dictation-enhance").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle()
@@ -191,9 +253,13 @@ class DictationUiTest : UiBase() {
 class SpeechFallbackTest {
     @org.junit.Test fun a_missing_offline_pack_falls_back_to_online_then_to_the_general_language() {
         val e = com.aura.agent.agent.AndroidSpeechEngine(androidx.test.core.app.ApplicationProvider.getApplicationContext<android.content.Context>())
-        org.junit.Assert.assertEquals(listOf("en-IN" to true, "en-IN" to false, "en-US" to false), e.attempts("en-IN"))
-        org.junit.Assert.assertEquals(listOf("en-US" to true, "en-US" to false), e.attempts("en-US"))
-        org.junit.Assert.assertEquals(listOf("hi-IN" to true, "hi-IN" to false), e.attempts("hi-IN"))
+        // "On this phone": the offline model first
+        org.junit.Assert.assertEquals(listOf("en-IN" to true, "en-IN" to false, "en-US" to false), e.attempts("en-IN", online = false))
+        org.junit.Assert.assertEquals(listOf("en-US" to true, "en-US" to false), e.attempts("en-US", online = false))
+        org.junit.Assert.assertEquals(listOf("hi-IN" to true, "hi-IN" to false), e.attempts("hi-IN", online = false))
+        // the default: the online service first (most accurate), the offline model when there is no internet
+        org.junit.Assert.assertEquals(listOf("en-IN" to false, "en-IN" to true, "en-US" to false), e.attempts("en-IN"))
+        org.junit.Assert.assertEquals(listOf("hi-IN" to false, "hi-IN" to true), e.attempts("hi-IN"))
         org.junit.Assert.assertTrue(com.aura.agent.agent.AndroidSpeechEngine.retriable(13)); org.junit.Assert.assertTrue(com.aura.agent.agent.AndroidSpeechEngine.retriable(12))
         org.junit.Assert.assertFalse("silence is not a reason to retry", com.aura.agent.agent.AndroidSpeechEngine.retriable(android.speech.SpeechRecognizer.ERROR_NO_MATCH))
         org.junit.Assert.assertFalse(com.aura.agent.agent.AndroidSpeechEngine.describe(13, "en-IN").contains("no offline speech pack"))

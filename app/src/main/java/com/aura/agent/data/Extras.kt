@@ -515,6 +515,18 @@ class Extras(ctx: Context) {
     /** which model tidies dictated text: "free" (a free model if one is connected, default) or "active" (the model chosen for chats) */
     val dictationModel: StateFlow<String> = _dModel.asStateFlow()
     fun setDictationModel(v: String) { val c = if (v == "active") "active" else "free"; _dModel.value = c; prefs.edit().putString("dictationModel", c).apply() }
+    private val _dEngine = MutableStateFlow(prefs.getString("dictationEngine", "online").let { if (it == "device") "device" else "online" })
+    /** who turns speech into words: "online" (the Google speech service through the phone, most accurate, default) or "device" (the phone's offline model first) */
+    val dictationEngine: StateFlow<String> = _dEngine.asStateFlow()
+    fun setDictationEngine(v: String) { val c = if (v == "device") "device" else "online"; _dEngine.value = c; prefs.edit().putString("dictationEngine", c).apply() }
+    private val _dLang = MutableStateFlow(prefs.getString("dictationLang", "auto").let { l -> if (l == "auto" || com.aura.agent.agent.SpeechLanguages.ALL.any { it.first == l }) l!! else "auto" })
+    /** the language spoken: "auto" (Hindi when the app is in Hindi, else English (India), which also hears Hinglish) or a code such as "hi-IN" */
+    val dictationLang: StateFlow<String> = _dLang.asStateFlow()
+    fun setDictationLang(v: String) { val c = if (com.aura.agent.agent.SpeechLanguages.ALL.any { it.first == v }) v else "auto"; _dLang.value = c; prefs.edit().putString("dictationLang", c).apply() }
+    private val _dContinuous = MutableStateFlow(prefs.getBoolean("dictationContinuous", true))
+    /** keep listening through pauses until the mic is tapped again (default on); off = stop at the first pause */
+    val dictationContinuous: StateFlow<Boolean> = _dContinuous.asStateFlow()
+    fun setDictationContinuous(on: Boolean) { _dContinuous.value = on; prefs.edit().putBoolean("dictationContinuous", on).apply() }
 
     // ---- model price filter ----
     private val _priceFilter = MutableStateFlow(prefs.getString("priceFilter", "all").let { if (it == "free" || it == "paid") it!! else "all" })

@@ -133,21 +133,26 @@ object SpeechText {
         return if (t.length > MAX_CHARS) t.take(MAX_CHARS) else t
     }
 
-    /** Sentence-aware pieces of at most [max] characters, so playback can start after the first one. */
-    fun chunks(text: String, max: Int = 600): List<String> {
+    /**
+     * Sentence-aware pieces of at most [max] characters, so playback can start after the first one. [first] keeps the first piece short,
+     * so reading starts sooner while the rest is fetched behind it.
+     */
+    fun chunks(text: String, max: Int = 600, first: Int = max): List<String> {
         if (text.isBlank()) return emptyList()
         val sentences = Regex("[^.!?\\u0964\\n]+[.!?\\u0964]*\\s*").findAll(text).map { it.value }.toList().ifEmpty { listOf(text) }
         val out = ArrayList<String>()
         val cur = StringBuilder()
         fun flush() { if (cur.isNotBlank()) out += cur.toString().trim(); cur.clear() }
+        fun limit() = if (out.isEmpty()) first.coerceIn(1, max) else max
         for (s in sentences) {
             var piece = s
-            while (piece.length > max) {
-                val cut = piece.lastIndexOf(' ', max).takeIf { it > max / 2 } ?: max
+            while (piece.length > limit()) {
+                val lim = limit()
+                val cut = piece.lastIndexOf(' ', lim).takeIf { it > lim / 2 } ?: lim
                 if (cur.isNotEmpty()) flush()
                 out += piece.substring(0, cut).trim(); piece = piece.substring(cut)
             }
-            if (cur.length + piece.length > max) flush()
+            if (cur.length + piece.length > limit()) flush()
             cur.append(piece)
         }
         flush()

@@ -628,28 +628,54 @@ fun FreeBadge() {
         modifier = Modifier.padding(start = 8.dp).clip(androidx.compose.foundation.shape.CircleShape).background(A.accent.copy(alpha = 0.14f)).padding(horizontal = 8.dp, vertical = 2.dp).testTag("free-badge"))
 }
 
-/** Settings for the microphone: tidy the words with a model, and which model. */
+/** Settings for the microphone: who listens, which language, listening through pauses, and tidying the words with a model. */
 @Composable
 fun DictationSection(vm: MainVM) {
     val enhance by vm.extras.dictationEnhance.collectAsState()
     val which by vm.extras.dictationModel.collectAsState()
-    Text("Tap the mic in the message box and speak. The phone listens by itself (offline when its language pack is installed, so it costs nothing). No beep: Aura keeps the system sounds quiet while you speak. Only the words are ever sent to a model, never your voice.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    val engine by vm.extras.dictationEngine.collectAsState()
+    val lang by vm.extras.dictationLang.collectAsState()
+    val continuous by vm.extras.dictationContinuous.collectAsState()
+    val appLang by vm.extras.language.collectAsState()
+    @Composable fun Chip(label: String, on: Boolean, tag: String, onClick: () -> Unit) {
+        Text(label, color = if (on) A.onAccent else A.text, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+            modifier = Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(if (on) A.accent else A.surface).border(1.dp, if (on) A.accent else A.border, androidx.compose.foundation.shape.CircleShape)
+                .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp).testTag(tag))
+    }
+    Text("Tap the mic in the message box and speak; tap it again when you are done. The words appear in the box as soon as you stop. No beep: Aura keeps the system sounds quiet while you speak. Only the words are ever sent to a model, never your voice.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    Text("Who listens", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip("Online (most accurate)", engine == "online", "dictation-engine-online") { vm.extras.setDictationEngine("online") }
+        Chip("On this phone", engine == "device", "dictation-engine-device") { vm.extras.setDictationEngine("device") }
+    }
+    Text(
+        if (engine == "online") "Google's speech service through the phone, the same one browsers use for speech recognition: free, no key, most accurate. Needs the internet; without it the phone's offline model is used."
+        else "The phone's offline model first: private and works without internet once the language pack is installed (phone Settings > Google > Offline speech recognition). Less accurate.",
+        color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(start = 2.dp, bottom = 10.dp).testTag("dictation-engine-note"),
+    )
+    Text("Language you speak", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Chip("Auto: " + (if (appLang == "hi") "Hindi" else "English (India)"), lang == "auto", "dictation-lang-auto") { vm.extras.setDictationLang("auto") }
+        com.aura.agent.agent.SpeechLanguages.ALL.forEach { (code, label) -> Chip(label, lang == code, "dictation-lang-$code") { vm.extras.setDictationLang(code) } }
+    }
+    CardRow {
+        Column(Modifier.weight(1f)) {
+            Text("Keep listening through pauses", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text("Speak as long as you like, with pauses; it stops when you tap the mic or after a long silence. Off: it stops at your first pause.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        AuraSwitch(continuous, "dictation-continuous") { vm.extras.setDictationContinuous(it) }
+    }
     CardRow {
         Column(Modifier.weight(1f)) {
             Text("Tidy what I say (enhance)", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("Adds punctuation, removes umm and repeated words, fixes mistakes, keeps your language. You can always show the original.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+            Text("Adds punctuation, removes umm and repeated words, fixes misheard words, keeps your language. It happens after the words are in the box, so you never wait; you can always show the original.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
         }
         AuraSwitch(enhance, "dictation-enhance") { vm.extras.setDictationEnhance(it) }
     }
     if (enhance) {
         Text("Which model tidies it", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
         Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            listOf("free" to "A free model (if connected)", "active" to "My chosen model").forEach { (k, label) ->
-                val on = which == k
-                Text(label, color = if (on) A.onAccent else A.text, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                    modifier = Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(if (on) A.accent else A.surface).border(1.dp, if (on) A.accent else A.border, androidx.compose.foundation.shape.CircleShape)
-                        .clickable { vm.extras.setDictationModel(k) }.padding(horizontal = 14.dp, vertical = 8.dp).testTag("dictation-model-$k"))
-            }
+            listOf("free" to "A free model (if connected)", "active" to "My chosen model").forEach { (k, label) -> Chip(label, which == k, "dictation-model-$k") { vm.extras.setDictationModel(k) } }
         }
         Text("Connect a free provider (Settings > Free providers) so cleaning up your speech costs nothing.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(start = 2.dp))
     }

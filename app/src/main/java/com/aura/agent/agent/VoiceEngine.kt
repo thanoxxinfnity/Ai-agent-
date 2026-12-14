@@ -89,7 +89,7 @@ class VoiceEngine(
                 val key = store.voiceKey()
                 if (key.isBlank()) { speakOnPhone(id, clean); return@launch }
                 val voice = chosen?.takeIf { v -> com.aura.agent.net.GeminiTts.VOICES.any { it.name == v } } ?: store.voiceName()
-                val chunks = SpeechText.chunks(clean)
+                val chunks = SpeechText.chunks(clean, first = 200)   // a short first piece: the voice starts after one sentence, not after a paragraph
                 coroutineScope {
                     // fetch the next piece while the current one plays
                     var next = async { GeminiTts.synth(key, GeminiTts.styled(style(), chunks[0]), voice, base()) }
