@@ -30,9 +30,16 @@ class WindowTeamTest {
             val o = Json.parseToJsonElement(out.trim().lines().last()).jsonObject
             assertTrue("finished", o["done"]!!.jsonPrimitive.boolean)
             val r = o["result"]!!.jsonPrimitive.content
-            assertTrue(r, r.startsWith("Team \"Auto team\": 4 of 5 assignments done"))
+            assertTrue(r, r.startsWith("Team \"Auto team\": 5 of 6 assignments done"))
             assertTrue(r, r.contains("### Helper as Tester (the lead's model): test hello.txt") && r.contains("Helper report: tested hello.txt"))
             assertTrue("the role the lead gave reaches the member", seen0(o).contains("Your role for this task, given by the lead: Tester."))
+            // in a team of the user's, a member changes things only when the lead says so for that task
+            assertTrue("not allowed this time: reads only", seen0(o).contains("For this task you read and research only"))
+            assertTrue(r, r.contains("### Maker as Coder (the lead's model): write maker.txt") && r.contains("Maker report: wrote maker.txt"))
+            assertEquals("made by the maker", o["maker"]!!.jsonPrimitive.content)
+            val seenM = o["seen"]!!.jsonObject
+            assertTrue(seenM["maker_system"]!!.jsonPrimitive.content.contains("For this task you may change files"))
+            assertTrue("write_file" in seenM["maker_tools"]!!.jsonArray.map { it.jsonPrimitive.content })
             assertTrue(r, r.contains("### Builder (big-model): write hello.txt") && r.contains("Builder report: wrote hello.txt"))
             assertTrue(r, r.contains("Reviewer report: ERROR: Reviewer cannot use write_file (read and research only)"))
             assertTrue(r, r.contains("### Security expert (the lead's model)") && r.contains("Specialist report: no holes found"))

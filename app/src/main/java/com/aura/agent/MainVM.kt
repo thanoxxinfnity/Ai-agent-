@@ -484,8 +484,44 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     fun pinRepo(full: String) { viewModelScope.launch(Dispatchers.IO) { memoryRepo.pinRepo(full) } }
 
     fun shareFile(att: Attachment) {
+        if (att.remoteOnly) { shareLink(att); return }
         val f = java.io.File(att.path)
         a.voice.error.value = com.aura.agent.agent.AndroidActions.share(a, f).takeIf { it.startsWith("ERROR") }.orEmpty()
+    }
+
+    // ---- files kept outside the phone (Settings > Files Aura sends): the chat has a link, the file comes when it is wanted ----
+    /** the file being downloaded for a preview or a save, for the card's spinner */
+    val fetching = MutableStateFlow<String?>(null)
+
+    /** space taken by files Aura keeps on the phone (Settings > Files Aura sends) */
+    fun phoneFilesBytes(): Long = java.io.File(a.filesDir, "generated").walkTopDown().filter { it.isFile }.sumOf { it.length() }
+
+    fun openLink(att: Attachment) { att.url?.let { com.aura.agent.agent.AndroidActions.openUrl(a, it).takeIf { r -> r.startsWith("ERROR") }?.let { r -> attachMsg.value = r } } }
+
+    fun shareLink(att: Attachment) {
+        val url = att.url ?: return
+        val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, url).putExtra(android.content.Intent.EXTRA_SUBJECT, att.name)
+        com.aura.agent.agent.AndroidActions.launch(a, android.content.Intent.createChooser(send, "Share the link to ${att.name}"), "Share ${att.name}", url)
+    }
+
+    fun copyLink(att: Attachment) {
+        val url = att.url ?: return
+        runCatching { (a.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager).setPrimaryClip(android.content.ClipData.newPlainText(att.name, url)) }
+        attachMsg.value = ""
+    }
+
+    /** A passing copy of a file kept outside the phone; null (and a message) when it cannot be downloaded. */
+    private suspend fun fetchRemote(att: Attachment): Attachment? {
+        fetching.value = att.url
+        return try {
+            val f = com.aura.agent.agent.FileStores.download(a, att, com.aura.agent.agent.FileStores.cacheFile(a, att))
+            attachMsg.value = ""
+            att.copy(path = f.absolutePath)
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (e: Exception) {
+            attachMsg.value = "Could not download ${att.name}: ${e.message}"
+            null
+        } finally { fetching.value = null }
     }
 
     /** Packs everything in the built-in phone workspace into one ZIP and opens the share sheet. */
@@ -506,13 +542,25 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     val previewEdit = MutableStateFlow(false)
     /** text to put in the message box, for example "Edit report.md: " */
     val prefill = MutableStateFlow<String?>(null)
-    fun openPreview(att: Attachment) { previewEdit.value = false; previewFile.value = att }
+    fun openPreview(att: Attachment) {
+        if (att.remoteOnly) { viewModelScope.launch { fetchRemote(att)?.let { previewEdit.value = false; previewFile.value = it } }; return }
+        previewEdit.value = false; previewFile.value = att
+    }
     fun openEditor(att: Attachment) { previewEdit.value = true; previewFile.value = att }
     fun closePreview() { previewFile.value = null; previewEdit.value = false }
     fun askAboutFile(att: Attachment) { prefill.value = "Please change the file ${att.name}: "; closePreview() }
 
     fun saveFileToPhone(att: Attachment) {
-        viewModelScope.launch(Dispatchers.IO) { attachMsg.value = com.aura.agent.agent.AndroidActions.saveToPhone(a, java.io.File(att.path)) }
+        viewModelScope.launch(Dispatchers.IO) {
+            if (att.remoteOnly) {
+                // straight to the phone's Downloads: the passing copy is removed, so Aura keeps nothing
+                val got = fetchRemote(att) ?: return@launch
+                attachMsg.value = com.aura.agent.agent.AndroidActions.saveToPhone(a, java.io.File(got.path))
+                java.io.File(got.path).delete()
+                return@launch
+            }
+            attachMsg.value = com.aura.agent.agent.AndroidActions.saveToPhone(a, java.io.File(att.path))
+        }
     }
 
     fun removeCodespace() { store.setCodespace("", "") }

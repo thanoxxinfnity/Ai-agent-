@@ -55,8 +55,9 @@ data class ApprovalRule(val id: String, val pattern: String, val allow: Boolean)
 data class ProjectInfo(val id: String, val name: String, val instructions: String = "", val createdAt: Long = 0)
 
 /**
- * One member of an AI team: a name, what they do (their role and the user's instructions for them), the model they run on
- * (empty = the lead's model) and whether they may change files and run commands or only read and research.
+ * One member of an AI team: a name (by default its model's short name) and the model it runs on (empty = the lead's model).
+ * [role], [instructions] and [canChange] only matter in the Auto team: in the user's own teams the lead gives each member its
+ * role and says whether it may change things, task by task, in each chat.
  */
 @Serializable
 data class TeamMember(
@@ -70,10 +71,8 @@ data class TeamMember(
 )
 
 /**
- * An AI team the user built: the lead plans and hands each member the part of a big task that fits their role. The lead runs on
- * [leadModel] of [leadProviderId] when the user picked one (else on the chat's model), with the user's own [leadNote] for how to lead.
- * With [leadAssigns] the lead gives every member their work on each task; a member's role is optional (one the user typed is kept,
- * the others get theirs from the lead).
+ * An AI team the user built: only a [name] and its [members]. The lead is the chat's model; in each chat it decides which members the
+ * work needs and what each one does, and nothing about that is saved. The other fields are from older teams and are cleared on load.
  */
 @Serializable
 data class AiTeam(
@@ -140,14 +139,24 @@ class Extras(ctx: Context) {
     }
 
     // ---- AI teams: the user's own teams, and which one the AI leads ("" = it works alone, "auto" = it forms its own) ----
-    private val _teams = MutableStateFlow(runCatching { AppJson.decodeFromString<List<AiTeam>>(prefs.getString("teams", "[]") ?: "[]") }.getOrDefault(emptyList()))
+    // teams saved before they became only a name and members lose their old roles here: the lead decides those in each chat
+    private val _teams = MutableStateFlow(runCatching { AppJson.decodeFromString<List<AiTeam>>(prefs.getString("teams", "[]") ?: "[]") }.getOrDefault(emptyList()).map { tidy(it) })
     val teams: StateFlow<List<AiTeam>> = _teams.asStateFlow()
     private val _activeTeam = MutableStateFlow(prefs.getString("activeTeam", "") ?: "")
     val activeTeam: StateFlow<String> = _activeTeam.asStateFlow()
     private fun saveTeams() { prefs.edit().putString("teams", AppJson.encodeToString(_teams.value)).apply() }
-    /** Adds or replaces a team (kept to 20 teams of up to 8 members). A member left without a name is called "Member 2" and so on. */
+    /**
+     * Adds or replaces a team (kept to 20 teams of up to [com.aura.agent.agent.Teams.MAX_MEMBERS] members). A team is only its name
+     * (1 to 35 characters) and its members on their models: no roles are kept. A member left without a name is called "Member 2" and so on.
+     */
     @Synchronized fun saveTeam(t: AiTeam) {
-        val trimmed = t.members.map { it.copy(name = it.name.trim().take(40), role = it.role.trim().take(80), instructions = it.instructions.trim().take(2000)) }
+        val clean = tidy(t)
+        _teams.value = if (_teams.value.any { it.id == t.id }) _teams.value.map { if (it.id == t.id) clean else it } else (_teams.value + clean).takeLast(20)
+        saveTeams()
+    }
+    private fun tidy(t: AiTeam): AiTeam {
+        val s = com.aura.agent.agent.Teams.simple(t)
+        val trimmed = s.members.map { it.copy(name = it.name.trim().take(40)) }
         val taken = trimmed.map { it.name.lowercase() }.filter { it.isNotBlank() }.toMutableSet()
         val members = trimmed.mapIndexed { i, m ->
             if (m.name.isNotBlank()) m
@@ -158,9 +167,7 @@ class Extras(ctx: Context) {
                 m.copy(name = "Member $n")
             }
         }.distinctBy { it.name.lowercase() }.take(com.aura.agent.agent.Teams.MAX_MEMBERS)
-        val clean = t.copy(name = t.name.trim().take(40).ifBlank { "My team" }, goal = t.goal.trim().take(400), members = members, leadNote = t.leadNote.trim().take(2000))
-        _teams.value = if (_teams.value.any { it.id == t.id }) _teams.value.map { if (it.id == t.id) clean else it } else (_teams.value + clean).takeLast(20)
-        saveTeams()
+        return s.copy(name = t.name.trim().take(com.aura.agent.agent.Teams.NAME_MAX).trim().ifBlank { "My team" }, members = members)
     }
     @Synchronized fun removeTeam(id: String) {
         _teams.value = _teams.value.filterNot { it.id == id }; saveTeams()
@@ -528,6 +535,17 @@ class Extras(ctx: Context) {
     val dictationContinuous: StateFlow<Boolean> = _dContinuous.asStateFlow()
     fun setDictationContinuous(on: Boolean) { _dContinuous.value = on; prefs.edit().putBoolean("dictationContinuous", on).apply() }
 
+    // ---- where files from the sandbox are kept (Settings > Files Aura sends); keys stay here, encrypted ----
+    private val _fileStore = MutableStateFlow(runCatching { AppJson.decodeFromString<FileStoreConfig>(prefs.getString("fileStore", null) ?: "{}") }.getOrDefault(FileStoreConfig()).let { if (it.kind in FileStoreConfig.KINDS) it else it.copy(kind = "phone") })
+    val fileStore: StateFlow<FileStoreConfig> = _fileStore.asStateFlow()
+    @Synchronized fun setFileStore(c: FileStoreConfig) {
+        val clean = c.copy(kind = if (c.kind in FileStoreConfig.KINDS) c.kind else "phone", repo = c.repo.trim().removePrefix("https://github.com/").trim('/').ifBlank { "aura-files" },
+            driveClientId = c.driveClientId.trim(), driveSecret = c.driveSecret.trim(), s3Endpoint = c.s3Endpoint.trim().trimEnd('/'), s3Bucket = c.s3Bucket.trim(),
+            s3Region = c.s3Region.trim().ifBlank { "auto" }, s3Access = c.s3Access.trim(), s3Secret = c.s3Secret.trim())
+        _fileStore.value = clean; prefs.edit().putString("fileStore", AppJson.encodeToString(clean)).apply()
+    }
+    fun updateFileStore(f: (FileStoreConfig) -> FileStoreConfig) = setFileStore(f(_fileStore.value))
+
     // ---- model price filter ----
     private val _priceFilter = MutableStateFlow(prefs.getString("priceFilter", "all").let { if (it == "free" || it == "paid") it!! else "all" })
     /** which models the pickers show: "all", "free" or "paid" */
@@ -603,4 +621,30 @@ class Extras(ctx: Context) {
     fun removeFolder(id: String) = saveFolders(_folders.value.filterNot { it.id == id })
     fun setFolderEnabled(id: String, on: Boolean) = saveFolders(_folders.value.map { if (it.id == id) it.copy(enabled = on) else it })
     fun enabledFolders() = _folders.value.filter { it.enabled }
+}
+
+/**
+ * Where the files the sandbox gives the user are kept: "phone" (inside Aura, the default), "github" (release downloads in the user's
+ * repository), "drive" (the Aura folder of their Google Drive), "s3" (their own S3-style bucket: Cloudflare R2, Backblaze B2...) or
+ * "host" (a free file host, no key, public links). Outside the phone, the app keeps only a link and downloads a file when asked.
+ */
+@kotlinx.serialization.Serializable
+data class FileStoreConfig(
+    val kind: String = "phone",
+    val repo: String = "aura-files",
+    val repoPublic: Boolean = false,
+    val driveClientId: String = "",
+    val driveSecret: String = "",
+    val driveRefresh: String = "",
+    val driveFolder: String = "",
+    val driveEmail: String = "",
+    val s3Endpoint: String = "",
+    val s3Bucket: String = "",
+    val s3Region: String = "auto",
+    val s3Access: String = "",
+    val s3Secret: String = "",
+) {
+    val driveReady get() = driveClientId.isNotBlank() && driveSecret.isNotBlank() && driveRefresh.isNotBlank()
+    val s3Ready get() = s3Endpoint.isNotBlank() && s3Bucket.isNotBlank() && s3Access.isNotBlank() && s3Secret.isNotBlank()
+    companion object { val KINDS = listOf("phone", "github", "drive", "s3", "host") }
 }

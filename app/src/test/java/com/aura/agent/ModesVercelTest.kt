@@ -374,7 +374,7 @@ class ModeChipUiTest : UiBase() {
         app.store.setThinkMode(ThinkMode.MEDIUM)
         rule.waitForIdle()
         assertTrue("no separate thinking chip in the message box", rule.onAllNodesWithTag("mode-chip").fetchSemanticsNodes().isEmpty())
-        rule.onNodeWithTag("effort-label", useUnmergedTree = true).assertTextEquals(" · Medium")
+        assertTrue(rule.onNodeWithTag("model-label", useUnmergedTree = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString().endsWith(" · Medium"))
         rule.onNodeWithTag("model-chip").performClick(); rule.waitForIdle()
         assertTrue(text("EFFORT"))
         for (m in ThinkMode.entries) rule.onNodeWithTag("effort-" + m.id).assertExists()
@@ -382,10 +382,10 @@ class ModeChipUiTest : UiBase() {
         rule.onNodeWithTag("effort-ultra").performClick(); rule.waitForIdle()
         assertEquals(ThinkMode.ULTRA, app.store.thinkMode.value)
         assertTrue("the sheet stays open and explains the level", text("Deepest thinking"))
-        rule.onNodeWithTag("effort-label", useUnmergedTree = true).assertTextEquals(" · Ultra")
+        assertTrue(rule.onNodeWithTag("model-label", useUnmergedTree = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString().endsWith(" · Ultra"))
         rule.onNodeWithTag("effort-off").performClick(); rule.waitForIdle()
         assertEquals(ThinkMode.OFF, app.store.thinkMode.value)
-        assertTrue("Off shows only the model", rule.onAllNodesWithTag("effort-label", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+        assertTrue("Off shows only the model", " · " !in rule.onNodeWithTag("model-label", useUnmergedTree = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString())
         app.store.setThinkMode(ThinkMode.DEFAULT)
     }
 }

@@ -32,44 +32,27 @@ import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 
 /**
- * AI teams, in the hierarchical style: the main AI is the lead, the members each have a role, their own model and the user's
- * instructions. The lead plans and hands each member the part of a big task that fits their role (team_assign); every member
- * sees the whole roster, so everybody knows who does what. Members run like the research workers ([SubAgents]): their own short
+ * AI teams, in the hierarchical style: the main AI (the chat's model) is the lead and each member runs on its own model. A team the
+ * user makes is only a name and its members: in each chat the lead decides which members the work needs and what each one does
+ * (team_assign), and leaves the others idle. Nothing about those roles is saved, so a new chat starts fresh. Every member sees the
+ * whole roster, so everybody knows who is on the team. Members run like the research workers ([SubAgents]): their own short
  * conversation, a concise report back to the lead, at most 2 or 3 at a time on this phone. Members who may change things take
  * turns, so two of them never edit the same files at once.
  *
- * The user builds teams in the model sheet ("Team"), or picks the Auto team: the lead gets a Researcher, a Builder and a Reviewer
- * on the strongest models the user has, and may add a specialist for one task.
+ * The user builds teams in the model sheet ("Team": a name, then "Add members" picks models), or picks the Auto team: the lead gets
+ * a Researcher, a Builder and a Reviewer on the strongest models the user has, and may add a specialist for one task.
  */
 object Teams {
     const val AUTO = "auto"
-    const val MAX_MEMBERS = 8
+    const val MAX_MEMBERS = 12
+    const val NAME_MAX = 35
     const val MAX_ASSIGNMENTS = 6
     const val MEMBER_STEPS = 14
     const val READER_TIMEOUT_MS = 240_000L
     const val WRITER_TIMEOUT_MS = 480_000L
     const val TOOL = "team_assign"
 
-    /** Starting points for a new team. */
-    val TEMPLATES: List<AiTeam> = listOf(
-        AiTeam("tpl-app", "App builders", "Build and ship apps and websites", listOf(
-            TeamMember("a1", "Planner", "Architect", "Breaks the work into steps, picks the structure and the libraries, and says which files each part goes in."),
-            TeamMember("a2", "Coder", "Developer", "Writes and changes the code exactly as planned, then builds it and fixes what fails.", canChange = true),
-            TeamMember("a3", "Tester", "Quality checker", "Reads the changes, runs the tests, looks for bugs and missed cases, and says exactly what to fix."),
-        )),
-        AiTeam("tpl-research", "Research desk", "Find, check and explain information", listOf(
-            TeamMember("r1", "Researcher", "Researcher", "Searches the web and the documents, and collects the facts with their sources."),
-            TeamMember("r2", "Fact checker", "Fact checker", "Checks every claim against a second source and marks anything doubtful or out of date."),
-            TeamMember("r3", "Writer", "Writer", "Turns the checked facts into a clear, well-ordered answer in the user's language."),
-        )),
-        AiTeam("tpl-fix", "Bug squad", "Find and fix bugs", listOf(
-            TeamMember("f1", "Detective", "Debugger", "Reproduces the problem, reads the logs and the code, and finds the exact cause with file and line."),
-            TeamMember("f2", "Fixer", "Developer", "Makes the smallest correct fix for the cause found, then builds and tests it.", canChange = true),
-            TeamMember("f3", "Reviewer", "Code reviewer", "Checks the fix for side effects, security problems and missed cases."),
-        )),
-    )
-
-    /** One piece of work for one member. [role] only matters for a new specialist in the Auto team. */
+    /** One piece of work for one member: the role the lead gives it for this task, and whether it may change things (the user's own teams). */
     class Assignment(val member: String, val task: String, val role: String = "", val canChange: Boolean = false)
 
     /** The team in use, or null while the AI works alone. A team the user emptied counts as no team. */
@@ -121,6 +104,39 @@ object Teams {
 
     fun modelLabel(m: TeamMember, store: Store): String = modelOf(m, store)?.second ?: "the lead's model"
 
+    /** A model's own short name, without the provider's path: "accounts/x/models/glm-4p6" is "glm-4p6". */
+    fun shortName(model: String): String = model.trim().trimEnd('/').substringAfterLast('/').ifBlank { model.trim() }
+
+    /**
+     * New members from the models the user picked, each named after its model ("glm-4p6", a second one "glm-4p6 (2)"). A model already
+     * on the team is skipped, and the team stops at [MAX_MEMBERS]. The lead gives them their work in each chat.
+     */
+    fun membersFrom(picks: List<Pair<Provider, String>>, have: List<TeamMember>): List<TeamMember> {
+        val names = have.map { it.name.lowercase() }.toMutableSet()
+        val models = have.map { it.providerId + "/" + it.model }.toMutableSet()
+        val out = ArrayList<TeamMember>()
+        for ((p, m) in picks) {
+            if (have.size + out.size >= MAX_MEMBERS) break
+            if (m.isBlank() || !models.add(p.id + "/" + m)) continue
+            val base = shortName(m).take(34)
+            var name = base
+            var n = 2
+            while (name.lowercase() in names) name = "$base (${n++})"
+            names += name.lowercase()
+            out += TeamMember(Ids.id(), name, providerId = p.id, model = m, canChange = true)
+        }
+        return out
+    }
+
+    /**
+     * A team as the user makes it: a name and its members on their models, nothing else. No roles or instructions are kept (the lead
+     * decides who does what in each chat) and the lead is the chat's model.
+     */
+    fun simple(t: AiTeam): AiTeam = t.copy(
+        goal = "", leadProviderId = "", leadModel = "", leadNote = "", leadAssigns = true,
+        members = t.members.map { it.copy(role = "", instructions = "", canChange = true) },
+    )
+
     /** The model the lead runs on: the team's own lead model while it is usable, else null (the chat's model). */
     fun leadOf(team: AiTeam?, store: Store): Pair<Provider, String>? {
         if (team == null || team.leadProviderId.isBlank() || team.leadModel.isBlank()) return null
@@ -133,64 +149,62 @@ object Teams {
     /** The model of the team in use when its lead has one: the chat runs on it while the team is selected. */
     fun leadModel(app: App): Pair<Provider, String>? = leadOf(active(app), app.store)
 
-    /** True when the user gave this member a role or instructions of their own; otherwise the lead gives it a role with each task. */
-    @Suppress("UNUSED_PARAMETER")
-    fun fixedRole(team: AiTeam, m: TeamMember): Boolean = m.role.isNotBlank() || m.instructions.isNotBlank()
-
-    /** Members the lead gives a role to with each task. */
-    fun flexible(team: AiTeam): List<TeamMember> = if (team.id == AUTO) emptyList() else team.members.filterNot { fixedRole(team, it) }
+    /** True in the user's own teams: the lead gives each member its role and says whether it may change things, task by task. */
+    fun leadDecides(team: AiTeam): Boolean = team.id != AUTO
 
     private fun oneLine(s: String, max: Int) = s.replace(Regex("\\s+"), " ").trim().let { if (it.length > max) it.take(max - 3) + "..." else it }
 
-    /** Who is on the team and what each one does: every member and the lead see the same list. */
+    /** Who is on the team: every member and the lead see the same list. In the Auto team it also says what each one does. */
     fun roster(team: AiTeam, store: Store): String = team.members.joinToString("\n") { m ->
-        val what = if (fixedRole(team, m) || team.id == AUTO) {
+        if (leadDecides(team)) "- ${m.name} [model: ${modelLabel(m, store)}]"
+        else {
             val role = m.role.takeIf { it.isNotBlank() && !it.equals(m.name, true) }?.let { " ($it)" }.orEmpty()
-            "$role: " + oneLine(m.instructions.ifBlank { m.role.ifBlank { "general help" } }, 300)
-        } else ": no fixed role, the lead gives one with each task"
-        "- ${m.name}$what [model: ${modelLabel(m, store)}; " + (if (m.canChange) "can change files and run commands" else "reads and researches only") + "]"
+            "- ${m.name}$role: " + oneLine(m.instructions.ifBlank { m.role.ifBlank { "general help" } }, 300) +
+                " [model: ${modelLabel(m, store)}; " + (if (m.canChange) "can change files and run commands" else "reads and researches only") + "]"
+        }
     }
 
     /** What the lead is told about its team, at the end of its instructions. */
     fun leadPrompt(team: AiTeam, store: Store): String = buildString {
         append("YOUR TEAM: you lead the AI team \"${team.name}\"")
         if (team.goal.isNotBlank()) append(" (its purpose: ${oneLine(team.goal, 300)})")
-        append(". The members, and what each one does:\n").append(roster(team, store))
-        if (team.leadNote.isNotBlank()) append("\n\nHow the user wants you to lead: ").append(team.leadNote.trim().take(2000))
-        if (team.leadAssigns) {
-            append("\n\nThe user wants you to run the work through this team: for every task that is more than a quick question or a small fix, ")
-            append("make a short plan and give every member a part that fits them (their role and their model), then check and combine what they report.")
-        }
-        val free = flexible(team)
-        if (free.isNotEmpty()) {
-            append("\n\nYou decide who does what: ")
-            append(if (free.size == team.members.size) "the user left the roles to you. " else "${free.joinToString { it.name }} have no fixed role. ")
-            append("For a big task, give each of them the role that fits the work, their model and whether they can change things ")
-            append("(for example a planner, a coder, a tester, a researcher or a reviewer), and put it as \"role\" in each $TOOL assignment, ")
-            append("with the member's name exactly as listed. Keep a member's role while the task lasts unless the work changes, ")
-            append("and say the roles to the user in one short line before you start.")
-        }
-        append("\n\nHow to lead it: for a big or many-sided task, first make a short plan, then hand each member the part that fits their role with ")
-        append("$TOOL. Do quick questions and small fixes yourself; do not call the team for them. ")
+        if (leadDecides(team)) {
+            append(". Its members, each on its own model:\n").append(roster(team, store))
+            append("\n\nThe team has no fixed roles: in this chat you decide who works and what each one does. For a big or many-sided task, ")
+            append("pick only the members the work really needs (often one to three, never everyone just because they are on the team), choosing each ")
+            append("one by what its model is good at, and give each of them a role (\"role\") and a task in $TOOL. Set \"can_change\" true only for ")
+            append("a member who must edit files or run commands; the others read and research. Members the work does not need stay idle. ")
+            append("These roles last only for this chat: nothing about them is saved, and a new chat starts fresh. Say who does what to the user ")
+            append("in one short line before you start, and keep a member's role while the task lasts unless the work changes.")
+        } else append(". The members, and what each one does:\n").append(roster(team, store))
+        append("\n\nHow to lead it: for a big or many-sided task, first make a short plan, then hand out the parts with $TOOL. ")
+        append("Do quick questions and small fixes yourself; do not call the team for them. ")
         append("Assignments in one $TOOL call run at the same time (members who change things take turns); when one part needs another's result, ")
         append("wait for it and pass it on in the next $TOOL call. Members do not see this chat: write each task so it stands alone, with the goal, ")
         append("the repository or folder, the file paths and what to report back. Everyone on the team knows the whole roster. ")
-        append("Check what members report before you rely on it, have important changes checked by a member who reviews if there is one, ")
+        append("Check what members report before you rely on it, have important changes checked by another member when the work is big, ")
         append("and give the user one final answer that says briefly who did what. If $TOOL fails, do that part yourself.")
         if (team.id == AUTO) append(" This is the Auto team, formed from the strongest models available: you may also add a specialist for one task by giving a new member name and a role in the assignment; a specialist reads and researches only.")
     }
 
-    /** A member's own instructions: who they are, the whole team, and to do only their part. */
-    fun memberPrompt(team: AiTeam, m: TeamMember, store: Store, repo: String = "", writes: Boolean = m.canChange, given: String = ""): String = buildString {
-        append("You are ${m.name}, a member of the AI team \"${team.name}\". The lead (the main assistant, on ${leadLabel(team, store)}) plans the work and gives each member a part. ")
-        if (fixedRole(team, m) || team.id == AUTO) {
+    /**
+     * A member's own instructions: who they are, the whole team, and to do only their part. [writes] null means it is decided with each
+     * task (window mode, where the sandbox adds it).
+     */
+    fun memberPrompt(team: AiTeam, m: TeamMember, store: Store, repo: String = "", writes: Boolean? = if (leadDecides(team)) null else m.canChange, given: String = ""): String = buildString {
+        append("You are ${m.name}, a member of the AI team \"${team.name}\". The lead (the main assistant, on ${leadLabel(team, store)}) plans the work and gives each member it needs a part. ")
+        if (!leadDecides(team)) {
             if (m.role.isNotBlank()) append("Your role: ${oneLine(m.role, 100)}. ")
             if (m.instructions.isNotBlank()) append("\nYour instructions: ${m.instructions.trim().take(2000)}\n")
         } else if (given.isNotBlank()) append("Your role for this task, given by the lead: ${oneLine(given, 100)}. Work the way that role does. ")
         else append("The lead gives you your role with each task; it is in the task. ")
-        append("\nThe whole team, so you know who does what:\n").append(roster(team, store))
-        append("\n\nDo only your part. When something belongs to another member's role, do not do it: say in your report what they should do. ")
-        append(if (writes) "You may change files and run commands with your tools, but only what your task needs. " else "You can read and research only; you cannot change anything. ")
+        append("\nThe whole team:\n").append(roster(team, store))
+        append("\n\nDo only your part. When something belongs to another member's part, do not do it: say in your report what they should do. ")
+        when (writes) {
+            true -> append("You may change files and run commands with your tools, but only what your task needs. ")
+            false -> append("You can read and research only; you cannot change anything. ")
+            null -> {}
+        }
         if (repo.isNotBlank()) append("The chat's repository is $repo. ")
         append("Finish with a concise report (under 300 words): what you did, the files and lines involved, the results, and anything left open. No emoji.")
     }
@@ -204,13 +218,14 @@ object Teams {
             putJsonObject("properties") {
                 putJsonObject("assignments") {
                     put("type", "array")
-                    put("description", "Up to $MAX_ASSIGNMENTS assignments, one per member")
+                    put("description", "Up to $MAX_ASSIGNMENTS assignments, one per member the work needs; leave out members it does not need")
                     putJsonObject("items") {
                         put("type", "object")
                         putJsonObject("properties") {
                             putJsonObject("member") { put("type", "string"); put("description", "The member's name from YOUR TEAM") }
                             putJsonObject("task") { put("type", "string"); put("description", "Everything the member needs: goal, repository or folder, files, what to report") }
-                            putJsonObject("role") { put("type", "string"); put("description", "The member's role for this task when the lead decides the roles; in the Auto team, also the role of a new specialist") }
+                            putJsonObject("role") { put("type", "string"); put("description", "The member's role for this task (you decide the roles); in the Auto team, only for a new specialist") }
+                            putJsonObject("can_change") { put("type", "boolean"); put("description", "true only when this member must edit files or run commands for its part (they take turns); else it reads and researches. Not used in the Auto team") }
                         }
                         putJsonArray("required") { add("member"); add("task") }
                     }
@@ -277,9 +292,10 @@ object Teams {
         putJsonArray("members") {
             for (m in team.members) add(buildJsonObject {
                 put("name", m.name)
-                put("role", if (fixedRole(team, m) || team.id == AUTO) m.role else "")
-                put("can_change", m.canChange)
-                if (!fixedRole(team, m) && team.id != AUTO) put("flex", true)   // the sandbox adds the role the lead gives with each task
+                put("role", if (leadDecides(team)) "" else m.role)
+                // in the user's own teams the lead says with each task who may change things; the sandbox adds that and the role
+                put("can_change", if (leadDecides(team)) true else m.canChange)
+                if (leadDecides(team)) put("flex", true)
                 put("system", memberPrompt(team, m, store, repo) + note)
                 // a member's own model goes along only when the sandbox can call it (an OpenAI-style provider); else it uses the lead's
                 val own = (modelOf(m, store) ?: leadOf(team, store))?.let { (p, model) -> Llm.windowSpec(p, model) }
@@ -306,8 +322,8 @@ class TeamWork(private val app: App) {
         val todo = list.take(Teams.MAX_ASSIGNMENTS)
         val extra = ArrayList<TeamMember>()
         val members = todo.map { Teams.memberFor(team, it, app.store, extra) }
-        // a member without a fixed role works in the role the lead gave for this task
-        fun given(i: Int) = members[i]?.takeIf { !Teams.fixedRole(team, it) && team.id != Teams.AUTO }?.let { todo[i].role }.orEmpty()
+        // in the user's own teams a member works in the role the lead gave for this task, and changes things only when the lead says so
+        fun given(i: Int) = members[i]?.takeIf { Teams.leadDecides(team) }?.let { todo[i].role }.orEmpty()
         val who = todo.mapIndexed { i, a -> members[i]?.let { m -> m.name + (given(i).takeIf { it.isNotBlank() }?.let { " as ${it.take(60)}" } ?: "") + " (" + Teams.modelLabel(m, app.store) + ")" } ?: a.member }
         val gate = Semaphore(maxParallel)
         val writer = Mutex()
@@ -315,7 +331,7 @@ class TeamWork(private val app: App) {
             async {
                 val m = members[i] ?: return@async Swarm.Result(i, a.task, "There is no member named \"${a.member}\". Members: " + team.members.joinToString { it.name } + "." +
                     (if (team.id == Teams.AUTO) " To add a specialist, give a role too." else ""), Swarm.Result.Status.FAILED)
-                val writes = m.canChange && !parent.readOnly && !parent.plan
+                val writes = (if (Teams.leadDecides(team)) a.canChange else m.canChange) && !parent.readOnly && !parent.plan
                 suspend fun once(): Swarm.Result {
                     val limit = if (writes) Teams.WRITER_TIMEOUT_MS else Teams.READER_TIMEOUT_MS
                     return try {

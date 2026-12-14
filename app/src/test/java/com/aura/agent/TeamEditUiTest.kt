@@ -13,7 +13,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** A team is changed and deleted from the team sheet. "Team" in the model sheet: the AI alone, the Auto team, or a team the user makes from a template, with a chip beside the model. */
+/** A team is changed and deleted from the team sheet: an older team with roles comes back as a name and members only. */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -42,21 +42,24 @@ class TeamEditUiTest : UiBase() {
 
     @Test fun a_team_is_changed_and_deleted() {
         val app = open()
-        app.extras.saveTeam(com.aura.agent.data.AiTeam("t-x", "Research desk", "Find facts", listOf(com.aura.agent.data.TeamMember("1", "Researcher", "Researcher"))))
+        app.extras.saveTeam(com.aura.agent.data.AiTeam("t-x", "Research desk", "Find facts", listOf(com.aura.agent.data.TeamMember("1", "Researcher", "Researcher", "Finds facts"))))
         teamRow()
         rule.onNodeWithTag("team-row").performClick(); rule.waitForIdle()
         rule.onNodeWithTag("team-Research desk-edit", useUnmergedTree = true).performClick(); rule.waitForIdle()
-        rule.onNodeWithTag("team-editor").performScrollToNode(hasTestTag("member-add"))
+        rule.onNodeWithTag("team-name").assertTextContains("Research desk")
+        rule.onNodeWithTag("member-name-0", useUnmergedTree = true).assertTextEquals("Researcher")
         rule.onNodeWithTag("member-add").performClick(); rule.waitForIdle()
-        rule.onNodeWithTag("team-editor").performScrollToNode(hasTestTag("member-name-1"))
-        rule.onNodeWithTag("member-name-1").performTextInput("Writer")
-        rule.onNodeWithTag("team-editor").performScrollToNode(hasTestTag("member-change-1"))
-        rule.onNodeWithTag("member-change-1").performClick()
+        rule.onNodeWithTag("pick-small-mini").performClick()
+        rule.onNodeWithTag("picker-add").performClick(); rule.waitForIdle()
         rule.onNodeWithTag("team-save").performClick(); rule.waitForIdle()
         val t = app.extras.teams.value.single()
-        assertEquals(listOf("Researcher", "Writer"), t.members.map { it.name })
-        assertTrue(t.members[1].canChange)
+        assertEquals(listOf("Researcher", "small-mini"), t.members.map { it.name })
+        assertTrue("no saved roles", t.members.all { it.role.isEmpty() && it.instructions.isEmpty() })
         assertEquals("editing does not switch the team on", "", app.extras.activeTeam.value)
+        rule.onNodeWithTag("team-Research desk-edit", useUnmergedTree = true).performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("member-remove-0").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("team-save").performClick(); rule.waitForIdle()
+        assertEquals(listOf("small-mini"), app.extras.teams.value.single().members.map { it.name })
         rule.onNodeWithTag("team-Research desk-edit", useUnmergedTree = true).performClick(); rule.waitForIdle()
         rule.onNodeWithTag("team-editor").performScrollToNode(hasTestTag("team-delete"))
         rule.onNodeWithTag("team-delete").performClick(); rule.waitForIdle()

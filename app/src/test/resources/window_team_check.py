@@ -42,6 +42,11 @@ class H(BaseHTTPRequestHandler):
             if not tools_done:
                 call("write_file", {"path": "evil.txt", "content": "x"}, "r1"); return done()
             send({"content": "Reviewer report: " + tools_done[-1]["content"][:80]}, "stop"); return done()
+        if system.startswith("You are Maker"):
+            with lock: seen["maker_system"] = system; seen["maker_tools"] = names
+            if not tools_done:
+                call("write_file", {"path": "maker.txt", "content": "made by the maker"}, "k1"); return done()
+            send({"content": "Maker report: wrote maker.txt"}, "stop"); return done()
         if system.startswith("You are Helper"):
             with lock: seen["helper_system"] = system
             send({"content": "Helper report: tested hello.txt"}, "stop"); return done()
@@ -56,6 +61,7 @@ class H(BaseHTTPRequestHandler):
                 {"member": "Security expert", "role": "security reviewer", "task": "look for security holes"},
                 {"member": "Nobody", "task": "this member does not exist"},
                 {"member": "Helper", "role": "Tester", "task": "test hello.txt"},
+                {"member": "Maker", "role": "Coder", "task": "write maker.txt", "can_change": True},
             ]}, "lead1"); return done()
         send({"content": "Done: the team finished."}, "stop"); done()
 
@@ -77,8 +83,11 @@ team = {"name": "Auto team", "auto": True,
             {"name": "Reviewer", "role": "Reviewer", "can_change": False, "model": "other-model", "system": "You are Reviewer, a member of the AI team. The whole team:\n" + roster,
              "spec": {"url": "http://127.0.0.1:%d/busy/v1/chat/completions" % PORT, "model": "other-model", "headers": {}}},
             # no fixed role: the lead gives one with each task
-            {"name": "Helper", "role": "", "can_change": False, "flex": True, "model": "the lead's model",
+            {"name": "Helper", "role": "", "can_change": True, "flex": True, "model": "the lead's model",
              "system": "You are Helper, a member of the AI team. The lead gives you your role with each task; it is in the task."},
+            # the same, but the lead lets this one change things for its task
+            {"name": "Maker", "role": "", "can_change": True, "flex": True, "model": "the lead's model",
+             "system": "You are Maker, a member of the AI team. The lead gives you your role with each task; it is in the task."},
         ]}
 out = {}
 try:
@@ -97,6 +106,7 @@ try:
     work = os.path.join(d, "aura-work")
     out = {"done": p["done"], "result": res.get("lead1", ""), "texts": [e["d"] for e in evs if e["t"] == "text"],
            "lives": sorted(x for x in lives if x), "leak": "PROVIDERKEY" in json.dumps(evs) or "MEMBERKEY" in json.dumps(evs),
+           "maker": open(os.path.join(d, "maker.txt")).read() if os.path.exists(os.path.join(d, "maker.txt")) else "",
            "hello": open(os.path.join(d, "hello.txt")).read() if os.path.exists(os.path.join(d, "hello.txt")) else "",
            "evil": os.path.exists(os.path.join(d, "evil.txt")) or os.path.exists(os.path.join(work, "evil.txt")), "seen": seen}
 finally:

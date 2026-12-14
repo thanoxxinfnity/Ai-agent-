@@ -187,6 +187,8 @@ class SandboxWindow(private val app: App) {
             putJsonArray("skills") {
                 for (sk in app.store.enabledSkills()) add(buildJsonObject { put("name", sk.name); put("description", sk.description); put("content", sk.instructions.take(30_000)) })
             }
+            // where the files it gives the user are kept (Settings > Files Aura sends): uploaded from there, the chat keeps a link
+            FileStores.forSandbox(app)?.let { put("store", it) }
         }
     }
 
@@ -376,10 +378,36 @@ class SandboxWindow(private val app: App) {
         }
     }
 
-    /** Downloads a file the sandbox agent sent into the app's own folder; null when it cannot be fetched (after a few tries). */
+    /**
+     * A file the sandbox agent sent. Kept outside the phone (the sandbox uploaded it): only the link is kept, plus a small picture to
+     * show in the chat. Otherwise it is downloaded into the app's own folder; when the sandbox could not reach the free file host the
+     * user chose, the phone uploads it there itself and keeps only the link. Null when it cannot be fetched (after a few tries).
+     */
     private suspend fun fetchFile(chatId: String, f: JsonObject): com.aura.agent.data.Attachment? {
-        val path = f["path"]?.jsonPrimitive?.contentOrNull ?: return null
-        val name = com.aura.agent.data.ImageFiles.safeName(f["name"]?.jsonPrimitive?.contentOrNull?.ifBlank { null } ?: path.substringAfterLast('/'))
+        fun str(k: String) = f[k]?.jsonPrimitive?.contentOrNull?.takeIf { it.isNotBlank() }
+        val path = str("path")
+        val name = com.aura.agent.data.ImageFiles.safeName(str("name") ?: path?.substringAfterLast('/') ?: "file")
+        val url = str("url")
+        val size = f["size"]?.jsonPrimitive?.longOrNull ?: 0L
+        val local = path?.let { download(chatId, it, name) }
+        if (url != null) {
+            val mime = if (name.endsWith(".apk", true)) "application/vnd.android.package-archive" else AndroidActions.mimeOf(java.io.File(name))
+            return (local ?: com.aura.agent.data.Attachment(name, mime, size, "", "file"))
+                .copy(url = url, where = str("where"), ref = str("ref"), label = str("label"))
+        }
+        if (local == null) return null
+        if (str("store_failed") == "host" && app.extras.fileStore.value.kind == "host") {
+            val up = runCatching { FreeHost.upload(java.io.File(local.path), local.mime) }.getOrNull()
+            if (up != null) {
+                val small = local.kind == "image" && local.size <= 3L * 1024 * 1024
+                if (!small) java.io.File(local.path).delete()   // only the link stays on the phone
+                return local.copy(path = if (small) local.path else "", kind = if (small) local.kind else "file", url = up.url, where = "host", ref = up.ref, label = up.label)
+            }
+        }
+        return local
+    }
+
+    private suspend fun download(chatId: String, path: String, name: String): com.aura.agent.data.Attachment? {
         val dir = java.io.File(app.filesDir, "generated").also { it.mkdirs() }
         var dest = java.io.File(dir, name); var n = 2
         val stem = name.substringBeforeLast('.', name); val ext = if ('.' in name) "." + name.substringAfterLast('.') else ""

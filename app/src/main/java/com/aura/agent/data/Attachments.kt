@@ -14,9 +14,18 @@ import kotlinx.serialization.encodeToString
 import java.io.ByteArrayOutputStream
 import java.io.File
 
-/** An image or file the user attached to a message. The bytes live in the app's private storage. */
+/**
+ * An image or file in a message. The bytes live in the app's private storage ([path]), or, for a file kept outside the phone
+ * (Settings > Files Aura sends), only a link: [url] to open, [where] it is ("github", "drive", "s3", "host"), [ref] what the app
+ * downloads it with (GitHub's API address, the Drive file id, the storage key, or how a free host hands it out), [label] for the card.
+ * A picture kept outside can still have a small copy in [path], to show in the chat.
+ */
 @Serializable
-data class Attachment(val name: String, val mime: String, val size: Long, val path: String, val kind: String)
+data class Attachment(val name: String, val mime: String, val size: Long, val path: String, val kind: String,
+                      val url: String? = null, val where: String? = null, val ref: String? = null, val label: String? = null) {
+    /** kept outside the phone, with no copy here */
+    val remoteOnly: Boolean get() = url != null && (path.isBlank() || !File(path).isFile)
+}
 
 object Attachments {
     const val MAX_FILES = 6

@@ -3,9 +3,9 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "24"
+VERSION = "26"
 
-import base64, hmac, json, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import base64, hashlib, hmac, json, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -1037,6 +1037,7 @@ def _task_secrets(task):
     if tok:
         out.append(tok)
     out += [v for v in (task.get("keys") or {}).values() if "\n" not in v[:200]]
+    out += _store_secrets(task)
     out += _env_secrets(_base_env())
     if AURA_PASS:
         out.append(AURA_PASS)
@@ -1316,7 +1317,8 @@ BG_TOOLS = [
 CHAT_TOOLS = [
     _fn("send_file", "Give the user a file from this machine inside the app: it appears in the chat as a card with Download and Share (and "
         "Preview for text, images and PDF). Any type: an APK you built, a zip, a PDF, a report. Use it whenever the user should get the file "
-        "itself, for example right after building an APK (up to 100 MB).",
+        "itself, for example right after building an APK (up to 100 MB; up to 2 GB when the user keeps files in GitHub, Drive or their storage, "
+        "which the result then names with a link).",
         {"path": {"type": "string", "description": "the file, absolute or relative to the work folder"},
          "name": {"type": "string", "description": "the name the user sees (default: the file's own name)"}}, ["path"]),
     _fn("watch", "Be told the moment something happens, without checking again and again. Runs `command` in the background; every line it "
@@ -1333,10 +1335,13 @@ CHAT_TOOLS = [
 TEAM_TOOL = _fn("team_assign", "Hand parts of the work to members of your AI team (listed in YOUR TEAM). Each assignment names a member and a task "
                 "that stands alone; the members work at the same time on their own models and you get one merged report of what each did. "
                 "Use it for big or many-sided tasks.",
-                {"assignments": {"type": "array", "description": "Up to 6 assignments, one per member", "items": {"type": "object", "properties": {
+                {"assignments": {"type": "array", "description": "Up to 6 assignments, one per member the work needs; leave out members it does not need",
+                                 "items": {"type": "object", "properties": {
                     "member": {"type": "string", "description": "The member's name from YOUR TEAM"},
                     "task": {"type": "string", "description": "Everything the member needs: goal, folder, files, what to report"},
-                    "role": {"type": "string", "description": "The member's role for this task when the lead decides the roles; in the Auto team, also the role of a new specialist"}}, "required": ["member", "task"]}}},
+                    "role": {"type": "string", "description": "The member's role for this task (you decide the roles); in the Auto team, only for a new specialist"},
+                    "can_change": {"type": "boolean", "description": "true only when this member must edit files or run commands for its part (they take turns); "
+                                   "else it reads and researches. Not used in the Auto team"}}, "required": ["member", "task"]}}},
                 ["assignments"])
 
 SKILL_TOOL = _fn("use_skill", "Load the full instructions of one of the skills listed in the system prompt.", {"name": {"type": "string"}}, ["name"])
@@ -1466,7 +1471,7 @@ def _team_clean(t):
     if not isinstance(t, dict):
         return None
     out = []
-    for m in (t.get("members") or [])[:8]:
+    for m in (t.get("members") or [])[:12]:
         if not isinstance(m, dict) or not str(m.get("name") or "").strip() or not str(m.get("system") or "").strip():
             continue
         spec = m.get("spec") if isinstance(m.get("spec"), dict) else None
@@ -1497,17 +1502,21 @@ def _team_member(team, name, role, extra):
     return m
 
 
-def _member_run(task, m, text, role=""):
-    allowed = None if m["can_change"] else TEAM_READ_TOOLS
+def _member_run(task, m, text, role="", writes=None):
+    writes = m["can_change"] if writes is None else writes
+    allowed = None if writes else TEAM_READ_TOOLS
     system = m["system"]
-    if m.get("flex") and role:   # no fixed role: the lead gave one with this task
-        system += "\n\nYour role for this task, given by the lead: %s. Work the way that role does." % " ".join(role.split())[:100]
+    if m.get("flex"):   # one of the user's own teams: the lead gives the role, and says whether the member may change things, with each task
+        if role:
+            system += "\n\nYour role for this task, given by the lead: %s. Work the way that role does." % " ".join(role.split())[:100]
+        system += ("\nFor this task you may change files and run commands with your tools, but only what the task needs." if writes
+                   else "\nFor this task you read and research only; you cannot change anything.")
     tools = [t for t in task["tools"] if t["function"]["name"] not in TEAM_NEVER and (allowed is None or t["function"]["name"] in allowed)]
     names = {t["function"]["name"] for t in tools}
     sub = _MemberTask(task, m["name"], tools)
     msgs = [{"role": "user", "content": text}]
     spec = dict(m["spec"]) if m.get("spec") else task["spec"]
-    limit = 480 if m["can_change"] else 240
+    limit = 480 if writes else 240
     deadline = time.time() + limit
     last = ""
     sub["live"] = "working"
@@ -1564,6 +1573,10 @@ def _team_assign(task, a):
     def given(i):
         return str(todo[i].get("role") or "").strip() if members[i] and members[i].get("flex") else ""
 
+    def writes(i):   # in the user's own teams the lead says with each task who may change things
+        m = members[i]
+        return bool(m["can_change"] and (todo[i].get("can_change") is True if m.get("flex") else True))
+
     def work(i):
         m = members[i]
         if m is None:
@@ -1571,12 +1584,12 @@ def _team_assign(task, a):
                           " To add a specialist, give a role too." if team.get("auto") else ""))
             return
         try:
-            if m["can_change"]:
+            if writes(i):
                 with writer, gate:
-                    results[i] = (True, _member_run(task, m, str(todo[i]["task"]), given(i)))
+                    results[i] = (True, _member_run(task, m, str(todo[i]["task"]), given(i), True))
             else:
                 with gate:
-                    results[i] = (True, _member_run(task, m, str(todo[i]["task"]), given(i)))
+                    results[i] = (True, _member_run(task, m, str(todo[i]["task"]), given(i), False))
         except Cancelled:
             results[i] = (False, "Stopped.")
         except Exception as e:
@@ -1609,7 +1622,9 @@ SEND_MAX = 100 * 1024 * 1024
 
 
 def _send_file(task, a):
-    """A copy is kept apart (so a later build or clean-up cannot change it) and the phone downloads it into the chat."""
+    """The file goes where the user keeps files (Settings > Files Aura sends): uploaded from here to their GitHub, Google Drive, storage
+    or a free file host, so the phone keeps only a link; or, the default, a copy is kept apart (so a later build or clean-up cannot
+    change it) and the phone downloads it into the chat. A small picture also comes to the phone, to show in the chat."""
     path = os.path.expanduser(str(a.get("path") or "").strip())
     if not path:
         return "ERROR: path required", True
@@ -1618,23 +1633,297 @@ def _send_file(task, a):
     if not os.path.isfile(path):
         return "ERROR: no such file: " + path, True
     size = os.path.getsize(path)
-    if size > SEND_MAX:
-        return "ERROR: the file is %d MB; files up to %d MB can be given in the chat. Upload it somewhere (a GitHub release) and give the link." % (size >> 20, SEND_MAX >> 20), True
+    st = task.get("store") or {}
+    kind = st.get("kind") if st.get("kind") in STORE_MAX else ""
+    if size > STORE_MAX.get(kind, SEND_MAX):
+        return ("ERROR: the file is %d MB; files up to %d MB can be given in the chat%s. Upload it somewhere (a GitHub release) and give the link."
+                % (size >> 20, STORE_MAX.get(kind, SEND_MAX) >> 20, (" with " + STORE_NAMES[kind]) if kind else "")), True
     name = os.path.basename(str(a.get("name") or "").strip()) or os.path.basename(path)
-    os.makedirs(SENT_DIR, exist_ok=True)
-    now = time.time()
-    for f in os.listdir(SENT_DIR):   # copies older than a day were fetched long ago
-        fp = os.path.join(SENT_DIR, f)
+    mime = _mime(name)
+    up, fail = None, ""
+    if kind:
         try:
-            if now - os.path.getmtime(fp) > 86400:
-                os.remove(fp)
-        except OSError:
-            pass
-    task["sent_n"] = task.get("sent_n", 0) + 1
-    keep = os.path.join(SENT_DIR, "%x-%d-%s" % (int(now * 1000), task["sent_n"], re.sub(r"[^\w.\- ]+", "_", name)[:120]))
-    shutil.copyfile(path, keep)
-    task["sent_file"] = {"path": keep, "name": name, "size": size}
-    return "Sent %s (%s) to the user's chat: it shows as a card they can download, share or open." % (name, _human(size)), False
+            up = STORE_UPLOAD[kind](task, st, path, name, size, mime)
+        except Exception as e:
+            fail = _hide(str(e), _task_secrets(task))[:300] or e.__class__.__name__
+    local = up is None or (mime.startswith("image/") and size <= PREVIEW_MAX)
+    if local and size > SEND_MAX:
+        return "ERROR: could not keep it in %s (%s), and at %d MB it is too big for the chat itself. Upload it somewhere (a GitHub release) and give the link." % (
+            STORE_NAMES[kind], fail, size >> 20), True
+    sent = {"name": name, "size": size}
+    if local:
+        os.makedirs(SENT_DIR, exist_ok=True)
+        now = time.time()
+        for f in os.listdir(SENT_DIR):   # copies older than a day were fetched long ago
+            fp = os.path.join(SENT_DIR, f)
+            try:
+                if now - os.path.getmtime(fp) > 86400:
+                    os.remove(fp)
+            except OSError:
+                pass
+        task["sent_n"] = task.get("sent_n", 0) + 1
+        keep = os.path.join(SENT_DIR, "%x-%d-%s" % (int(now * 1000), task["sent_n"], re.sub(r"[^\w.\- ]+", "_", name)[:120]))
+        shutil.copyfile(path, keep)
+        sent["path"] = keep
+    if up:
+        sent.update(up)
+        task["sent_file"] = sent
+        return "Sent %s (%s) to the user's chat: it is kept in %s and shows as a card they can open or download. Link: %s" % (
+            name, _human(size), up["label"], up["url"]), False
+    if fail:
+        sent["store_failed"] = kind   # the app can still put it there from the phone (the free host)
+        sent["reason"] = fail
+    task["sent_file"] = sent
+    note = ""
+    if fail and kind == "host":
+        note = " (This machine cannot reach the free file hosts, so the app uploads it from the phone and keeps only the link.)"
+    elif fail:
+        note = " (It could not be kept in %s: %s. It went to the phone instead.)" % (STORE_NAMES[kind], fail)
+    return "Sent %s (%s) to the user's chat: it shows as a card they can download, share or open.%s" % (name, _human(size), note), False
+
+
+# ---- where the user keeps files (Settings > Files Aura sends); uploads go straight from this machine
+STORE_MAX = {"github": 2000 << 20, "drive": 5000 << 20, "s3": 5000 << 20, "host": 4000 << 20}
+STORE_NAMES = {"github": "their GitHub", "drive": "their Google Drive", "s3": "their storage", "host": "the free file host"}
+PREVIEW_MAX = 3 << 20   # a picture this small also comes to the phone, to show in the chat
+CATBOX_MAX = 200 << 20
+GOOGLE_TOKEN = os.environ.get("AURA_GOOGLE_TOKEN_URL", "https://oauth2.googleapis.com/token")
+DRIVE_UPLOAD = os.environ.get("AURA_DRIVE_UPLOAD_URL", "https://www.googleapis.com/upload/drive/v3/files")
+CATBOX_URL = os.environ.get("AURA_CATBOX_URL", "https://catbox.moe/user/api.php")
+TEMPSH_URL = os.environ.get("AURA_TEMPSH_URL", "https://temp.sh/upload")
+GOFILE_URL = os.environ.get("AURA_GOFILE_URL", "https://upload.gofile.io/uploadfile")
+_UP = urllib.request.build_opener()
+
+
+def _mime(name):
+    if name.lower().endswith(".apk"):
+        return "application/vnd.android.package-archive"
+    return mimetypes.guess_type(name)[0] or "application/octet-stream"
+
+
+def _store_clean(st):
+    """What the app sent about where files go; only the fields each place needs."""
+    if not isinstance(st, dict) or st.get("kind") not in STORE_MAX:
+        return None
+    keep = {"github": ("repo", "public"), "drive": ("client_id", "client_secret", "refresh_token", "folder"),
+            "s3": ("endpoint", "bucket", "region", "access_key", "secret_key", "prefix"), "host": ()}[st["kind"]]
+    out = {"kind": st["kind"]}
+    for k in keep:
+        v = st.get(k)
+        out[k] = v if isinstance(v, bool) else str(v or "")[:4000]
+    return out
+
+
+def _store_secrets(task):
+    st = task.get("store") or {}
+    return [str(st[k]) for k in ("client_secret", "refresh_token", "secret_key", "access_key") if st.get(k)]
+
+
+class _Body(object):
+    """Bytes, then a file, then bytes, read in blocks: a big upload never sits in memory."""
+
+    def __init__(self, head, path, tail):
+        self.parts = [head, path, tail]
+        self.f = None
+
+    def read(self, n=-1):
+        n = 1 << 16 if n is None or n < 0 else n
+        while self.parts:
+            p = self.parts[0]
+            if isinstance(p, bytes):
+                if not p:
+                    self.parts.pop(0)
+                    continue
+                out, self.parts[0] = p[:n], p[n:]
+                return out
+            if self.f is None:
+                self.f = open(p, "rb")
+            out = self.f.read(n)
+            if out:
+                return out
+            self.f.close()
+            self.f = None
+            self.parts.pop(0)
+        return b""
+
+
+def _send(method, url, body=None, length=None, headers=None, timeout=120, opener=None):
+    """One request; returns (status, response headers, body text). A body is bytes or a readable object of `length` bytes.
+    The timeout is for each step (connecting, each block), so a big upload that keeps moving is never cut off."""
+    h = {"User-Agent": "Aura"}
+    h.update(headers or {})
+    if body is not None:
+        h["Content-Length"] = str(length if length is not None else len(body))
+    req = urllib.request.Request(url, data=body, method=method, headers=h)
+    try:
+        r = (opener or _UP).open(req, timeout=timeout)
+        return r.status, r.headers, r.read(4_000_000).decode("utf-8", "replace")
+    except urllib.error.HTTPError as e:
+        return e.code, e.headers, e.read(200000).decode("utf-8", "replace")
+
+
+def _json(text):
+    try:
+        return json.loads(text) if text.strip() else {}
+    except ValueError:
+        return {"message": text[:300]}
+
+
+def _store_github(task, st, path, name, size, mime):
+    """A release download in the user's repository (made private on first use): files-YYYY-MM, one release a month."""
+    full = _gh_repo(task, st.get("repo") or "aura-files")
+    code, info = _gh(task, "GET", "/repos/" + full)
+    if code == 404:
+        code, info = _gh(task, "POST", "/user/repos", {"name": full.split("/", 1)[1], "private": not st.get("public"), "auto_init": True,
+                                                       "description": "Files Aura gave you in the chat"})
+        if code >= 300:
+            raise ValueError("could not make the repository %s: %s" % (full, (info or {}).get("message")))
+        full = info.get("full_name") or full
+    elif code >= 300:
+        raise ValueError("GitHub said %s for %s: %s" % (code, full, (info or {}).get("message")))
+    tag = "files-" + time.strftime("%Y-%m")
+    rel = None
+    for attempt in range(5):   # a repository made a moment ago may not have its first commit yet
+        code, rel = _gh(task, "GET", "/repos/%s/releases/tags/%s" % (full, tag))
+        if code == 200:
+            break
+        code, rel = _gh(task, "POST", "/repos/%s/releases" % full, {"tag_name": tag, "name": "Files " + time.strftime("%B %Y"),
+                                                                     "body": "Files Aura gave you in the chat."})
+        if code < 300:
+            break
+        time.sleep(2 * (attempt + 1))
+    if code >= 300 or not (rel or {}).get("upload_url"):
+        raise ValueError("could not make a release in %s: %s" % (full, (rel or {}).get("message")))
+    asset = "%s-%s" % (time.strftime("%d%H%M%S"), re.sub(r"[^\w.\-]+", ".", name).strip(".") or "file")
+    url = rel["upload_url"].split("{")[0] + "?name=" + urllib.parse.quote(asset)
+    code, _, text = _send("POST", url, _Body(b"", path, b""), size, {"Authorization": "Bearer " + _gh_token(task), "Content-Type": mime,
+                                                                       "Accept": "application/vnd.github+json"})
+    got = _json(text)
+    if code >= 300 or not got.get("browser_download_url"):
+        raise ValueError("GitHub did not take the file (%s): %s" % (code, got.get("message") or text[:200]))
+    return {"where": "github", "url": got["browser_download_url"], "ref": got.get("url") or "", "label": "GitHub (%s)" % full}
+
+
+def _google_token(st):
+    body = urllib.parse.urlencode({"client_id": st.get("client_id"), "client_secret": st.get("client_secret"),
+                                   "refresh_token": st.get("refresh_token"), "grant_type": "refresh_token"}).encode()
+    code, _, text = _send("POST", GOOGLE_TOKEN, body, None, {"Content-Type": "application/x-www-form-urlencoded"}, 60)
+    tok = _json(text).get("access_token")
+    if code >= 300 or not tok:
+        raise ValueError("Google sign-in did not work (%s). Sign in to Drive again in the app's Settings." % (_json(text).get("error") or code))
+    return tok
+
+
+def _store_drive(task, st, path, name, size, mime):
+    """Into the Aura folder of the user's Drive (the app can see only the files it made there)."""
+    tok = _google_token(st)
+    for parents in ([st["folder"]] if st.get("folder") else [], []):
+        meta = json.dumps({"name": name, "parents": parents} if parents else {"name": name}).encode()
+        code, h, text = _send("POST", DRIVE_UPLOAD + "?uploadType=resumable&fields=id,name,webViewLink", meta, None,
+                              {"Authorization": "Bearer " + tok, "Content-Type": "application/json; charset=UTF-8",
+                               "X-Upload-Content-Type": mime, "X-Upload-Content-Length": str(size)}, 60)
+        if code == 404 and parents:
+            continue   # the folder was deleted: the top of the Drive then
+        if code >= 300 or not h.get("Location"):
+            raise ValueError("Drive did not start the upload (%s): %s" % (code, text[:200]))
+        code, _, text = _send("PUT", h["Location"], _Body(b"", path, b""), size, {"Content-Type": mime})
+        got = _json(text)
+        if code >= 300 or not got.get("id"):
+            raise ValueError("Drive did not take the file (%s): %s" % (code, text[:200]))
+        return {"where": "drive", "url": got.get("webViewLink") or "https://drive.google.com/file/d/%s/view" % got["id"], "ref": got["id"],
+                "label": "Google Drive"}
+    raise ValueError("Drive did not take the file")
+
+
+def _sigv4(method, host, uri, query, headers, payload, access, secret, region, amz_date, service="s3"):
+    """AWS signature version 4 (S3, Cloudflare R2, Backblaze B2, MinIO...). Returns (signed header names, signature)."""
+    h = {k.lower(): " ".join(str(v).split()) for k, v in headers.items()}
+    h["host"] = host
+    names = ";".join(sorted(h))
+    canon = "\n".join([method, uri, query, "".join("%s:%s\n" % (k, h[k]) for k in sorted(h)), names, payload])
+    scope = "%s/%s/%s/aws4_request" % (amz_date[:8], region, service)
+    sts = "\n".join(["AWS4-HMAC-SHA256", amz_date, scope, hashlib.sha256(canon.encode()).hexdigest()])
+    k = ("AWS4" + secret).encode()
+    for part in (amz_date[:8], region, service, "aws4_request"):
+        k = hmac.new(k, part.encode(), hashlib.sha256).digest()
+    return names, hmac.new(k, sts.encode(), hashlib.sha256).hexdigest()
+
+
+def _s3_parts(st, key):
+    ep = urllib.parse.urlparse(st["endpoint"].strip().rstrip("/") if "://" in st.get("endpoint", "") else "https://" + st.get("endpoint", "").strip())
+    if not ep.netloc or not st.get("bucket"):
+        raise ValueError("the storage address or bucket is missing (Settings > Files Aura sends)")
+    uri = "/%s/%s" % (urllib.parse.quote(st["bucket"], safe=""), urllib.parse.quote(key, safe="/-_.~"))
+    return ep, uri
+
+
+def _store_s3(task, st, path, name, size, mime):
+    """Into the user's own bucket (any S3-style storage), path style."""
+    key = "%s%s/%s-%s" % ((st.get("prefix") or "aura/").lstrip("/"), time.strftime("%Y-%m"), time.strftime("%d%H%M%S"),
+                          re.sub(r"[^\w.\-]+", "_", name))
+    ep, uri = _s3_parts(st, key)
+    digest = hashlib.sha256()
+    with open(path, "rb") as f:
+        for block in iter(lambda: f.read(1 << 20), b""):
+            digest.update(block)
+    payload = digest.hexdigest()
+    amz = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    hdr = {"content-type": mime, "x-amz-content-sha256": payload, "x-amz-date": amz}
+    region = st.get("region") or "auto"
+    names, sig = _sigv4("PUT", ep.netloc, uri, "", hdr, payload, st.get("access_key", ""), st.get("secret_key", ""), region, amz)
+    hdr["Authorization"] = "AWS4-HMAC-SHA256 Credential=%s/%s/%s/s3/aws4_request, SignedHeaders=%s, Signature=%s" % (
+        st.get("access_key", ""), amz[:8], region, names, sig)
+    code, _, text = _send("PUT", "%s://%s%s" % (ep.scheme or "https", ep.netloc, uri), _Body(b"", path, b""), size, hdr)
+    if code >= 300:
+        m = re.search(r"<Message>(.*?)</Message>", text)
+        raise ValueError("the storage did not take the file (%s): %s" % (code, m.group(1) if m else text[:200]))
+    return {"where": "s3", "url": "%s://%s%s" % (ep.scheme or "https", ep.netloc, uri), "ref": key, "label": "your storage (%s)" % st["bucket"]}
+
+
+def _multipart(fields, path, name, mime, field="fileToUpload"):
+    b = "----aura%x" % int(time.time() * 1000000)
+    head = "".join('--%s\r\nContent-Disposition: form-data; name="%s"\r\n\r\n%s\r\n' % (b, k, v) for k, v in fields)
+    safe = re.sub(r'["\r\n]+', "_", name)
+    head += '--%s\r\nContent-Disposition: form-data; name="%s"; filename="%s"\r\nContent-Type: %s\r\n\r\n' % (b, field, safe, mime)
+    tail = "\r\n--%s--\r\n" % b
+    head, tail = head.encode(), tail.encode()
+    return _Body(head, path, tail), len(head) + os.path.getsize(path) + len(tail), "multipart/form-data; boundary=" + b
+
+
+def _store_host(task, st, path, name, size, mime):
+    """A free file host, no key: catbox.moe (kept for good, up to 200 MB), else temp.sh (up to 4 GB, kept 3 days), else gofile.io.
+    Anyone with the link can download the file. `ref` says how the app downloads it: "" a plain GET, "post" a POST, "page" only in
+    a browser."""
+    tried = []
+    if size <= CATBOX_MAX:
+        body, n, ctype = _multipart([("reqtype", "fileupload"), ("userhash", "")], path, name, mime)
+        code, _, text = _send_quiet("POST", CATBOX_URL, body, n, {"Content-Type": ctype})
+        if code < 300 and text.strip().startswith("https://"):
+            return {"where": "host", "url": text.strip(), "ref": "", "label": "a free file host (catbox.moe; anyone with the link can open it)"}
+        tried.append("catbox.moe: %s" % (text.strip()[:80] or code))
+    body, n, ctype = _multipart([], path, name, mime, "file")
+    code, _, text = _send_quiet("POST", TEMPSH_URL, body, n, {"Content-Type": ctype})
+    if code < 300 and text.strip().startswith("https://"):
+        return {"where": "host", "url": text.strip(), "ref": "post", "label": "a free file host for 3 days (temp.sh; anyone with the link can open it)"}
+    tried.append("temp.sh: %s" % (text.strip()[:80] or code))
+    body, n, ctype = _multipart([], path, name, mime, "file")
+    code, _, text = _send_quiet("POST", GOFILE_URL, body, n, {"Content-Type": ctype})
+    page = ((_json(text).get("data") or {}) if code < 300 else {}).get("downloadPage") or ""
+    if page.startswith("https://"):
+        return {"where": "host", "url": page, "ref": "page", "label": "a free file host (gofile.io; anyone with the link can open it)"}
+    tried.append("gofile.io: %s" % (text.strip()[:80] or code))
+    raise ValueError("no free file host took it from this machine (%s)" % "; ".join(tried))
+
+
+def _send_quiet(*a, **k):
+    """A host this machine's network does not let through is just one that did not work."""
+    try:
+        return _send(*a, **k)
+    except Exception as e:
+        return 0, {}, str(e)[:120]
+
+
+STORE_UPLOAD = {"github": _store_github, "drive": _store_drive, "s3": _store_s3, "host": _store_host}
 
 
 def _human(n):
@@ -2147,6 +2436,7 @@ def _agent_run(tid):
             task["messages"] = None
             task["gh"] = None
             task["keys"] = None
+            task["store"] = None
             task["key_info"] = None
             task["skills"] = None
             task["tools"] = None
@@ -2178,6 +2468,7 @@ def _agent_start(data):
                        "system": data.get("system") or "", "messages": data.get("messages") or [], "chat": str(data.get("chat") or ""),
                        "gh": {"token": str(gh.get("token") or ""), "user": str(gh.get("user") or "")}, "skills": skills,
                        "keys": keys, "key_info": info, "team": _team_clean(data.get("team")), "relay": bool(data.get("relay")), "asks": {},
+                       "store": _store_clean(data.get("store")),
                        "phone_tools": [t for t in (data.get("phone_tools") or []) if isinstance(t, dict) and isinstance(t.get("function"), dict)
                                        and str(t["function"].get("name") or "").startswith("studio_")][:12]}
     threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()

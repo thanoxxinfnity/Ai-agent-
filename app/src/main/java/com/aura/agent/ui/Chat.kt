@@ -6,6 +6,8 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
@@ -192,7 +194,8 @@ fun ChatHost(vm: MainVM) {
     // keyed on the store values so the chip updates as soon as a provider or model changes
     val current = remember(providers, activeProvider, activeModel) { vm.store.current() }
     val hasModel = remember(providers, activeProvider, activeModel, auto) { current != null || (auto && vm.store.candidates().isNotEmpty()) }
-    val modelLabel = if (auto) "Auto" else current?.second ?: "Choose model"
+    // only the model's own name: no provider, no "org/" path before it
+    val modelLabel = if (auto) "Auto" else current?.second?.let { shortModelName(it) } ?: "Choose model"
 
     BackHandler0(drawer.isOpen) { scope.launch { drawer.close() } }
 
@@ -483,7 +486,10 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
     val rowsReversed = remember(messages, liveIds) {
         ChatRow.build(messages.filterNot { it.role == "user" && (it.toolName == com.aura.agent.agent.SandboxWindow.QUEUED || it.toolName == com.aura.agent.agent.SandboxWindow.GIVEN) }, liveIds).asReversed()
     }
+    val fetchingState = vm.fetching.collectAsState()
+    val fileLinks = remember(vm) { FileLinks(vm::openLink, vm::copyLink, fetchingState) }
     Box(Modifier.fillMaxSize()) {
+    androidx.compose.runtime.CompositionLocalProvider(LocalFileLinks provides fileLinks) {
     LazyColumn(
         state = state, reverseLayout = true, modifier = Modifier.fillMaxSize().testTag("messages"),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -502,6 +508,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
             }
         }
         items(rowsReversed, key = { it.key }) { row -> if (row is ChatRow.Steps) ToolGroup(row.steps) { summaryStep = row.steps.first().id } else { val m = (row as ChatRow.One).m; MessageItem(m, liveState, thinkLiveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }, onStop = { vm.cloudStopWaiting() }, onUser = onUser, fresh = typingOn && m.id !in atOpen) { vm.speak(m.id, m.content) } } }
+    }
     }
     AnimatedVisibility(
         visible = !atBottom, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 10.dp),
@@ -846,29 +853,7 @@ private fun ToolStep(m: MessageEntity, live: State<Map<String, String>>, onShare
             AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 14.dp, modifier = Modifier.rotate(if (expanded) 90f else 0f))
         }
         val files = remember(m.attachments) { Attachments.parse(m.attachments) }
-        files.forEach { f ->
-            Spacer(Modifier.height(10.dp))
-            if (f.kind == "image") Thumb(f, 180.dp)
-            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
-                AIcon(if (f.kind == "image") R.drawable.ic_image else R.drawable.ic_file, tint = A.accent, size = 16.dp)
-                Spacer(Modifier.width(6.dp))
-                Text("${f.name}  -  ${Attachments.human(f.size)}", color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            }
-            val canPreview = remember(f.path) { com.aura.agent.data.Previewable.kind(f.name, f.mime, runCatching { java.io.File(f.path).inputStream().use { ins -> ByteArray(4096).let { b -> b.copyOf(maxOf(ins.read(b), 0)) } } }.getOrDefault(ByteArray(0))) != null }
-            val canEdit = remember(f.path) { com.aura.agent.data.Previewable.kind(f.name, f.mime).let { it == "text" || it == "markdown" } && f.size <= com.aura.agent.data.Previewable.MAX_TEXT }
-            var fileMenu by remember(f.path) { mutableStateOf(false) }
-            Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                if (canPreview) PillButton(stringResource(R.string.file_preview), { onPreview(f) }, modifier = Modifier.testTag("file-preview"))
-                Box {
-                    IconBtn(R.drawable.ic_more, { fileMenu = true }, tint = A.dim, modifier = Modifier.testTag("file-menu"))
-                    AuraMenu(fileMenu, { fileMenu = false }) {
-                        AuraMenuItem(stringResource(R.string.file_download), R.drawable.ic_download, { fileMenu = false; onSave(f) }, Modifier.testTag("file-save"))
-                        AuraMenuItem(stringResource(R.string.file_share), R.drawable.ic_share, { fileMenu = false; onShare(f) }, Modifier.testTag("file-share"))
-                        if (canEdit) AuraMenuItem(stringResource(R.string.file_edit), R.drawable.ic_edit, { fileMenu = false; onEdit(f) }, Modifier.testTag("file-edit"))
-                    }
-                }
-            }
-        }
+        files.forEach { f -> FileCard(f, onShare, onSave, onPreview, onEdit) }
         if (expanded) {
             Spacer(Modifier.height(10.dp))
             val mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp, color = A.dim)
@@ -1140,8 +1125,15 @@ private fun Composer(
                 ) {
                     AIcon(R.drawable.ic_chip, tint = A.dim, size = 16.dp)
                     Spacer(Modifier.width(6.dp))
-                    Text(modelLabel, color = A.dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    if (mode != com.aura.agent.agent.ThinkMode.OFF) Text(" · " + mode.label, color = A.accent, fontSize = 13.sp, maxLines = 1, softWrap = false, modifier = Modifier.testTag("effort-label"))
+                    // one line: the model's name first, the effort after it, so a tight row cuts the effort, never the name
+                    val accent = A.accent
+                    val label = remember(modelLabel, mode, accent) {
+                        androidx.compose.ui.text.buildAnnotatedString {
+                            append(modelLabel)
+                            if (mode != com.aura.agent.agent.ThinkMode.OFF) withStyle(androidx.compose.ui.text.SpanStyle(color = accent)) { append(" · " + mode.label) }
+                        }
+                    }
+                    Text(label, color = A.dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).testTag("model-label"))
                     Spacer(Modifier.width(2.dp))
                     AIcon(R.drawable.ic_chevron_down, tint = A.dim, size = 14.dp)
                 }
@@ -1158,18 +1150,15 @@ private fun Composer(
                         AIcon(R.drawable.ic_close, tint = A.accent, size = 12.dp)
                     }
                 }
-                // the team the AI leads stays in sight too; tapping it opens the team sheet
+                // the team the AI leads stays in sight too, as a small round button so the model's name keeps its room; tapping it opens
+                // the team sheet
                 if (team != null) {
                     Spacer(Modifier.width(6.dp))
-                    Row(
-                        Modifier.widthIn(max = 120.dp).clip(CircleShape).border(1.dp, A.accent, CircleShape).clickable(onClick = onTeam)
-                            .padding(start = 8.dp, end = 10.dp, top = 6.dp, bottom = 6.dp).testTag("team-chip"),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AIcon(R.drawable.ic_team, tint = A.accent, size = 14.dp)
-                        Spacer(Modifier.width(4.dp))
-                        Text(team, color = A.accent, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
+                    Box(
+                        Modifier.requiredSize(32.dp).clip(CircleShape).border(1.dp, A.accent, CircleShape).clickable(onClick = onTeam)
+                            .semantics { contentDescription = team }.testTag("team-chip"),
+                        contentAlignment = Alignment.Center,
+                    ) { AIcon(R.drawable.ic_team, tint = A.accent, size = 16.dp) }
                 }
                 Spacer(Modifier.width(6.dp))
                 Spacer(Modifier.weight(0.01f))
@@ -1194,6 +1183,78 @@ private fun Composer(
                 }
             }
         }
+    }
+}
+
+/** What a file card needs for a file kept outside the phone: open its link, copy it, and which one is downloading now. */
+internal class FileLinks(val open: (Attachment) -> Unit, val copy: (Attachment) -> Unit, val fetching: State<String?>)
+internal val LocalFileLinks = androidx.compose.runtime.staticCompositionLocalOf<FileLinks?> { null }
+
+/**
+ * A file the AI gave the user: the whole picture (never cropped) or the file's name, where it is kept, and its actions. A file kept
+ * outside the phone (GitHub, Drive, storage, a free host) has Open link; Preview and Download fetch it when tapped.
+ */
+@Composable
+internal fun FileCard(f: Attachment, onShare: (Attachment) -> Unit, onSave: (Attachment) -> Unit, onPreview: (Attachment) -> Unit, onEdit: (Attachment) -> Unit) {
+    val links = LocalFileLinks.current
+    val remote = f.remoteOnly
+    Spacer(Modifier.height(10.dp))
+    if (f.kind == "image" && !remote) ChatImage(f) { onPreview(f) }
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 6.dp)) {
+        AIcon(if (f.kind == "image") R.drawable.ic_image else R.drawable.ic_file, tint = A.accent, size = 16.dp)
+        Spacer(Modifier.width(6.dp))
+        Text("${f.name}  -  ${Attachments.human(f.size)}", color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+    }
+    if (f.url != null) Text(com.aura.agent.agent.FileStores.keptIn(f), color = A.dim.copy(alpha = 0.8f), fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2,
+        overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp, start = 22.dp).testTag("file-where"))
+    val canPreview = remember(f.path, f.url) {
+        if (remote) f.ref != "page" && com.aura.agent.data.Previewable.kind(f.name, f.mime) != null
+        else com.aura.agent.data.Previewable.kind(f.name, f.mime, runCatching { java.io.File(f.path).inputStream().use { ins -> ByteArray(4096).let { b -> b.copyOf(maxOf(ins.read(b), 0)) } } }.getOrDefault(ByteArray(0))) != null
+    }
+    val canEdit = remember(f.path) { !remote && com.aura.agent.data.Previewable.kind(f.name, f.mime).let { it == "text" || it == "markdown" } && f.size <= com.aura.agent.data.Previewable.MAX_TEXT }
+    val busy = links?.fetching?.value != null && links.fetching.value == f.url
+    var fileMenu by remember(f.path, f.url) { mutableStateOf(false) }
+    Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (canPreview) PillButton(stringResource(R.string.file_preview), { onPreview(f) }, loading = busy, modifier = Modifier.testTag("file-preview"))
+        if (f.url != null && links != null) PillButton("Open link", { links.open(f) }, primary = !canPreview, modifier = Modifier.testTag("file-open-link"))
+        Box {
+            IconBtn(R.drawable.ic_more, { fileMenu = true }, tint = A.dim, modifier = Modifier.testTag("file-menu"))
+            AuraMenu(fileMenu, { fileMenu = false }) {
+                if (f.ref != "page" || !remote) AuraMenuItem(stringResource(R.string.file_download), R.drawable.ic_download, { fileMenu = false; onSave(f) }, Modifier.testTag("file-save"))
+                AuraMenuItem(if (remote) "Share link" else stringResource(R.string.file_share), R.drawable.ic_share, { fileMenu = false; onShare(f) }, Modifier.testTag("file-share"))
+                if (f.url != null && links != null) AuraMenuItem("Copy link", R.drawable.ic_copy, { fileMenu = false; links.copy(f) }, Modifier.testTag("file-copy-link"))
+                if (canEdit) AuraMenuItem(stringResource(R.string.file_edit), R.drawable.ic_edit, { fileMenu = false; onEdit(f) }, Modifier.testTag("file-edit"))
+            }
+        }
+    }
+}
+
+/** A picture in the chat, whole: its own shape (a wide toolbar stays wide, a tall screenshot tall), up to a sensible size; a tap opens it. */
+@Composable
+internal fun ChatImage(a: Attachment, onOpen: () -> Unit) {
+    val img by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, a.path) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching<androidx.compose.ui.graphics.ImageBitmap?> {
+                val o = android.graphics.BitmapFactory.Options().apply { inJustDecodeBounds = true }
+                android.graphics.BitmapFactory.decodeFile(a.path, o)
+                var s = 1
+                while (o.outWidth / (s * 2) >= 1080 || o.outHeight / (s * 2) >= 2400) s *= 2   // sharp on the screen, light in memory
+                android.graphics.BitmapFactory.decodeFile(a.path, android.graphics.BitmapFactory.Options().apply { inSampleSize = s })?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+    val shape = RoundedCornerShape(12.dp)
+    val bmp = img
+    if (bmp == null) {
+        Box(Modifier.size(180.dp, 120.dp).clip(shape).background(A.bubble).testTag("chat-image"), contentAlignment = Alignment.Center) { AIcon(R.drawable.ic_image, tint = A.dim) }
+        return
+    }
+    val ratio = (bmp.width.toFloat() / bmp.height.coerceAtLeast(1)).coerceIn(0.2f, 6f)
+    Box(
+        Modifier.widthIn(max = 340.dp).heightIn(max = 420.dp).aspectRatio(ratio, matchHeightConstraintsFirst = ratio < 0.81f)
+            .clip(shape).border(1.dp, A.border, shape).background(A.bubble).clickable(onClick = onOpen).testTag("chat-image"),
+    ) {
+        Image(bmp, a.name, contentScale = androidx.compose.ui.layout.ContentScale.Fit, modifier = Modifier.fillMaxSize())
     }
 }
 
@@ -1676,3 +1737,6 @@ private fun RunningTasksSheet(jobs: List<com.aura.agent.net.BgJob>, checks: List
         }
     }
 }
+
+/** A model's own name, for the message box: "deepseek/deepseek-r1:free" is "deepseek-r1:free", "models/gemini-2.5-pro" is "gemini-2.5-pro". */
+internal fun shortModelName(id: String): String = com.aura.agent.agent.Teams.shortName(id)
