@@ -151,7 +151,7 @@ class ModelPickerBlockedUiTest : UiBase() {
         app.store.upsertProvider(Provider("P", "Prov", "http://x/v1", "k", models = listOf("good-chat", "gemini-live-x", "gemini-2.5-flash-image", "text-embedding-004", "other-chat"), defaultModel = "good-chat"))
         app.store.select("P", "good-chat"); app.store.setAuto(false)
         rule.waitForIdle()
-        rule.onNodeWithText("good-chat").performClick()
+        rule.onNodeWithTag("model-chip").performClick()
         rule.onNodeWithTag("model-list").performScrollToNode(hasText("other-chat")); rule.waitForIdle()
         assertTrue(text("good-chat") && text("other-chat"))
         for (hidden in listOf("gemini-live-x", "gemini-2.5-flash-image", "text-embedding-004")) assertTrue("$hidden is not offered", rule.onAllNodesWithText(hidden).fetchSemanticsNodes().isEmpty())

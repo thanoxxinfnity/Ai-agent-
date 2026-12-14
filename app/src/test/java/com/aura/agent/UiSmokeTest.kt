@@ -72,7 +72,8 @@ class ScreensSmokeTest : UiBase() {
         assertTrue("editor existing", text("Edit provider"))
         rule.runOnUiThread { vm().go(Route.Settings) }; rule.waitForIdle()
         rule.runOnUiThread { vm().go(Route.Chat) }; rule.waitForIdle()
-        rule.onNodeWithText("model-1").performClick(); rule.waitForIdle()
+        // the chip reads "model-1 · Medium": find it by its tag
+        rule.onNodeWithTag("model-chip").performClick(); rule.waitForIdle()
         assertTrue("picker", text("Choose model"))
     }
 }

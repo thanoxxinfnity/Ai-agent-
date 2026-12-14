@@ -80,7 +80,7 @@ class ModelPickerPriceUiTest : UiBase() {
         st.providers.value.forEach { st.deleteProvider(it.id) }
         st.upsertProvider(Provider("P", "Prov", "http://x/v1", "k", models = listOf("gold-chat", "free-chat", "silver-chat"), defaultModel = "gold-chat", free = listOf("free-chat"), priced = true))
         st.select("P", "gold-chat"); st.setAuto(false); vm().extras.setPriceFilter("all"); rule.waitForIdle()
-        rule.onNodeWithText("gold-chat").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle()
+        rule.onNodeWithTag("model-chip").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle()
         rule.onNodeWithTag("model-list").performScrollToNode(hasText("free-chat")); rule.waitForIdle()
         assertTrue(text("free-chat")); assertTrue("a Free badge sits on the free model", rule.onAllNodesWithTag("free-badge", useUnmergedTree = true).fetchSemanticsNodes().size == 1)
         rule.onNodeWithTag("model-list").performScrollToNode(hasText("silver-chat")); rule.waitForIdle(); assertTrue(text("silver-chat"))
