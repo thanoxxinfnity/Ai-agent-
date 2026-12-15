@@ -400,7 +400,29 @@ In that format:
 
 ## 8. Export an APK
 
-export_presets.cfg (tested; set your own package/unique_name, lower case, like com.yourname.gamename):
+One command on the studio builds the whole APK: `aura-apk`. Run `studio_shell` with the command `aura-apk coin-runner`, output `~/aura-studio/out/coin-runner.apk` and timeout 900. The user gets the APK in the chat. Tested on the studio: Coin Runner built in about 10 seconds (27 MB).
+
+What it does, in order:
+1. checks the studio's APK kit (Java 17, the Android SDK, Godot's export templates, the debug key);
+2. turns on `textures/vram_compression/import_etc2_astc=true` in project.godot (Android needs it);
+3. adds an Android preset to export_presets.cfg when there is none (package `com.aura.<folder>`);
+4. imports the project (`--import`);
+5. runs the game for 5 seconds and stops if it prints `SCRIPT ERROR`, `Parse Error` or `Failed to load script`;
+6. exports; when Godot asks for a missing "Android SDK package", it adds it and exports again;
+7. checks the APK (AndroidManifest.xml, classes.dex, the engine for arm64-v8a, the game's files) and verifies its signature;
+8. replaces the old APK only with a good one, and leaves no `.idsig` file.
+
+Its last line is one of:
+- `AURA_APK_OK path=... size=... package=... version=1.0(1) mode=debug abis=arm64-v8a min_sdk=24 target_sdk=36 signer=...`
+- `AURA_APK_FAILED <why>`, with the errors above it. Fix what it names and run it again. Never send an APK after a FAILED line.
+
+Ways to run it:
+- `aura-apk <project>`: a debug APK, signed with the studio's debug key. It installs on any phone that allows "install unknown apps".
+- `aura-apk <project> release`: a release APK (smaller and faster). It is signed with the studio's own release key, made once in `~/aura-studio/keys`. Every update of a published game must be signed with the same key: tell the user to keep that folder. Never put the key or its `release.pass` in the chat or in a repository unless the user asks for them. If the preset names a keystore of its own, that one is used.
+- `aura-apk <project> debug ~/aura-studio/out/other-name.apk`: another file name (give the same path as output).
+- `AURA_APK_CHECK=0 aura-apk <project>`: skips the 5-second run. Use it only for a game that cannot run headless, and tell the user it was not run.
+
+Set your own package name and version in export_presets.cfg before the first build. This preset is tested; use lower case for package/unique_name, like com.yourname.gamename:
 ```ini
 [preset.0]
 
@@ -423,12 +445,10 @@ version/code=1
 version/name="1.0"
 screen/immersive_mode=true
 ```
-- Run `studio_godot` with args `--export-debug "Android" ~/aura-studio/out/coin-runner.apk`, project `coin-runner`, timeout 900, and output `~/aura-studio/out/coin-runner.apk`. The user gets it in the chat.
-- It needs the studio's APK kit (Settings > 3D Studio > APK export, then Auto-Setup). If the output says the kit or a debug keystore is missing, tell the user to run the setup with APK export on.
-- An error naming a missing "Android SDK package" is fixed by the tool on its own, which then exports again.
-- The `.apk.idsig` file made next to the APK is not needed; send only the `.apk`.
-- A new version of the game: raise `version/code` by 1 and set `version/name`, or the phone may refuse to update it.
-- The debug APK installs on any phone ("install unknown apps" must be allowed). A Play Store upload needs an AAB, which needs a Gradle build: see the godot-ads skill for what a Gradle build needs.
+- A new version of the game: raise `version/code` by 1 and set `version/name`, or the phone refuses to update it.
+- If the output says the APK kit is not set up, tell the user to open Settings > Headless Blender & Godot Studio, turn on APK export and run the setup.
+- The same by hand, for a closer look at an error: `studio_godot` with `--import`, then `--export-debug "Android" ~/aura-studio/out/coin-runner.apk` (timeout 900).
+- A Play Store upload needs an AAB, which needs a Gradle build: see the godot-ads skill for what a Gradle build needs.
 
 ## 9. Godot 3 habits that break in Godot 4
 
@@ -474,6 +494,6 @@ screen/immersive_mode=true
 
 ## 12. When you finish
 
-- Send the APK with the `output` of the export, plus a screenshot of the game, and a 3D model or a preview image if you made one.
+- Send the APK (the `output` of `aura-apk`), plus a screenshot of the game, and a 3D model or a preview image if you made one.
 - Tell the user in a few lines: how to install it, the controls, what the game does, and what could come next.
 - Keep the project folder. The next change starts from it: edit, check, build, test, export.

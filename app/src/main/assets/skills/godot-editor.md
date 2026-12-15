@@ -14,7 +14,7 @@ The studio has no Godot editor window. Everything the editor does, you do with s
 | Viewport, seeing the game | Screenshots, section 6. |
 | TileMap painting, Animation editor, Shader editor, Theme editor, particles, paths, lights, navigation baking | Code, section 3. |
 | Image editor | `Image` in code, section 2. |
-| Export dialog | `--export-debug` / `--export-release` (godot-games, section 8). |
+| Export dialog | `aura-apk <project>` or `aura-apk <project> release` with studio_shell (godot-games, section 8). |
 | AssetLib | Addons from their GitHub releases with `curl -L` (godotengine.org may be blocked). Read the addon's README before using it. |
 
 ## 2. Make images in code

@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "27"
+VERSION = "28"
 
 import base64, hashlib, hmac, json, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,6 +16,7 @@ HOME = os.path.expanduser("~")
 OUT = os.path.join(HOME, "aura-out")
 os.makedirs(OUT, exist_ok=True)
 MCP_CMD = os.environ.get("AURA_MCP_CMD", "npx -y @playwright/mcp@latest --headless --no-sandbox")
+LIVE_SHOT = os.path.join(os.path.expanduser("~"), ".aura", "aura-live.jpeg")   # the live view's picture, written over each time
 MAX_OUT = 20000
 MAX_JOB_BUF = 5_000_000
 JOB_TTL_SEC = 3600
@@ -91,6 +92,7 @@ class Mcp:
         self.proc = None
         self.lock = threading.Lock()
         self.waiters = {}
+        self.cwd = None
         self.next_id = 1
         self.shots = 0
 
@@ -131,7 +133,8 @@ class Mcp:
     def start(self):
         if self.proc and self.proc.poll() is None:
             return
-        self.proc = subprocess.Popen(MCP_CMD, shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+        self.cwd = os.getcwd()   # where it writes the files it names
+        self.proc = subprocess.Popen(MCP_CMD, shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=self.cwd,
                                      stderr=open("/tmp/aura-mcp.log", "a"), text=True, bufsize=1)
         threading.Thread(target=self._reader, daemon=True).start()
         self._rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
@@ -184,14 +187,29 @@ class Mcp:
 
     def shot(self):
         """the browser's page as a small JPEG for the live view in the app (the last one again while the agent is using the browser)"""
+        t0 = time.time()
         try:
-            res = self.raw("browser_take_screenshot", {"type": "jpeg", "filename": "aura-live.jpeg"}, timeout=20, wait=1.5)
+            os.makedirs(os.path.dirname(LIVE_SHOT), exist_ok=True)
+            res = self.raw("browser_take_screenshot", {"type": "jpeg", "filename": LIVE_SHOT}, timeout=20, wait=1.5)
         except Exception:
             res = None
-        for c in (res or {}).get("content", []):
-            if c.get("type") == "image" and c.get("data"):
-                self.last_shot = (c["data"], time.time())
-                break
+        data = next((c["data"] for c in (res or {}).get("content", []) if c.get("type") == "image" and c.get("data")), None)
+        if data is None and res:
+            # the browser server saved the picture to the file and only names it (Playwright MCP does that when given a file name);
+            # only a picture taken just now is shown, never an older one
+            text = " ".join(c.get("text", "") for c in res.get("content", []) if c.get("type") == "text")
+            named = re.findall(r"\]\(([^)\s]+\.jpe?g)\)", text)
+            for p in [LIVE_SHOT] + named:
+                full = p if os.path.isabs(p) else os.path.join(self.cwd or os.getcwd(), p)
+                try:
+                    if os.path.getmtime(full) >= t0 - 1:
+                        with open(full, "rb") as f:
+                            data = base64.b64encode(f.read()).decode()
+                        break
+                except OSError:
+                    pass
+        if data:
+            self.last_shot = (data, time.time())
         return self.last_shot
 
     def page(self):
@@ -753,6 +771,14 @@ def _activity(name, a):
         return "Scheduling a check"
     if name == "send_file":
         return "Sending " + (os.path.basename(str(a.get("path") or "")) or "a file")
+    if name == "studio_blender":
+        return "Running Blender in your 3D studio"
+    if name == "studio_godot":
+        return "Exporting with Godot in your 3D studio" if "--export" in str(a.get("args") or "") else "Running Godot in your 3D studio"
+    if name == "studio_shell":
+        return "Working in your 3D studio: " + short(a.get("command"), 40)
+    if name == "studio_send_file":
+        return "Sending " + (os.path.basename(str(a.get("path") or "")) or "a file") + " from your 3D studio"
     if name in ("browser_open", "browser_navigate"):
         return "Opening " + (urllib.parse.urlparse(str(a.get("url") or "")).netloc or "the browser")
     if name == "browser_handoff":
@@ -931,6 +957,922 @@ def _phone_tool(task, name, a):
 
 def _phone_tool_names(task):
     return {(t.get("function") or {}).get("name") for t in (_root(task).get("phone_tools") or []) if isinstance(t, dict)}
+
+
+# ---------- the 3D studio (Settings > Headless Blender & Godot Studio), driven from this machine ----------
+# The app sends where the studio is and its login; this machine runs Blender and Godot there itself, so a long render or an APK
+# export goes on when the phone loses its network. The studio can be this same machine (run here), another Aura server (its HTTP
+# API) or a web terminal (ttyd, GoTTY, Jupyter: opened the way a browser does, with the relay typed in, as the app does it). Only
+# when this machine cannot reach the studio at all does the phone do it, as before.
+STUDIO_NAMES = ("studio_blender", "studio_godot", "studio_shell", "studio_send_file")
+STUDIO_PRE = 'S=$HOME/aura-studio; export PATH="$S/bin:$PATH"; mkdir -p "$S/projects" "$S/work" "$S/out"; chmod +x "$S"/bin/aura-* 2>/dev/null; cd "$S/projects"; '
+STUDIO_SCRIPT_NOTE = ("NOTE: Godot printed script or shader errors (above), so this step did not work even though it exited with 0. "
+                      "Fix the file and line it names, then run it again.")
+STUDIO_GIVE_MAX = 150 << 20
+STUDIO_FILES = os.path.join(HOME, ".aura-studio-files")
+STUDIO_CONNS = {}
+STUDIO_LOCK = threading.Lock()
+# the free plans of common tunnels show a warning page instead of the machine unless told not to
+TUNNEL_HEADERS = {"ngrok-skip-browser-warning": "true", "bypass-tunnel-reminder": "1", "X-Pinggy-No-Screen": "1",
+                  "X-Daytona-Skip-Preview-Warning": "true"}
+
+
+def _machine_id():
+    """the same for every server on this machine and different on another one: tells a studio that is this very machine"""
+    parts = [getattr(os, "uname", lambda: ("",) * 5)()[1]]
+    for f in ("/etc/machine-id", "/var/lib/dbus/machine-id", "/proc/sys/kernel/random/boot_id"):
+        try:
+            with open(f) as fh:
+                parts.append(fh.read().strip())
+        except Exception:
+            pass
+    return hashlib.sha256("|".join(parts).encode()).hexdigest()[:16]
+
+
+MACHINE = os.environ.get("AURA_MACHINE_ID") or _machine_id()
+
+
+class StudioDown(Exception):
+    """the studio could not be reached (not a command that failed there)"""
+
+
+class _StudioJobGone(Exception):
+    pass
+
+
+class _StudioMissing(Exception):
+    pass
+
+
+def _studio_clean_cfg(s):
+    if not isinstance(s, dict):
+        return None
+    base = str(s.get("base") or "").strip().rstrip("/")
+    if not base.startswith(("http://", "https://")):
+        return None
+    relay = s.get("relay") if isinstance(s.get("relay"), str) and len(s["relay"]) < 65536 else ""
+    # the studio's own commands the app sends (aura-apk): put in ~/aura-studio/bin before the first tool runs
+    h = s.get("helpers") if isinstance(s.get("helpers"), dict) else {}
+    helpers = {k: v for k, v in h.items() if re.fullmatch(r"aura-[a-z0-9-]{1,40}", str(k)) and isinstance(v, str) and len(v) < 131072}
+    return {"base": base, "auth": str(s.get("auth") or "")[:2000], "token": str(s.get("token") or "")[:2000],
+            "safe": s.get("safe") is not False, "same": s.get("same") is True, "relay": relay, "helpers": helpers}
+
+
+def _studio_secrets(task):
+    s = _root(task).get("studio") or {}
+    out = [s.get("token") or ""]
+    auth = s.get("auth") or ""
+    if auth.startswith("Basic "):
+        out.append(auth[6:])
+        try:
+            out.append(base64.b64decode(auth[6:]).decode("utf-8", "replace").split(":", 1)[1])
+        except Exception:
+            pass
+    return [x for x in out if x]
+
+
+class _StudioLocal:
+    """the studio is this machine: Blender and Godot run here"""
+    label = "this machine"
+
+    def start(self, cmd, timeout):
+        return _start_job({"cmd": cmd, "timeout": timeout})
+
+    def poll(self, job, offset):
+        with JOBS_LOCK:
+            j = JOBS.get(job)
+            if j is None:
+                raise _StudioJobGone()
+            chunk = bytes(j["buf"][offset:])
+            return {"done": j["done"], "exit": j["exit"], "offset": offset + len(chunk), "output": chunk.decode("utf-8", "replace")}
+
+    def stop(self, job):
+        with JOBS_LOCK:
+            p = (JOBS.get(job) or {}).get("proc")
+        _kill(p)
+
+    def put(self, path, data):
+        p = os.path.abspath(os.path.expanduser(path))
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(data)
+
+    def path(self, path):
+        return os.path.abspath(os.path.expanduser(path))
+
+    def close(self):
+        pass
+
+
+class _StudioRemote:
+    """an Aura server on the studio machine; [request] reaches it (directly, or through a web terminal)"""
+    label = "your 3D studio"
+
+    def request(self, method, path, body=None, timeout=60, sink=None, ctype=None):
+        raise NotImplementedError
+
+    def _check(self, code, out):
+        if code in (401, 403):
+            raise StudioDown("your 3D studio refused the login (HTTP %d): check its username and password in Settings > Headless "
+                             "Blender & Godot Studio" % code)
+        if code != 200:
+            raise StudioDown("your 3D studio answered HTTP %d: %s" % (code, out[:200].decode("utf-8", "replace")))
+
+    def health(self):
+        code, out = self.request("GET", "/health", timeout=20)
+        self._check(code, out)
+        try:
+            return json.loads(out)
+        except Exception:
+            raise StudioDown("the address does not answer as Aura's server")
+
+    def start(self, cmd, timeout):
+        code, out = self.request("POST", "/exec_start", json.dumps({"cmd": cmd, "timeout": timeout}).encode(), 60, ctype="application/json")
+        self._check(code, out)
+        return json.loads(out)["job_id"]
+
+    def poll(self, job, offset):
+        code, out = self.request("GET", "/exec_poll?job=%s&offset=%d" % (urllib.parse.quote(job), offset), timeout=60)
+        if code == 404:
+            raise _StudioJobGone()
+        self._check(code, out)
+        return json.loads(out)
+
+    def stop(self, job):
+        pass   # the run ends there on its own (its timeout); this machine only stops following it
+
+    def put(self, path, data):
+        code, out = self.request("PUT", "/file?path=" + urllib.parse.quote(path), data, 120, ctype="application/octet-stream")
+        self._check(code, out)
+
+    def get(self, path, dest):
+        with open(dest, "wb") as f:
+            code, out = self.request("GET", "/file?path=" + urllib.parse.quote(path), None, 600, sink=f)
+        if code == 404:
+            raise _StudioMissing()
+        self._check(code, out)
+
+    def close(self):
+        pass
+
+
+class _StudioHttp(_StudioRemote):
+    """the studio runs Aura's server at its address (a tunnel, a public port)"""
+
+    def __init__(self, base, auth, token):
+        self.base, self.auth, self.token = base, auth, token
+
+    def request(self, method, path, body=None, timeout=60, sink=None, ctype=None):
+        r = urllib.request.Request(self.base + path, data=body, method=method, headers=dict(TUNNEL_HEADERS))
+        if self.auth:
+            r.add_header("Authorization", self.auth)
+        if ctype:
+            r.add_header("Content-Type", ctype)
+        try:
+            x = urllib.request.urlopen(r, timeout=timeout)
+            code = x.status
+        except urllib.error.HTTPError as e:
+            x, code = e, e.code
+        except (urllib.error.URLError, OSError) as e:
+            raise StudioDown("it did not answer (%s)" % str(getattr(e, "reason", e))[:200])
+        try:
+            if sink is not None and code == 200:
+                while True:
+                    c = x.read(65536)
+                    if not c:
+                        break
+                    sink.write(c)
+                return code, b""
+            return code, x.read()
+        except OSError as e:
+            raise StudioDown("the connection dropped (%s)" % str(e)[:200])
+        finally:
+            x.close()
+
+
+class _WSRefused(Exception):
+    def __init__(self, code):
+        Exception.__init__(self, "HTTP %d" % code)
+        self.code = code
+
+
+class _WS:
+    """A small WebSocket client (enough for a web terminal): text and binary messages, ping and pong, through the proxy this
+    machine uses when it has one."""
+
+    def __init__(self, url, headers, protocol=None, timeout=30):
+        import socket, ssl
+        u = urlparse(url)
+        secure = u.scheme in ("https", "wss")
+        host, port = u.hostname, u.port or (443 if secure else 80)
+        proxy = urllib.request.getproxies().get("https" if secure else "http")
+        if proxy and not urllib.request.proxy_bypass(host):
+            pu = urlparse(proxy if "://" in proxy else "http://" + proxy)
+            s = socket.create_connection((pu.hostname, pu.port or 80), timeout)
+            hdr = "CONNECT %s:%d HTTP/1.1\r\nHost: %s:%d\r\n" % (host, port, host, port)
+            if pu.username:
+                cred = "%s:%s" % (urllib.parse.unquote(pu.username), urllib.parse.unquote(pu.password or ""))
+                hdr += "Proxy-Authorization: Basic " + base64.b64encode(cred.encode()).decode() + "\r\n"
+            s.sendall((hdr + "\r\n").encode())
+            status = self._head(s).split(b"\r\n", 1)[0]
+            if b" 200" not in status:
+                s.close()
+                raise OSError("the proxy did not open the way (%s)" % status.decode("latin-1")[:80])
+        else:
+            s = socket.create_connection((host, port), timeout)
+        if secure:
+            s = ssl.create_default_context().wrap_socket(s, server_hostname=host)
+        key = base64.b64encode(os.urandom(16)).decode()
+        lines = ["GET %s HTTP/1.1" % ((u.path or "/") + ("?" + u.query if u.query else "")),
+                 "Host: " + (host if port in (80, 443) else "%s:%d" % (host, port)),
+                 "Upgrade: websocket", "Connection: Upgrade", "Sec-WebSocket-Key: " + key, "Sec-WebSocket-Version: 13"]
+        if protocol:
+            lines.append("Sec-WebSocket-Protocol: " + protocol)
+        lines += ["%s: %s" % kv for kv in headers.items()]
+        s.sendall(("\r\n".join(lines) + "\r\n\r\n").encode())
+        head = self._head(s)
+        try:
+            code = int(head.split(b" ", 2)[1])
+        except Exception:
+            code = 0
+        if code != 101:
+            s.close()
+            raise _WSRefused(code)
+        s.settimeout(None)
+        self.sock, self.lock, self.open = s, threading.Lock(), True
+
+    @staticmethod
+    def _head(s):
+        h = b""
+        while not h.endswith(b"\r\n\r\n"):
+            c = s.recv(1)
+            if not c:
+                raise OSError("the connection closed during the handshake")
+            h += c
+            if len(h) > 65536:
+                raise OSError("the handshake answer is too long")
+        return h
+
+    def _frame(self, op, data):
+        n = len(data)
+        hdr = bytearray([0x80 | op])
+        if n < 126:
+            hdr.append(0x80 | n)
+        elif n < 65536:
+            hdr.append(0x80 | 126)
+            hdr += n.to_bytes(2, "big")
+        else:
+            hdr.append(0x80 | 127)
+            hdr += n.to_bytes(8, "big")
+        mask = os.urandom(4)
+        hdr += mask
+        body = (int.from_bytes(data, "big") ^ int.from_bytes((mask * (n // 4 + 1))[:n], "big")).to_bytes(n, "big") if n else b""
+        with self.lock:
+            self.sock.sendall(bytes(hdr) + body)
+
+    def send(self, data, binary=False):
+        self._frame(0x2 if binary else 0x1, data.encode() if isinstance(data, str) else data)
+
+    def ping(self):
+        self._frame(0x9, b"aura")
+
+    def _read(self, n):
+        out = b""
+        while len(out) < n:
+            c = self.sock.recv(n - len(out))
+            if not c:
+                raise OSError("the connection closed")
+            out += c
+        return out
+
+    def recv(self):
+        """the next whole message: (opcode, bytes)"""
+        msg, mop = b"", None
+        while True:
+            b0, b1 = self._read(2)
+            op, n = b0 & 0x0F, b1 & 0x7F
+            if n == 126:
+                n = int.from_bytes(self._read(2), "big")
+            elif n == 127:
+                n = int.from_bytes(self._read(8), "big")
+            mk = self._read(4) if b1 & 0x80 else None
+            data = self._read(n) if n else b""
+            if mk:
+                data = bytes(c ^ mk[i % 4] for i, c in enumerate(data))
+            if op == 0x9:
+                self._frame(0xA, data)
+                continue
+            if op == 0xA:
+                continue
+            if op == 0x8:
+                raise OSError("closed by the other side" + ((" (%d)" % int.from_bytes(data[:2], "big")) if len(data) >= 2 else ""))
+            if op in (0x1, 0x2):
+                mop, msg = op, data
+            else:
+                msg += data
+            if b0 & 0x80:
+                return mop, msg
+
+    def close(self):
+        if self.open:
+            self.open = False
+            try:
+                self._frame(0x8, b"\x03\xe8")
+            except Exception:
+                pass
+            try:
+                self.sock.close()
+            except Exception:
+                pass
+
+
+class _StudioTerm(_StudioRemote):
+    """The studio is a web terminal (ttyd, GoTTY, Jupyter): it is opened the way a browser does, the relay (aura_relay.py, sent by
+    the app) is typed in, and the Aura server it starts there (on 127.0.0.1) answers every request through it, as the app does it."""
+    CHUNK = 16 * 1024
+
+    def __init__(self, base, auth, token, kind, relay):
+        self.base, self.auth, self.token, self.kind, self.relay = base, auth, token, kind, relay
+        self.ws, self.ready, self.closed_why = None, False, None
+        self.pending, self.n = {}, 0
+        self.acc, self.noise, self.outputs = "", "", 0
+        self.lock, self.open_lock, self.send_lock = threading.Lock(), threading.Lock(), threading.Lock()
+        self.ready_ev = threading.Event()
+
+    def _headers(self):
+        h = dict(TUNNEL_HEADERS)
+        if self.token:
+            h["Authorization"] = "token " + self.token
+        elif self.auth:
+            h["Authorization"] = self.auth
+        return h
+
+    def _http(self, path, method="GET", body=None):
+        r = urllib.request.Request(self.base + path, data=body, method=method, headers=self._headers())
+        if body is not None:
+            r.add_header("Content-Type", "application/json")
+        try:
+            with urllib.request.urlopen(r, timeout=20) as x:
+                return x.status, x.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            return e.code, e.read().decode("utf-8", "replace")
+        except (urllib.error.URLError, OSError) as e:
+            raise StudioDown("the web terminal could not be reached (%s)" % str(getattr(e, "reason", e))[:200])
+
+    def _refused(self, code):
+        raise StudioDown("your 3D studio is a web terminal (%s) and it refused the login (HTTP %d): check its username and password in "
+                         "Settings > Headless Blender & Godot Studio" % (self.kind, code))
+
+    def _prepare(self):
+        if self.kind == "ttyd":
+            code, t = self._http("/token")
+            if code in (401, 403):
+                self._refused(code)
+            m = re.search(r'"token"\s*:\s*"([^"]*)"', t) if code == 200 else None
+            return m.group(1) if m else ""
+        if self.kind == "gotty":
+            code, t = self._http("/auth_token.js")
+            if code in (401, 403):
+                self._refused(code)
+            m = re.search(r"auth_token\s*=\s*['\"]([^'\"]*)['\"]", t)
+            return m.group(1) if m else ""
+        # Jupyter: a terminal of this machine's own (not the app's), an old one closed first
+        try:
+            self._http("/api/terminals/aura-studio", "DELETE")
+        except StudioDown:
+            pass
+        code, t = self._http("/api/terminals", "POST", b'{"name":"aura-studio"}')
+        if code in (401, 403):
+            self._refused(code)
+        if code == 404:
+            raise StudioDown("this Jupyter server has no terminals (they are switched off there)")
+        m = re.search(r'"name"\s*:\s*"([^"]+)"', t) if code < 300 else None
+        if not m:
+            raise StudioDown("the Jupyter server did not open a terminal (HTTP %d)" % code)
+        return m.group(1)
+
+    def _on_output(self, text):
+        with self.lock:
+            self.outputs += 1
+            self.acc += text
+            *lines, self.acc = self.acc.split("\n")
+        for line in lines:
+            line = line.replace("\r", "")
+            at = line.find("\x1e")
+            if at < 0:
+                with self.lock:
+                    self.noise = (self.noise + line + "\n")[-4000:]
+                continue
+            p = line[at + 1:].strip().split(" ")
+            if p[0] == "READY":
+                self.ready = True
+                self.ready_ev.set()
+                continue
+            q = self.pending.get(p[1]) if len(p) > 1 else None
+            if q is None:
+                continue
+            if p[0] == "H" and len(p) >= 4:
+                q.put(("H", p[2], p[3]))
+            elif p[0] in ("D", "X") and len(p) >= 3:
+                q.put((p[0], p[2], ""))
+            elif p[0] == "E":
+                q.put(("E", "", ""))
+
+    def _tail(self):
+        with self.lock:
+            t = self.noise + self.acc
+        t = re.sub(r"\x1b\[[0-9;?]*[ -/]*[@-~]", "", t)
+        t = re.sub(r"\x1b\][^\x07]*\x07", "", t)
+        return re.sub(r"[\x00-\x08\x0b-\x1f]", "", t)[-600:]
+
+    def _reader(self, ws):
+        try:
+            while True:
+                op, data = ws.recv()
+                if self.kind == "ttyd":
+                    if data[:1] == b"0":
+                        self._on_output(data[1:].decode("latin-1"))
+                elif self.kind == "gotty":
+                    t = data.decode("latin-1")
+                    if t.startswith("1"):
+                        self._on_output(base64.b64decode(t[1:]).decode("latin-1"))
+                else:
+                    a = json.loads(data.decode("utf-8", "replace"))
+                    if a and a[0] == "stdout":
+                        self._on_output(a[1])
+                    elif a and a[0] == "disconnect":
+                        raise OSError("the Jupyter terminal ended")
+        except Exception as e:
+            if self.ws is ws:
+                self._gone("the web terminal closed (%s)" % str(e)[:120])
+
+    def _pinger(self, ws):
+        while self.ws is ws and ws.open:
+            time.sleep(20)
+            try:
+                ws.ping()
+            except Exception:
+                return
+
+    def _gone(self, why):
+        if self.closed_why is None:
+            self.closed_why = why
+        self.ready, self.ws = False, None
+        self.ready_ev.set()
+        for q in list(self.pending.values()):
+            q.put(("X", base64.b64encode(why.encode()).decode(), ""))
+
+    def _type(self, text):
+        ws = self.ws
+        if ws is None:
+            raise StudioDown(self.closed_why or "the web terminal is closed")
+        try:
+            with self.send_lock:
+                for i in range(0, len(text), self.CHUNK):
+                    piece = text[i:i + self.CHUNK]
+                    if self.kind == "ttyd":
+                        ws.send(b"0" + piece.encode(), binary=True)
+                    elif self.kind == "gotty":
+                        ws.send("1" + piece)
+                    else:
+                        ws.send(json.dumps(["stdin", piece]))
+        except OSError as e:
+            raise StudioDown("the web terminal closed while typing (%s)" % e)
+
+    def _wait(self, secs, cond):
+        end = time.time() + secs
+        while time.time() < end:
+            if cond():
+                return True
+            if self.closed_why:
+                raise StudioDown(self.closed_why)
+            time.sleep(0.05)
+        return cond()
+
+    def _login(self):
+        """a terminal that asks for a system login gets the username and password given for the studio"""
+        if not self.auth.startswith("Basic "):
+            return
+        try:
+            user, _, pw = base64.b64decode(self.auth[6:]).decode("utf-8", "replace").partition(":")
+        except Exception:
+            return
+        for _ in range(3):
+            t, before = self._tail().rstrip(), self.outputs
+            if re.search(r"(?i)login:$", t):
+                self._type(user + "\r")
+            elif re.search(r"(?i)password:$", t):
+                self._type(pw + "\r")
+            else:
+                return
+            self._wait(4, lambda: self.outputs > before)
+            time.sleep(0.8)
+
+    def close(self):
+        ws, self.ws, self.ready = self.ws, None, False
+        if ws is not None:
+            ws.close()
+
+    def _open(self):
+        self.close()
+        self.closed_why, self.outputs, self.acc, self.noise = None, 0, "", ""
+        self.ready_ev.clear()
+        if not self.relay:
+            raise StudioDown("the app did not send the relay a web terminal needs; update Aura on the phone")
+        prep = self._prepare()
+        path = ("/terminals/websocket/" + prep + ("?token=" + urllib.parse.quote(self.token) if self.token else "")) if self.kind == "jupyter" else "/ws"
+        try:
+            ws = _WS(self.base + path, self._headers(), {"ttyd": "tty", "gotty": "webtty"}.get(self.kind))
+        except _WSRefused as e:
+            if e.code in (401, 403):
+                self._refused(e.code)
+            raise StudioDown("the web terminal did not open (HTTP %d)" % e.code)
+        except OSError as e:
+            raise StudioDown("the web terminal could not be reached (%s)" % str(e)[:160])
+        self.ws = ws
+        if self.kind == "ttyd":
+            ws.send(json.dumps({"AuthToken": prep, "columns": 200, "rows": 50}).encode(), binary=True)
+        elif self.kind == "gotty":
+            ws.send(json.dumps({"Arguments": "", "AuthToken": prep}))
+            ws.send('3{"columns":200,"rows":50}')
+        else:
+            ws.send('["set_size",50,200,600,1600]')
+        threading.Thread(target=self._reader, args=(ws,), daemon=True).start()
+        threading.Thread(target=self._pinger, args=(ws,), daemon=True).start()
+        # the shell starts and shows its prompt (or a login)
+        self._wait(8, lambda: self.outputs > 0)
+        time.sleep(0.6)
+        self._login()
+        before = self.outputs
+        self._type(" stty -echo 2>/dev/null; mkdir -p ~/.aura && rm -f ~/.aura/studio-relay.b64\r")
+        if not self._wait(6, lambda: self.outputs > before):
+            raise StudioDown("this web terminal is read-only (it does not take typing): start it so it can be typed into (ttyd -W, gotty -w)")
+        b64 = base64.b64encode(self.relay.encode()).decode()
+        for i in range(0, len(b64), 800):
+            self._type("printf %s '" + b64[i:i + 800] + "' >> ~/.aura/studio-relay.b64\r")
+        self._type("(base64 -d ~/.aura/studio-relay.b64 2>/dev/null || python3 -m base64 -d ~/.aura/studio-relay.b64) > ~/.aura/studio-relay.py "
+                   "&& exec python3 ~/.aura/studio-relay.py || echo AURA_RELAY_\"\"FAILED\r")
+        if not self.ready_ev.wait(40) or not self.ready:
+            if self.closed_why:
+                raise StudioDown(self.closed_why)
+            t = self._tail()
+            if "python3" in t and ("not found" in t or "No such file" in t):
+                raise StudioDown("the web terminal has no python3, which Aura needs there (apt-get install -y python3)")
+            raise StudioDown("the relay did not start in the web terminal (it shows: %s)" % (t[-200:].strip() or "nothing"))
+        self._ensure_server()
+
+    def _op(self, obj, timeout=20):
+        q = self._new()
+        rid = q.rid
+        try:
+            self._type(rid + " " + base64.b64encode(json.dumps(obj).encode()).decode() + "\n")
+            out, end = b"", time.time() + timeout
+            while True:
+                try:
+                    f = q.get(timeout=max(0.1, end - time.time()))
+                except Exception:
+                    raise StudioDown("the web terminal did not answer in time")
+                if f[0] == "D":
+                    out += base64.b64decode(f[1])
+                elif f[0] == "E":
+                    return out.decode("utf-8", "replace")
+                elif f[0] == "X":
+                    raise StudioDown(base64.b64decode(f[1]).decode("utf-8", "replace"))
+        finally:
+            self.pending.pop(rid, None)
+
+    def _new(self):
+        import queue
+        with self.lock:
+            self.n += 1
+            q = queue.Queue()
+            q.rid = "s%d" % self.n
+            self.pending[q.rid] = q
+        return q
+
+    def _ensure_server(self):
+        """the Aura server on the studio: the one running there, else this machine's own copy started now (on 127.0.0.1)"""
+        for port in (8787, 8797, 8807):
+            h = self._op({"op": "health", "port": port})
+            if '"ok": true' in h or '"ok":true' in h:
+                return
+            if not any(x in h for x in ("refused", "Errno 111", "Connection reset", "reset by peer")):
+                continue   # something else answers on that port
+            with open(os.path.abspath(__file__), "rb") as fh:
+                script = base64.b64encode(fh.read()).decode()
+            started = self._op({"op": "start", "port": port, "s": script}, 60)
+            if '"ok": true' in started or '"ok":true' in started:
+                return
+            raise StudioDown("Aura's server did not start in the web terminal: " + started[:200])
+        raise StudioDown("the ports Aura uses there (8787, 8797, 8807) are all taken by other programs")
+
+    def _ensure_open(self):
+        if self.ready and self.ws is not None:
+            return
+        with self.open_lock:
+            if self.ready and self.ws is not None:
+                return
+            try:
+                self._open()
+            except StudioDown:
+                self.close()
+                raise
+            except Exception as e:
+                self.close()
+                raise StudioDown("the web terminal could not be used (%s)" % str(e)[:200])
+
+    def request(self, method, path, body=None, timeout=60, sink=None, ctype=None):
+        self._ensure_open()
+        q = self._new()
+        try:
+            head = {"m": method, "p": path, "t": max(30, min(int(timeout), 3600)), "h": {"Content-Type": ctype} if ctype else {}}
+            if body is not None:
+                head["b"] = base64.b64encode(body).decode()
+            self._type(q.rid + " " + base64.b64encode(json.dumps(head).encode()).decode() + "\n")
+            code, chunks = None, []
+            while True:
+                try:
+                    f = q.get(timeout=timeout)
+                except Exception:
+                    raise StudioDown("your 3D studio did not answer through its web terminal in time")
+                if f[0] == "X":
+                    raise StudioDown(base64.b64decode(f[1]).decode("utf-8", "replace"))
+                if f[0] == "H":
+                    code = int(f[1]) if f[1].isdigit() else 502
+                elif f[0] == "D":
+                    data = base64.b64decode(f[1])
+                    if sink is not None and code == 200:
+                        sink.write(data)
+                    else:
+                        chunks.append(data)
+                elif f[0] == "E":
+                    return code or 502, b"".join(chunks)
+        finally:
+            self.pending.pop(q.rid, None)
+
+
+def _studio_kind(base, auth, token):
+    """what answers at the studio's address: Aura's server ("aura") or a web terminal ("ttyd", "gotty", "jupyter")"""
+    h = dict(TUNNEL_HEADERS)
+    if auth:
+        h["Authorization"] = auth
+    refused = None
+    for path in ("/health", "/"):
+        hh = dict(h)
+        if token and path == "/":
+            hh["Authorization"] = "token " + token
+        try:
+            with urllib.request.urlopen(urllib.request.Request(base + path, headers=hh), timeout=20) as x:
+                code, server, ctype, page = x.status, x.headers.get("Server") or "", x.headers.get("Content-Type") or "", x.read(16384)
+        except urllib.error.HTTPError as e:
+            code, server, ctype, page = e.code, e.headers.get("Server") or "", e.headers.get("Content-Type") or "", e.read(16384)
+        except (urllib.error.URLError, OSError) as e:
+            raise StudioDown("it did not answer (%s)" % str(getattr(e, "reason", e))[:200])
+        text = page.decode("utf-8", "replace").lower()
+        if server.lower().startswith("ttyd") or "<title>ttyd" in text:
+            return "ttyd"
+        if "tornado" in server.lower() or "jupyter" in text:
+            return "jupyter"
+        if "gotty" in text:
+            return "gotty"
+        if path == "/health" and "json" in ctype:
+            if code == 200 and '"ok"' in text:
+                return "aura"
+            if code in (401, 403):
+                refused = code
+        elif code in (401, 403):
+            refused = refused or code
+    if refused:
+        raise StudioDown("your 3D studio refused the login (HTTP %d): check its username and password in Settings > Headless Blender & "
+                         "Godot Studio" % refused)
+    raise StudioDown("the address does not answer as Aura's server or a web terminal (ttyd, GoTTY, Jupyter)")
+
+
+def _studio_conn(cfg):
+    """the way to the studio for these settings, kept open between tool calls and tasks (a web terminal stays open)"""
+    key = "%s|%s|%s|%s" % (cfg["base"], cfg.get("auth"), cfg.get("token"), cfg.get("same"))
+    with STUDIO_LOCK:
+        c = STUDIO_CONNS.get(key)
+    if c is not None:
+        return c
+    if cfg.get("same"):
+        c = _StudioLocal()
+    else:
+        kind = _studio_kind(cfg["base"], cfg.get("auth"), cfg.get("token"))
+        c = _StudioHttp(cfg["base"], cfg.get("auth"), cfg.get("token")) if kind == "aura" else \
+            _StudioTerm(cfg["base"], cfg.get("auth") or "", cfg.get("token") or "", kind, cfg.get("relay") or "")
+        try:
+            same = c.health().get("machine") == MACHINE
+        except StudioDown:
+            c.close()
+            raise
+        if same:   # the studio's address leads back to this machine: no need to go around
+            c.close()
+            c = _StudioLocal()
+    with STUDIO_LOCK:
+        STUDIO_CONNS[key] = c
+    return c
+
+
+def _studio_clean(s):
+    # Godot colours its progress lines; the AI and the chat read plain text
+    t = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", s.replace("\r", ""))
+    lines = t.split("\n")
+    packed = sum(1 for x in lines if x.startswith("ADDING: "))
+    if packed > 5:   # an APK export lists every file it packs; one line says how many
+        t = "\n".join(x for x in lines if not x.startswith("ADDING: ")).replace("[   0% ] export", "(packed " + str(packed) + " files)\n[   0% ] export", 1)
+    return t if len(t) <= 12000 else "...(earlier output cut)\n" + t[-12000:]
+
+
+def _godot_guard(args):
+    """a --script run gets a frame limit of its own, so a script that fails before quit() does not keep Godot running"""
+    if "--script" in args and "--check-only" not in args and "--quit-after" not in args:
+        return re.sub(r"--script\s+(\S+)", lambda m: m.group(0) + " --quit-after 10000", args)
+    return args
+
+
+def _godot_errors(out):
+    return re.search(r"SCRIPT ERROR|SHADER ERROR|Parse Error:|Compile Error:|Failed to load script", out) is not None
+
+
+def _sdk_packages(out):
+    return sorted({m.replace("/", ";") for m in re.findall(r"Android SDK package '([A-Za-z0-9._/;-]+)'", out)})
+
+
+def _studio_exec(task, c, cmd, timeout):
+    """Runs a command on the studio as a job and follows it to the end. The job runs there on its own: a connection that drops
+    while it runs is tried again, and the run goes on meanwhile."""
+    for i in range(3):
+        try:
+            job = c.start(cmd, timeout)
+            break
+        except StudioDown:
+            if i == 2:
+                raise
+            time.sleep(3 * (i + 1))
+    out, offset, fails, end = [], 0, 0, time.time() + timeout + 300
+    while True:
+        if task.get("cancel") or _root(task).get("cancel"):
+            c.stop(job)
+            raise Cancelled()
+        try:
+            r = c.poll(job, offset)
+            fails = 0
+        except _StudioJobGone:
+            return 1, "".join(out) + "\n[the studio's server restarted, so this run was lost: run it again]"
+        except StudioDown as e:
+            fails += 1
+            if fails > 90 or time.time() > end:
+                return 1, "".join(out) + "\n[lost the connection to the studio while it ran (%s); the run may still finish there: " \
+                                         "look with studio_shell before running it again]" % e
+            time.sleep(min(10, 1 + fails))
+            continue
+        if r.get("output"):
+            out.append(r["output"])
+            offset = int(r.get("offset") or offset)
+        if r.get("done"):
+            return (int(r["exit"]) if r.get("exit") is not None else 1), "".join(out)
+        if time.time() > end:
+            return 124, "".join(out) + "\n[timed out]"
+        time.sleep(1)
+
+
+def _studio_give(task, c, path):
+    """a file on the studio becomes a card in the user's chat, the way send_file gives one from this machine"""
+    name = os.path.basename(path.rstrip("/")) or "file"
+    if isinstance(c, _StudioLocal):
+        local = c.path(path)
+        if not os.path.isfile(local):
+            return "ERROR: no such file on the studio: " + path, True
+    else:
+        os.makedirs(STUDIO_FILES, exist_ok=True)
+        now = time.time()
+        for f in os.listdir(STUDIO_FILES):   # copies older than a day were given long ago
+            fp = os.path.join(STUDIO_FILES, f)
+            try:
+                if now - os.path.getmtime(fp) > 86400:
+                    os.remove(fp)
+            except OSError:
+                pass
+        local = os.path.join(STUDIO_FILES, "%x-%s" % (int(now * 1000), re.sub(r"[^\w.\- ]+", "_", name)[:120]))
+        try:
+            c.get(path, local)
+        except _StudioMissing:
+            _rm(local)
+            return "ERROR: no such file on the studio: " + path, True
+        except StudioDown as e:
+            _rm(local)
+            return "ERROR: could not read %s on the studio: %s" % (path, e), True
+    if os.path.getsize(local) > STUDIO_GIVE_MAX:
+        if not isinstance(c, _StudioLocal):
+            _rm(local)
+        return "ERROR: %s is over 150 MB, too big to give in the chat." % path, True
+    return _send_file(task, {"path": local, "name": name})
+
+
+def _rm(p):
+    try:
+        os.remove(p)
+    except OSError:
+        pass
+
+
+def _studio_run(task, c, name, a):
+    def s(k):
+        return str(a.get(k) or "").strip()
+    try:
+        timeout = max(10, min(int(a.get("timeout_seconds") or 900), 3600))
+    except (TypeError, ValueError):
+        timeout = 900
+    safe = (_root(task).get("studio") or {}).get("safe", True)
+
+    def locked(cmd):
+        # one heavy tool at a time on the studio (Blender and Godot never together) in safe mode
+        return ('if command -v flock >/dev/null 2>&1; then flock -w 3600 "$S/.run.lock" %s; else %s; fi' % (cmd, cmd)) if safe else cmd
+
+    def finish(code, out, output):
+        head = "exit %d\n%s" % (code, out.rstrip() or "(no output)")
+        if code != 0 or not output:
+            return head, code != 0
+        sent, err = _studio_give(task, c, output)
+        return head + "\n\n" + sent, err
+
+    stamp = int(time.time() * 1000)
+    if name == "studio_blender":
+        script = str(a.get("script") or "")
+        if not script.strip():
+            return "ERROR: script required (Blender Python using bpy).", True
+        f = "~/aura-studio/work/blender-%d.py" % stamp
+        c.put(f, script.encode())
+        code, out = _studio_exec(task, c, STUDIO_PRE + locked("blender -b --factory-startup -noaudio --python-exit-code 1 --python " + f) + " 2>&1", timeout)
+        return finish(code, _studio_clean(out), s("output"))
+    if name == "studio_godot":
+        args = s("args")
+        if not args:
+            return 'ERROR: args required, for example: --path ~/aura-studio/projects/mygame --export-debug "Android" ~/aura-studio/out/mygame.apk', True
+        project = re.sub(r"[^A-Za-z0-9._-]", "", s("project"))
+        where = (' --path "$S/projects/%s"' % project) if project and "--path" not in args else ""
+        cmd = STUDIO_PRE + locked("godot --headless%s %s" % (where, _godot_guard(args))) + " 2>&1"
+        code, out = _studio_exec(task, c, cmd, timeout)
+        missing = _sdk_packages(out)
+        if code != 0 and missing:
+            # each Godot version wants its own Android build tools: what it asks for is added once, then the export runs again
+            _studio_exec(task, c, STUDIO_PRE + 'JAVA_HOME="$S/jdk17" "$S/android-sdk/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$S/android-sdk" '
+                         + " ".join("'%s'" % m for m in missing) + " 2>&1 | tail -5", 1800)
+            code, out = _studio_exec(task, c, cmd, timeout)
+        out = _studio_clean(out)
+        if code == 0 and _godot_errors(out):   # Godot exits with 0 after a script error: the run did not do its job all the same
+            return "exit 0, but with script errors\n%s\n\n%s" % (out, STUDIO_SCRIPT_NOTE), True
+        return finish(code, out, s("output"))
+    if name == "studio_shell":
+        cmd = str(a.get("command") or "")
+        if not cmd.strip():
+            return "ERROR: command required", True
+        f = "~/aura-studio/work/shell-%d.sh" % stamp
+        c.put(f, cmd.encode())
+        code, out = _studio_exec(task, c, STUDIO_PRE + "bash " + f + " 2>&1", timeout)
+        return finish(code, _studio_clean(out), s("output"))
+    if name == "studio_send_file":
+        path = s("path")
+        if not path:
+            return "ERROR: path required", True
+        return _studio_give(task, c, path)
+    return "ERROR: unknown studio tool " + name, True
+
+
+def _studio_helpers(c, helpers):
+    """the studio's own commands (aura-apk), put in ~/aura-studio/bin once for each connection and each version of them"""
+    key = hashlib.sha1(json.dumps(helpers, sort_keys=True).encode()).hexdigest()
+    if not helpers or getattr(c, "helpers_on", None) == key:
+        return
+    for name, text in sorted(helpers.items()):
+        c.put("~/aura-studio/bin/" + name, text.encode())
+    c.helpers_on = key
+
+
+def _studio_tool(task, name, a):
+    """a 3D studio tool, run from this machine; the phone does it only when this machine cannot reach the studio at all"""
+    cfg = _root(task).get("studio")
+    try:
+        c = _studio_conn(cfg)
+    except StudioDown as e:
+        if name in _phone_tool_names(task) and _root(task).get("relay"):
+            text, err = _phone_tool(task, name, a)
+            return "(This machine could not reach your 3D studio (%s), so your phone did this step.)\n%s" % (e, text), err
+        return ("ERROR: this machine could not reach your 3D studio: %s. Tell the user (they can check the address in Settings > "
+                "Headless Blender & Godot Studio)." % e), True
+    try:
+        if name in ("studio_shell", "studio_godot"):
+            _studio_helpers(c, cfg.get("helpers") or {})
+        text, err = _studio_run(task, c, name, a)
+    except StudioDown as e:
+        with STUDIO_LOCK:   # opened again on the next call
+            for k, v in list(STUDIO_CONNS.items()):
+                if v is c:
+                    STUDIO_CONNS.pop(k, None)
+        c.close()
+        return "ERROR: the studio could not be used: %s" % e, True
+    return _hide(text, _task_secrets(task)), err
 
 
 def _relay(root, task, url, payload):
@@ -1189,6 +2131,7 @@ def _task_secrets(task):
         out.append(tok)
     out += [v for v in (task.get("keys") or {}).values() if "\n" not in v[:200]]
     out += _store_secrets(task)
+    out += _studio_secrets(task)
     out += _env_secrets(_base_env())
     if AURA_PASS:
         out.append(AURA_PASS)
@@ -2306,6 +3249,8 @@ def _agent_tool(name, args_json, task):
         a = json.loads(args_json or "{}")
         if not isinstance(a, dict):
             a = {}
+        if name in STUDIO_NAMES and _root(task).get("studio"):
+            return _studio_tool(task, name, a)
         if name in _phone_tool_names(task):
             return _phone_tool(task, name, a)
         web = _browser_tool(name, a, task)
@@ -2749,7 +3694,8 @@ def _agent_start(data):
                        "keys": keys, "key_info": info, "team": _team_clean(data.get("team")), "relay": bool(data.get("relay")), "asks": {},
                        "store": _store_clean(data.get("store")), "todo": _tasks_clean(data.get("tasks")),
                        "phone_tools": [t for t in (data.get("phone_tools") or []) if isinstance(t, dict) and isinstance(t.get("function"), dict)
-                                       and str(t["function"].get("name") or "").startswith("studio_")][:12]}
+                                       and str(t["function"].get("name") or "").startswith("studio_")][:12],
+                       "studio": _studio_clean_cfg(data.get("studio"))}
     threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()
     return tid
 
@@ -2908,7 +3854,7 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/health":
                 with AGENTS_LOCK:
                     busy = sum(1 for t in AGENTS.values() if not t["done"])
-                return self._send(200, {"ok": True, "version": VERSION, "busy": busy})
+                return self._send(200, {"ok": True, "version": VERSION, "busy": busy, "machine": MACHINE})
             if u.path == "/api/health" or u.path.startswith("/api/tasks"):
                 code, out = _gateway_proxy("GET", u.path, None)
                 return self._send(code, out)
@@ -2952,8 +3898,13 @@ class H(BaseHTTPRequestHandler):
                 got = MCP.shot()
                 url, title = MCP.page() if (q.get("page") or ["1"])[0] == "1" else ("", "")
                 h = t.get("handoff") or {}
-                return self._send(200, {"on": True, "img": got[0] if got else "", "at": int(got[1] * 1000) if got else 0, "url": url, "title": title,
-                                        "user": bool(h), "ask": h.get("reason", "") if h.get("by") == "agent" else "", "done": bool(t.get("done"))})
+                # a picture the app already has is not sent again (a page that does not change costs almost nothing on a slow network)
+                img = got[0] if got else ""
+                sig = hashlib.sha1(img.encode()).hexdigest()[:12] if img else ""
+                same = bool(sig) and (q.get("have") or [""])[0] == sig
+                return self._send(200, {"on": True, "img": "" if same else img, "same": same, "sig": sig, "at": int(got[1] * 1000) if got else 0,
+                                        "url": url, "title": title, "user": bool(h), "ask": h.get("reason", "") if h.get("by") == "agent" else "",
+                                        "done": bool(t.get("done"))})
             if u.path == "/bg/list":
                 chat = (q.get("chat") or [""])[0]
                 with BG_LOCK:

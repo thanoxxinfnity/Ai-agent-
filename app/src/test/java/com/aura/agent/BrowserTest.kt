@@ -89,6 +89,7 @@ class BrowserUiTest : UiBase() {
         val img = page()
         val inputs = CopyOnWriteArrayList<JsonObject>()
         val handoffs = CopyOnWriteArrayList<Boolean>()
+        val haves = CopyOnWriteArrayList<String>()
         val mineRef = java.util.concurrent.atomic.AtomicBoolean(true)
         val s = MockWebServer()
         s.dispatcher = object : Dispatcher() {
@@ -98,7 +99,9 @@ class BrowserUiTest : UiBase() {
                 return when {
                     p == "/health" -> json("{\"ok\":true,\"version\":\"999\",\"busy\":0}")
                     p.startsWith("/agent/screen?") -> json(buildJsonObject {
-                        put("on", true); put("img", img); put("at", 1); put("url", "https://example.com/login"); put("title", "Sign in")
+                        // the picture is sent once; after that the app says it has it and gets only "same"
+                        val has = p.contains("have=pic1"); if (has) haves += p
+                        put("on", true); put("img", if (has) "" else img); put("sig", "pic1"); put("same", has); put("at", 1); put("url", "https://example.com/login"); put("title", "Sign in")
                         put("user", mineRef.get()); put("ask", if (mineRef.get()) "Please sign in to example.com" else ""); put("done", false)
                     }.toString())
                     p == "/agent/screen_input" -> { inputs += Json.parseToJsonElement(r.body.readUtf8()).jsonObject; json("{\"ok\":true}") }
@@ -122,6 +125,12 @@ class BrowserUiTest : UiBase() {
             rule.onNodeWithTag("browser-strip").performClick(); rule.waitForIdle()
             assertTrue("the address shows", text("https://example.com/login"))
             rule.onNodeWithTag("browser-ask").assertExists()
+            // an unchanged page is not downloaded again, and the picture stays on the screen
+            val endHave = System.currentTimeMillis() + 12000
+            while (haves.isEmpty() && System.currentTimeMillis() < endHave) { Thread.sleep(100); rule.waitForIdle() }
+            assertTrue("the app says which picture it has", haves.isNotEmpty())
+            rule.waitForIdle()
+            rule.onNodeWithTag("browser-shot").assertExists()
             screenAll("build/browser-sheet.png")
             // a tap on the page, typed text and Enter go to the browser
             rule.onNodeWithTag("browser-shot").performTouchInput { click(center) }

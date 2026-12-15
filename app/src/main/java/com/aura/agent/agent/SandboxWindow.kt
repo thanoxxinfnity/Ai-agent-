@@ -137,7 +137,7 @@ class SandboxWindow(private val app: App) {
         if (row.id in stopped) return
         if (many) setStatus(row, "Sending to ${sb.name}...")
         val included = dao.messagesOnce(row.chatId).filter { it.role == "user" && (it.toolName == QUEUED || it.toolName == GIVEN) }
-        val body = buildBody(row.chatId, resume) ?: return fail(row, "Window mode needs a model from an OpenAI-style provider (one that answers /chat/completions). Pick one in Settings, or switch window mode off.")
+        val body = buildBody(row.chatId, resume, sb) ?: return fail(row, "Window mode needs a model from an OpenAI-style provider (one that answers /chat/completions). Pick one in Settings, or switch window mode off.")
         try {
             // an older server on the sandbox is brought up to the app's version first, so new fixes reach it without the user doing
             // anything; never while another chat's task runs there, because a restart would cut it off
@@ -159,7 +159,7 @@ class SandboxWindow(private val app: App) {
         }
     }
 
-    private suspend fun buildBody(chatId: String, resume: Boolean): JsonObject? {
+    private suspend fun buildBody(chatId: String, resume: Boolean, sb: com.aura.agent.data.SandboxConn? = null): JsonObject? {
         val team = Teams.active(app)
         // a team whose lead has its own model runs on it; else the chat's model
         val spec = Teams.leadOf(team, app.store)?.let { (p, m) -> Llm.windowSpec(p, m) }
@@ -178,8 +178,10 @@ class SandboxWindow(private val app: App) {
             // a sandbox that cannot reach the model's provider (a host that lets only a few sites through) gives its model calls to this
             // phone, which makes them with the user's key and hands the answers back
             put("relay", true)
-            // the 3D studio's tools: the sandbox asks this phone to run them (the studio may be another machine)
+            // the 3D studio's tools: the sandbox drives the studio itself (its address and login go with the task); only when the
+            // sandbox cannot reach the studio does it ask this phone to run them
             app.studio.defs().takeIf { it.isNotEmpty() }?.let { put("phone_tools", StudioHub.forWindow(it)) }
+            app.studio.forSandbox(sb)?.let { put("studio", it) }
             // the sandbox is the user's own machine: with GitHub connected, git push and the build tools work there too.
             // The token stays in that task's memory only and is hidden from every output.
             if (ghToken.isNotBlank()) putJsonObject("github") { put("token", ghToken); put("user", app.store.githubUser.value) }
@@ -320,8 +322,18 @@ class SandboxWindow(private val app: App) {
     /** the live view: the browser's page now (null when it cannot be read just now) */
     suspend fun screen(chatId: String, page: Boolean = true): com.aura.agent.net.LiveScreen? {
         val b = browsers.value[chatId] ?: return null
-        return try { client(chatId).agentScreen(b.task, page) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+        val key = chatId + "|" + b.task
+        val last = lastScreens[key]
+        val s = try { client(chatId).agentScreen(b.task, page, last?.sig.orEmpty()) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+            ?: return null
+        // the sandbox sends the picture only when it changed
+        val full = if (s.same && last != null) s.copy(img = last.img) else s
+        if (full.img.isNotBlank()) { lastScreens.keys.removeIf { it.startsWith("$chatId|") && it != key }; lastScreens[key] = full }
+        return full
     }
+
+    /** the last picture of each chat's browser (by chat and task), so an unchanged page is not downloaded again */
+    private val lastScreens = java.util.concurrent.ConcurrentHashMap<String, com.aura.agent.net.LiveScreen>()
 
     /** the user takes the browser or hands it back */
     suspend fun handoff(chatId: String, on: Boolean): Boolean {
@@ -494,7 +506,7 @@ class SandboxWindow(private val app: App) {
     suspend fun cancel(chatId: String, quiet: Boolean = false) {
         val row = pending(chatId) ?: return
         stopped += row.id
-        browsers.update { it - chatId }
+        browsers.update { it - chatId }; lastScreens.keys.removeIf { it.startsWith("$chatId|") }
         app.sandboxes.dismiss(chatId)   // a question about which sandbox to use ends with the task
         dao.deleteMessage(row.id)
         for (m in dao.messagesOnce(chatId)) if (m.role == "user" && (m.toolName == QUEUED || m.toolName == GIVEN)) dao.upsertMessage(m.copy(toolName = null))
@@ -528,7 +540,7 @@ class SandboxWindow(private val app: App) {
 
     /** Everything was read: show the end of the task, remove the task (and its key) from the sandbox, and tell the user if the app is closed. */
     private suspend fun deliver(row: MessageEntity, taskId: String, error: String?) {
-        browsers.update { it - row.chatId }
+        browsers.update { it - row.chatId }; lastScreens.keys.removeIf { it.startsWith("${row.chatId}|") }
         if (error != null) dao.upsertMessage(MessageEntity("w-$taskId-end", row.chatId, "assistant", error, row.createdAt + 1, isError = true))
         dao.deleteMessage(row.id)
         resumes.remove(row.id)

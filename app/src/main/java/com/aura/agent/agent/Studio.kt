@@ -58,6 +58,40 @@ class StudioHub(private val app: App) {
     /** the tools the AI gets while a studio is set */
     fun defs(): List<ToolDef> = if (configured()) DEFS else emptyList()
 
+    /**
+     * Where the studio is, for a task that runs on [sandbox] (sandbox mode): the sandbox drives the studio itself, so Blender and
+     * Godot go on working when the phone loses its network. Its address and login, safe mode, whether it is the sandbox's own machine
+     * (same address), and the relay a web terminal needs. The phone runs a studio tool only when the sandbox cannot reach the studio.
+     */
+    fun forSandbox(sandbox: SandboxConn?): JsonObject? {
+        val m = machine() ?: return null
+        val a = SandboxAddress.parse(m.url)
+        if (a.base.isBlank()) return null
+        val login = m.auth() ?: a.basic
+        val same = sandbox != null && SandboxAddress.parse(sandbox.url).base.trimEnd('/').equals(a.base.trimEnd('/'), ignoreCase = true)
+        return buildJsonObject {
+            put("base", a.base)
+            login?.let { (u, p) -> put("auth", okhttp3.Credentials.basic(u, p)) }
+            a.token?.let { put("token", it) }
+            put("safe", app.extras.studioSafe.value)
+            put("same", same)
+            com.aura.agent.net.TermBridges.relayScript?.invoke()?.let { put("relay", it) }
+            // the studio's own commands (aura-apk), put in ~/aura-studio/bin by whoever drives the studio
+            helpers().takeIf { it.isNotEmpty() }?.let { h -> put("helpers", buildJsonObject { h.forEach { (k, v) -> put(k, v) } }) }
+        }
+    }
+
+    /** the helpers were put on this studio (its address and their text) in this run of the app */
+    @Volatile private var helpersOn: String? = null
+
+    private suspend fun ensureHelpers(c: CloudClient) {
+        val h = helpers().ifEmpty { return }
+        val key = (machine()?.url ?: "") + "|" + h.values.sumOf { it.hashCode().toLong() }
+        if (helpersOn == key) return
+        h.forEach { (name, text) -> c.upload("~/aura-studio/bin/$name", text.toByteArray()) }
+        helpersOn = key
+    }
+
     /** Connects and reads what is installed there. The result is also kept for the badge in Settings. */
     suspend fun check(): Conn {
         val c = client() ?: run { _conn.value = Conn.NONE; _info.value = null; _problem.value = null; return Conn.NONE }
@@ -114,6 +148,9 @@ class StudioHub(private val app: App) {
         fun s(k: String) = (a[k] as? JsonPrimitive)?.contentOrNull?.trim().orEmpty()
         val timeout = ((a["timeout_seconds"] as? JsonPrimitive)?.intOrNull ?: 900).coerceIn(10, 3600)
         val safe = app.extras.studioSafe.value
+        if (name == "studio_shell" || name == "studio_godot") {
+            try { ensureHelpers(c) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+        }
         // one heavy tool at a time on the machine (Blender and Godot are never run together) when safe mode is on
         fun locked(cmd: String) = if (safe) "if command -v flock >/dev/null 2>&1; then flock -w 3600 \"\$S/.run.lock\" $cmd; else $cmd; fi" else cmd
         return try {
@@ -198,10 +235,15 @@ class StudioHub(private val app: App) {
         /** the setup script bundled in the app (assets/cloud/studio_setup.sh) */
         @Volatile var SETUP_SCRIPT: (() -> String?)? = null
 
+        /** aura-apk (assets/cloud/aura_apk.sh): builds, checks and signs a game's APK on the studio in one step */
+        @Volatile var APK_TOOL: (() -> String?)? = null
+
+        fun helpers(): Map<String, String> = APK_TOOL?.invoke()?.let { mapOf("aura-apk" to it) } ?: emptyMap()
+
         val NAMES = setOf("studio_blender", "studio_godot", "studio_shell", "studio_send_file")
 
         /** every studio command starts in ~/aura-studio/projects with the studio's own Blender and Godot first on the PATH */
-        const val PRE = "S=\$HOME/aura-studio; export PATH=\"\$S/bin:\$PATH\"; mkdir -p \"\$S/projects\" \"\$S/work\" \"\$S/out\"; cd \"\$S/projects\"; "
+        const val PRE = "S=\$HOME/aura-studio; export PATH=\"\$S/bin:\$PATH\"; mkdir -p \"\$S/projects\" \"\$S/work\" \"\$S/out\"; chmod +x \"\$S\"/bin/aura-* 2>/dev/null; cd \"\$S/projects\"; "
 
         const val STATUS_CMD = "S=\$HOME/aura-studio; export PATH=\"\$S/bin:\$PATH\"; " +
             "b=\$(blender -b --factory-startup -noaudio --python-expr \"import bpy; print('AURA_BLENDER', bpy.app.version_string)\" 2>/dev/null | grep -m1 AURA_BLENDER | cut -d' ' -f2- | tr ' ' '_'); " +
@@ -272,10 +314,9 @@ class StudioHub(private val app: App) {
             ToolDef(
                 "studio_godot",
                 "Run Godot (newest stable, headless) on the user's 3D studio machine with these command-line arguments, e.g. to import a project " +
-                    "(--path P --import), run a tool script (--path P --script res://tool.gd), or export an APK (--path P --export-debug \"Android\" ~/aura-studio/out/game.apk; " +
-                    "the project needs an export_presets.cfg with a preset name=\"Android\" platform=\"Android\" whose options have gradle_build/use_gradle_build=false, " +
-                    "architectures/arm64-v8a=true and package/unique_name=\"com.example.game\"; project.godot needs [rendering] textures/vram_compression/import_etc2_astc=true; " +
-                    "run --import once before the first export; the studio's APK kit must be set up, and it signs with its debug key). Projects live in ~/aura-studio/projects/<name> " +
+                    "(--path P --import) or run a tool script (--path P --script res://tool.gd). To build a game's APK use studio_shell with the command " +
+                    "aura-apk <project> (or aura-apk <project> release) and output ~/aura-studio/out/<project>.apk: it imports, checks, exports, verifies and signs in one step " +
+                    "(the studio's APK kit must be set up). Projects live in ~/aura-studio/projects/<name> " +
                     "(write project.godot, .tscn scenes and .gd scripts there with studio_shell). Pass output to give the user a file it made (an .apk). " +
                     "Godot exits with 0 even after a script error: this tool reports such a run as an error. A --script run without --quit-after gets --quit-after 10000. " +
                     "Load the skill godot-games (use_skill) before making or changing a game; godot-editor for tile maps, animation, particles, shaders, UI themes and screenshots; godot-ads for ads.",
@@ -293,7 +334,8 @@ class StudioHub(private val app: App) {
             ToolDef(
                 "studio_shell",
                 "Run a bash command on the user's 3D studio machine (in ~/aura-studio/projects, with blender and godot on the PATH): write Godot scenes and scripts, " +
-                    "list or check files, unzip assets. Use studio_blender and studio_godot for the heavy runs.",
+                    "list or check files, unzip assets. Use studio_blender and studio_godot for the heavy runs. " +
+                    "Build a game's APK with: aura-apk <project> [debug|release] (output ~/aura-studio/out/<project>.apk; the last line says AURA_APK_OK or AURA_APK_FAILED and why).",
                 buildJsonObject {
                     put("type", "object")
                     putJsonObject("properties") {

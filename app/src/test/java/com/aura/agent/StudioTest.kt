@@ -59,6 +59,9 @@ class StudioTest {
 
             val (g, gErr) = app.studio.run("studio_godot", buildJsonObject { put("args", "--import"); put("project", "mygame") })
             assertFalse(g, gErr); assertTrue(g, "godot ran: --headless --path" in g && "projects/mygame --import" in g)
+            // the app's one-step APK builder is put on the studio, ready to run
+            val helper = File(home, "aura-studio/bin/aura-apk")
+            assertTrue(helper.canExecute() && helper.readText().startsWith("#!/usr/bin/env bash\n# aura-apk"))
 
             // an APK export that needs other Android build tools: they are added, and the export runs again
             val (e, eErr) = app.studio.run("studio_godot", buildJsonObject { put("project", "mygame"); put("args", "--export-debug \"Android\" \$HOME/aura-studio/out/g.apk") })
@@ -87,7 +90,7 @@ class StudioTest {
         assertTrue("no studio, no tools", app.studio.defs().isEmpty())
     }
 
-    @Test fun in_window_mode_the_sandbox_hands_studio_tools_to_the_phone() {
+    @Test fun in_window_mode_the_sandbox_runs_studio_tools_itself() {
         val app = ApplicationProvider.getApplicationContext<App>()
         val bodies = CopyOnWriteArrayList<String>()
         val n = AtomicInteger()
@@ -120,11 +123,12 @@ class StudioTest {
             val msgs = runBlocking { dao.messagesOnce(id) }
             val log = File(home, "server.log").readText()
             assertNull("the task ended: $msgs\n$log", runBlocking { app.window.pending(id) })
-            // the sandbox was given the studio tools, and asked the phone to run the one the model chose
+            // the sandbox was given the studio tools and ran the one the model chose itself (the studio is its own machine here):
+            // the phone only shows the file it sent
             val agent = bodies.filter { it.contains("\"tools\"") }
             assertTrue(agent.first().contains("\"studio_blender\""))
             val step = msgs.single { it.role == "tool" && it.toolName == "studio_blender" }
-            assertTrue(step.content, "ship ready" in step.content && "Gave the user ship.glb" in step.content)
+            assertTrue(step.content, "ship ready" in step.content && "Sent ship.glb (4 bytes) to the user's chat" in step.content)
             assertEquals("ship.glb", Attachments.parse(step.attachments).single().name)
             assertTrue("the model read the result", agent[1].contains("ship ready"))
             assertEquals("Your ship model is ready.", msgs.last { it.role == "assistant" }.content)

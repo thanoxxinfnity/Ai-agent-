@@ -29,7 +29,15 @@ for line in sys.stdin:
         name, args = p.get("name"), p.get("arguments") or {}
         with open(LOG, "a") as f:
             f.write(json.dumps({"name": name, "args": args}) + "\n")
-        if name == "browser_take_screenshot":
+        if name == "browser_take_screenshot" and args.get("filename"):
+            # as Playwright MCP does: given a file name it saves the picture there and only names it
+            import os
+            fn = args["filename"]
+            os.makedirs(os.path.dirname(os.path.abspath(fn)), exist_ok=True)
+            with open(fn, "wb") as f:
+                f.write(b"\xff\xd8\xff\xe0" + b"\0" * 60)
+            res = {"content": [{"type": "text", "text": "### Result\n- [Screenshot of viewport](" + os.path.relpath(fn) + ")"}]}
+        elif name == "browser_take_screenshot":
             res = {"content": [{"type": "text", "text": "Took the screenshot"}, {"type": "image", "data": JPEG, "mimeType": "image/jpeg"}]}
         elif name == "browser_evaluate" and "location.href" in args.get("function", ""):
             res = {"content": [{"type": "text", "text": "### Result\n\"[\\\"https://example.com/login\\\",\\\"Sign in\\\"]\""}]}
