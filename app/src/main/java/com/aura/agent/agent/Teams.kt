@@ -129,11 +129,11 @@ object Teams {
     }
 
     /**
-     * A team as the user makes it: a name and its members on their models, nothing else. No roles or instructions are kept (the lead
-     * decides who does what in each chat) and the lead is the chat's model.
+     * A team as the user makes it: a name, the lead's model (empty = the chat's model) and its members on their models, nothing else.
+     * No roles or instructions are kept: the lead decides who does what in each chat.
      */
     fun simple(t: AiTeam): AiTeam = t.copy(
-        goal = "", leadProviderId = "", leadModel = "", leadNote = "", leadAssigns = true,
+        goal = "", leadNote = "", leadAssigns = true,
         members = t.members.map { it.copy(role = "", instructions = "", canChange = true) },
     )
 

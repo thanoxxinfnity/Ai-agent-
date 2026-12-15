@@ -123,6 +123,8 @@ class SandboxLookShot : UiBase() {
         rule.onNodeWithText("2 running tasks").performClick(); settle(); Thread.sleep(300); settle()
         assertTrue("sheet", rule.onAllNodesWithTag("bg-job", useUnmergedTree = true).fetchSemanticsNodes().size == 2)
         assertTrue("with Stop", rule.onAllNodesWithTag("bg-stop", useUnmergedTree = true).fetchSemanticsNodes().size == 2)
+        assertTrue("heading counts", text("2 of 2 commands running"))
+        screenAll("build/running-sheet.png")
         sandbox.shutdown()
     }
 }

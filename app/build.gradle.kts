@@ -21,10 +21,12 @@ android {
 
     signingConfigs {
         create("release") {
-            storeFile = file("aura-release.jks")
-            storePassword = "aura-release"
-            keyAlias = "aura"
-            keyPassword = "aura-release"
+            // A public release is signed with a private key that only CI has (GitHub secrets AURA_KEYSTORE_B64, AURA_KEYSTORE_PASS,
+            // AURA_KEY_ALIAS, AURA_KEY_PASS). Without them the build uses the shared development key kept in the repository.
+            storeFile = file(System.getenv("AURA_KEYSTORE_FILE") ?: "aura-release.jks")
+            storePassword = System.getenv("AURA_KEYSTORE_PASS") ?: "aura-release"
+            keyAlias = System.getenv("AURA_KEY_ALIAS") ?: "aura"
+            keyPassword = System.getenv("AURA_KEY_PASS") ?: "aura-release"
         }
     }
 

@@ -45,7 +45,7 @@ fun Field(
     var show by remember { mutableStateOf(!singleLine) }
     val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
     Column(modifier.fillMaxWidth()) {
-        Text(label, color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
+        if (label.isNotEmpty()) Text(label, color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
         Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.surface).border(1.dp, A.border, RoundedCornerShape(14.dp))
                 .padding(start = 14.dp, end = if (secret) 4.dp else 14.dp, top = 4.dp, bottom = 4.dp),
@@ -499,6 +499,7 @@ fun SettingsScreen(vm: MainVM) {
             item { Section(stringResource(R.string.sec_mcp)) { McpEntry(vm) } }
             item { Section(stringResource(R.string.sec_folders)) { FoldersSection(vm) } }
             item { Section(stringResource(R.string.sec_answers)) { LongAnswersSection(vm) } }
+            item { Section("My commands") { MyCommandsSection(vm) } }
             item { Section("Tool rules") { ToolRulesSection(vm) } }
             item { Section(stringResource(R.string.sec_memory)) { MemoryEntry(vm) } }
             item { Section(stringResource(R.string.sec_dictation)) { DictationSection(vm) } }
@@ -664,6 +665,23 @@ private fun SkillDialogs(
 
 private data class Preset(val name: String, val url: String, val wire: String = "chat")
 
+/** What a key for this address looks like, as the API key box's example. Any other address shows the common "sk-..." form. */
+internal fun keyHint(baseUrl: String): String {
+    val u = baseUrl.lowercase()
+    return when {
+        "generativelanguage.googleapis.com" in u -> "AQ.Ab8..."
+        "nvidia.com" in u -> "nvapi-..."
+        "api.openai.com" in u -> "sk-proj-..."
+        "anthropic.com" in u -> "sk-ant-..."
+        "openrouter.ai" in u -> "sk-or-v1-..."
+        "groq.com" in u -> "gsk_..."
+        "api.x.ai" in u -> "xai-..."
+        "huggingface.co" in u -> "hf_..."
+        "localhost" in u || "127.0.0.1" in u || Regex("""//(192\.168|10\.|172\.(1[6-9]|2\d|3[01]))""").containsMatchIn(u) -> "usually not needed for a local server"
+        else -> "sk-..."
+    }
+}
+
 private val presets = mapOf(
     "gemini" to Preset("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"),
     "nvidia" to Preset("NVIDIA NIM", "https://integrate.api.nvidia.com/v1"),
@@ -721,7 +739,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
         LazyColumn(Modifier.weight(1f).testTag("editor-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             item { Spacer(Modifier.height(4.dp)); Field("Name", name, { name = it }, placeholder = "My provider") }
             item { Field("Base URL", baseUrl, { baseUrl = it }, placeholder = "https://api.example.com/v1") }
-            item { Field("API key", apiKey, { apiKey = it }, secret = true, placeholder = "sk-...") }
+            item { Field("API key", apiKey, { apiKey = it }, secret = true, placeholder = keyHint(baseUrl), tag = "provider-key") }
             item {
                 Column {
                     Text("Request format", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))

@@ -28,7 +28,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        handle(intent)
+        // a share or a shortcut is handled once, not again when the screen turns
+        handle(intent, fresh = savedInstanceState == null)
         if (Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) notifPermission.launch(Manifest.permission.POST_NOTIFICATIONS)
@@ -58,7 +59,21 @@ class MainActivity : ComponentActivity() {
         handle(intent)
     }
 
-    private fun handle(i: Intent?) {
-        i?.getStringExtra("chatId")?.let { vm.openChat(it) }
+    internal fun handle(i: Intent?, fresh: Boolean = true) {
+        i ?: return
+        i.getStringExtra("chatId")?.let { vm.openChat(it) }
+        if (!fresh) return
+        when (i.action) {
+            // text, a link, pictures or files shared from another app: a new chat with them in the message box
+            Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
+                val text = listOfNotNull(i.getStringExtra(Intent.EXTRA_SUBJECT), i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())
+                    .map { it.trim() }.filter { it.isNotEmpty() }.distinct().joinToString("\n")
+                val uris = if (i.action == Intent.ACTION_SEND) listOfNotNull(androidx.core.content.IntentCompat.getParcelableExtra(i, Intent.EXTRA_STREAM, android.net.Uri::class.java))
+                    else androidx.core.content.IntentCompat.getParcelableArrayListExtra(i, Intent.EXTRA_STREAM, android.net.Uri::class.java).orEmpty()
+                if (text.isNotEmpty() || uris.isNotEmpty()) vm.shareIn(text, uris.take(10))
+            }
+            App.ACTION_NEW_CHAT -> vm.openChat(null)
+            App.ACTION_DICTATE -> { vm.openChat(null); vm.dictateRequest.value = true }
+        }
     }
 }

@@ -8,7 +8,10 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.text
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -149,6 +152,7 @@ fun ChatHost(vm: MainVM) {
     val prefill by vm.prefill.collectAsState()
     val dState by vm.dictation.state.collectAsState()
     val dPartial by vm.dictation.partial.collectAsState()
+    val dLevel by vm.dictation.level.collectAsState()
     val appCtxMic = androidx.compose.ui.platform.LocalContext.current
     // the words land at once; the tidy version replaces them when it comes, unless they were edited meanwhile
     fun startDictation() = vm.dictation.start(onPolished = { old, new -> if (input.contains(old)) input = input.replace(old, new) }) { t -> input = if (input.isBlank()) t else input.trimEnd() + " " + t }
@@ -156,6 +160,15 @@ fun ChatHost(vm: MainVM) {
         if (ok) startDictation() else vm.dictation.error.value = "Aura needs the microphone permission to type what you say. Allow it in the phone's app settings."
     }
     LaunchedEffect(prefill) { prefill?.let { input = it; vm.prefill.value = null } }
+    // the "Dictate" app shortcut: a new chat that starts listening at once
+    val dictateNow by vm.dictateRequest.collectAsState()
+    LaunchedEffect(dictateNow) {
+        if (dictateNow) {
+            vm.dictateRequest.value = false
+            val has = androidx.core.content.ContextCompat.checkSelfPermission(appCtxMic, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
+            if (has) startDictation() else micPermission.launch(android.Manifest.permission.RECORD_AUDIO)
+        }
+    }
     var picker by remember { mutableStateOf(false) }
     var teamSheet by remember { mutableStateOf(false) }
     var repoPicker by remember { mutableStateOf(false) }
@@ -166,6 +179,8 @@ fun ChatHost(vm: MainVM) {
     var voiceDialog by remember { mutableStateOf(false) }
     var notesDialog by remember { mutableStateOf(false) }
     var workDialog by remember { mutableStateOf(false) }
+    var taskSheet by remember { mutableStateOf(false) }
+    var browserSheet by remember { mutableStateOf(false) }
     var usageDialog by remember { mutableStateOf(false) }
     var moveDialog by remember { mutableStateOf(false) }
     var contextDialog by remember { mutableStateOf(false) }
@@ -207,6 +222,7 @@ fun ChatHost(vm: MainVM) {
                 onNew = { vm.openChat(null); scope.launch { drawer.close() } },
                 onOpen = { vm.openChat(it); scope.launch { drawer.close() } },
                 onRename = vm::rename, onDelete = vm::delete,
+                pinned = vm.extras.pinnedChats.collectAsState().value, onPin = { id, on -> vm.extras.setPinned(id, on) },
                 onSettings = { scope.launch { drawer.close() }; vm.go(Route.Settings) },
                 onPanels = { scope.launch { drawer.close() }; vm.go(Route.Panels) },
                 projects = projects, chatProject = chatProject, filter = projectFilter,
@@ -252,7 +268,14 @@ fun ChatHost(vm: MainVM) {
                         // the chat itself
                         AuraMenuItem("Move to a project", R.drawable.ic_folder_move, { chatMenu = false; moveDialog = true }, Modifier.testTag("menu-project"))
                         AuraMenuItem("Branch this chat", R.drawable.ic_branch, { chatMenu = false; vm.branchChat() }, Modifier.testTag("menu-branch"))
+                        if (messages.isNotEmpty()) AuraMenuItem("Find in chat", R.drawable.ic_search, { chatMenu = false; vm.findOpen.value = true }, Modifier.testTag("menu-find"))
+                        if (messages.isNotEmpty()) AuraMenuItem("Export as Markdown", R.drawable.ic_download, { chatMenu = false; vm.exportChat() }, Modifier.testTag("menu-export"))
+                        currentId?.let { id ->
+                            val pinned = vm.extras.pinnedChats.collectAsState().value
+                            AuraMenuItem(if (id in pinned) "Unpin chat" else "Pin chat", R.drawable.ic_pin, { chatMenu = false; vm.extras.setPinned(id, id !in pinned) }, Modifier.testTag("menu-pin"))
+                        }
                         AuraMenuItem("Voice for this chat", R.drawable.ic_speaker, { chatMenu = false; voiceDialog = true }, Modifier.testTag("menu-voice"))
+                        if (currentId != null) AuraMenuItem("Tasks", R.drawable.ic_tasks, { chatMenu = false; taskSheet = true }, Modifier.testTag("menu-tasks"))
                         AuraMenuDivider()
                         // what happened in it
                         AuraMenuItem("Work summary", R.drawable.ic_summary, { chatMenu = false; workDialog = true }, Modifier.testTag("menu-worklog"))
@@ -262,11 +285,23 @@ fun ChatHost(vm: MainVM) {
                     }
                 }
             }
+            val findOpen by vm.findOpen.collectAsState()
+            if (findOpen) {
+                val q by vm.findQuery.collectAsState(); val at by vm.findAt.collectAsState(); val total by vm.findTotal.collectAsState()
+                FindBar(q, { vm.findQuery.value = it; vm.findAt.value = 0 }, at, total,
+                    onPrev = { if (total > 0) vm.findAt.value = (at - 1 + total) % total }, onNext = { if (total > 0) vm.findAt.value = (at + 1) % total },
+                    onClose = { vm.closeFind() })
+            }
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (messages.isEmpty()) {
                     EmptyState(hasModel = hasModel, onSuggest = { input = it }, onSetup = { vm.go(Route.Settings) }, panels = vm.extras.panels.collectAsState().value, onPanel = { vm.go(Route.PanelView(it)) }, waiting = vm.extras.scheduled.collectAsState().value.size)
                 } else {
-                    MessageList(messages, vm)
+                    // the chat's text size (Settings > Answers): every message grows or shrinks with it
+                    val scale by vm.extras.chatTextScale.collectAsState()
+                    val d = androidx.compose.ui.platform.LocalDensity.current
+                    androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, d.fontScale * scale)) {
+                        MessageList(messages, vm)
+                    }
                 }
             }
             if (messages.isEmpty() && chat == null) {
@@ -322,6 +357,17 @@ fun ChatHost(vm: MainVM) {
                     kotlinx.coroutines.delay(if (any || remoteBusy) 4_000 else 30_000)
                 }
             }
+            // the chat's task list (the AI's plan for long work and the user's own tasks): one line, tap for the Tasks sheet
+            val chatTasks by remember(currentId) { currentId?.let { vm.appRef.tasks.flow(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()) }
+                .collectAsState(initial = currentId?.let { vm.appRef.tasks.of(it) }.orEmpty())
+            TaskStrip(chatTasks, running || remoteBusy) { taskSheet = true }
+            // the browser a sandbox task is using: live, and the user can take it over
+            BrowserStrip(vm, currentId) { browserSheet = true }
+            val offlineWaiting by vm.extras.offlineChats.collectAsState()
+            if (currentId != null && currentId in offlineWaiting) Text(
+                "No network: your message is saved and goes out by itself when the phone is online again.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp,
+                modifier = Modifier.padding(horizontal = 22.dp, vertical = 3.dp).testTag("offline-wait"),
+            )
             val runningCount = bgJobs.count { it.running } + mySchedules.size
             var tasksSheet by remember { mutableStateOf(false) }
             if (runningCount > 0 || (tasksSheet && bgJobs.isNotEmpty())) {
@@ -363,7 +409,8 @@ fun ChatHost(vm: MainVM) {
                 onModel = { picker = true },
                 // sending while the mic listens ends listening and takes the words still being heard along; nothing is ever sent without this tap
                 onSend = { val rest = vm.dictation.endForSend(); vm.send(if (rest.isBlank()) input else (input.trimEnd() + " " + rest).trim()); input = "" }, onStop = { if (remoteBusy && !running) vm.cloudStopWaiting() else vm.stop() },
-                micState = dState, partial = dPartial,
+                micState = dState, partial = dPartial, level = dLevel,
+                onMicCancel = { input = dropDictated(input, vm.dictation.cancel()) }, onMicStop = { vm.dictation.stop() },
                 onMic = {
                     val has = androidx.core.content.ContextCompat.checkSelfPermission(appCtxMic, android.Manifest.permission.RECORD_AUDIO) == android.content.pm.PackageManager.PERMISSION_GRANTED
                     if (dState == com.aura.agent.agent.DictationState.Listening) vm.dictation.stop()
@@ -378,6 +425,10 @@ fun ChatHost(vm: MainVM) {
     if (voiceDialog) ChatVoiceDialog(vm) { voiceDialog = false }
     if (notesDialog) NotesDialog(vm) { notesDialog = false }
     if (workDialog) WorkSummaryDialog(vm) { workDialog = false }
+    currentId?.takeIf { browserSheet }?.let { id -> LiveBrowserSheet(vm, id) { browserSheet = false } }
+    currentId?.takeIf { taskSheet }?.let { id ->
+        TasksSheet(vm, id, running || remoteBusy, onContinue = { taskSheet = false; vm.send("Continue with the open tasks in this chat's task list.") }) { taskSheet = false }
+    }
     if (usageDialog) UsageDialog(vm) { usageDialog = false }
     if (contextDialog) ContextDialog(vm) { contextDialog = false }
     if (moveDialog) MoveToProjectDialog(vm, { projectDialog = com.aura.agent.data.ProjectInfo("", "") }) { moveDialog = false }
@@ -423,6 +474,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
             UserAction.EDIT -> vm.startEdit(msg)
             UserAction.IMPROVE -> vm.improvePrompt(msg.content, edit = msg)
             UserAction.RETRY -> vm.retryFrom(msg)
+            UserAction.BRANCH -> vm.branchFrom(msg)
             UserAction.SHARE -> runCatching {
                 val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, msg.content)
                 ctx.startActivity(android.content.Intent.createChooser(send, null).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -488,6 +540,14 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
     }
     val fetchingState = vm.fetching.collectAsState()
     val fileLinks = remember(vm) { FileLinks(vm::openLink, vm::copyLink, fetchingState) }
+    // find in chat: the messages that hold the words, newest first; the current one is scrolled to and lit
+    val findQ by vm.findQuery.collectAsState()
+    val findAt by vm.findAt.collectAsState()
+    val hits = remember(rowsReversed, findQ) { findHits(rowsReversed.map { (it as? ChatRow.One)?.m }, findQ) }
+    LaunchedEffect(hits.size) { vm.findTotal.value = hits.size }
+    val planItem = planOn && !running && messages.lastOrNull()?.let { it.role == "assistant" && !it.isError && it.content.isNotBlank() } == true
+    val litRow = hits.getOrNull(findAt)
+    LaunchedEffect(litRow, findQ) { if (litRow != null) runCatching { state.animateScrollToItem(litRow + (if (running) 1 else 0) + (if (planItem) 1 else 0)) } }
     Box(Modifier.fillMaxSize()) {
     androidx.compose.runtime.CompositionLocalProvider(LocalFileLinks provides fileLinks) {
     LazyColumn(
@@ -501,13 +561,13 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
         }
         // messages typed while the agent works wait in the message box (QueueStrip), not in the chat, until the AI reads them
         // plan mode: the plan is on screen and nothing has been changed: offer to start the work
-        if (planOn && !running && messages.lastOrNull()?.let { it.role == "assistant" && !it.isError && it.content.isNotBlank() } == true) item(key = "plan-approve") {
+        if (planItem) item(key = "plan-approve") {
             Row(Modifier.fillMaxWidth().padding(top = 4.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 PillButton("Approve and start", { vm.approvePlan() }, modifier = Modifier.testTag("plan-approve"))
                 Text("Or reply to change the plan", color = A.dim, fontSize = 12.sp)
             }
         }
-        items(rowsReversed, key = { it.key }) { row -> if (row is ChatRow.Steps) ToolGroup(row.steps) { summaryStep = row.steps.first().id } else { val m = (row as ChatRow.One).m; MessageItem(m, liveState, thinkLiveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }, onStop = { vm.cloudStopWaiting() }, onUser = onUser, fresh = typingOn && m.id !in atOpen) { vm.speak(m.id, m.content) } } }
+        itemsIndexed(rowsReversed, key = { _, r -> r.key }) { i, row -> Box(if (i == litRow) Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.accent.copy(alpha = 0.13f)).testTag("find-hit") else Modifier) { if (row is ChatRow.Steps) ToolGroup(row.steps) { summaryStep = row.steps.first().id } else { val m = (row as ChatRow.One).m; MessageItem(m, liveState, thinkLiveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }, onStop = { vm.cloudStopWaiting() }, onUser = onUser, fresh = typingOn && m.id !in atOpen) { vm.speak(m.id, m.content) } } } }
     }
     }
     AnimatedVisibility(
@@ -702,7 +762,7 @@ private fun SummaryRow(m: MessageEntity) {
     }
 }
 
-enum class UserAction { COPY, SELECT, EDIT, IMPROVE, RETRY, SHARE }
+enum class UserAction { COPY, SELECT, EDIT, IMPROVE, RETRY, BRANCH, SHARE }
 
 /** A message you sent. Long-press: when it was sent, copy, select text, edit, improve the prompt, retry from it, share. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -755,6 +815,7 @@ private fun UserBubble(text: String, attachments: List<Attachment>, sentAt: Long
                 item("Edit", R.drawable.ic_edit, UserAction.EDIT, "menu-edit")
                 item("Improve prompt", R.drawable.ic_sparkle, UserAction.IMPROVE, "menu-improve", "Same request, written clearer")
                 item("Retry from here", R.drawable.ic_refresh, UserAction.RETRY, "menu-retry", "Sends it again; later replies are replaced")
+                item("Branch from here", R.drawable.ic_branch, UserAction.BRANCH, "menu-branch-here", "A new chat up to this point, this message ready to change")
                 item("Share", R.drawable.ic_share, UserAction.SHARE, "menu-share")
             }
         }
@@ -1068,6 +1129,73 @@ private fun EmptyState(hasModel: Boolean, onSuggest: (String) -> Unit, onSetup: 
 
 // ---------------------------------------------------------------- composer
 
+/**
+ * The words being heard, typed out letter by letter with a blinking caret, as if someone sat there typing while the user speaks. When
+ * the recognizer changes its guess, the part that still matches stays and only the rest is typed again.
+ */
+@Composable
+private fun LiveTyping(target: String, modifier: Modifier = Modifier) {
+    var shown by remember { mutableStateOf("") }
+    LaunchedEffect(target) {
+        shown = target.take(shown.commonPrefixWith(target).length)
+        while (shown.length < target.length) {
+            val backlog = target.length - shown.length
+            kotlinx.coroutines.delay((1000.0 / Typewriter.speed(backlog)).toLong().coerceAtLeast(8))
+            shown = target.take(Typewriter.safeCut(target, shown.length + 1))
+        }
+    }
+    val blink by androidx.compose.animation.core.rememberInfiniteTransition(label = "caret").animateFloat(
+        1f, 0f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(520), androidx.compose.animation.core.RepeatMode.Reverse), label = "caret",
+    )
+    val accent = A.accent
+    Text(
+        androidx.compose.ui.text.buildAnnotatedString {
+            append(shown)
+            withStyle(androidx.compose.ui.text.SpanStyle(color = accent.copy(alpha = blink))) { append(Typewriter.CARET) }
+        },
+        color = A.text.copy(alpha = 0.8f), fontSize = 16.sp, lineHeight = 23.sp, maxLines = 4, overflow = TextOverflow.Ellipsis,
+        // a screen reader reads all that was heard, never the half-typed text or the caret
+        modifier = modifier.clearAndSetSemantics { text = androidx.compose.ui.text.AnnotatedString(target) },
+    )
+}
+
+/** The voice, moving: a row of rounded bars that grow with how loud the user speaks and roll from right to left; quiet is a row of dots. */
+@Composable
+private fun VoiceWave(level: Float, modifier: Modifier = Modifier) {
+    val bars = remember { androidx.compose.runtime.mutableStateListOf<Float>().apply { repeat(30) { add(0f) } } }
+    val now by rememberUpdatedState(level)
+    LaunchedEffect(Unit) {
+        val rnd = java.util.Random()
+        while (true) {
+            kotlinx.coroutines.delay(90)
+            bars.removeAt(0)
+            bars.add((now * (0.7f + rnd.nextFloat() * 0.6f)).coerceIn(0f, 1f))
+        }
+    }
+    val color = A.text
+    androidx.compose.foundation.Canvas(modifier) {
+        val n = bars.size
+        val step = size.width / n
+        val w = 3.dp.toPx()
+        bars.forEachIndexed { i, v ->
+            val h = maxOf(w, v * size.height)
+            val x = i * step + step / 2
+            drawLine(color.copy(alpha = if (v < 0.08f) 0.55f else 1f), androidx.compose.ui.geometry.Offset(x, center.y - h / 2 + w / 2),
+                androidx.compose.ui.geometry.Offset(x, center.y + h / 2 - w / 2), strokeWidth = w, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        }
+    }
+}
+
+/** [text] without the words one dictation put at its end (or, failing that, their last appearance), for the X on the voice bar. */
+internal fun dropDictated(text: String, gone: String): String {
+    val g = gone.trim()
+    if (g.isEmpty()) return text
+    val t = text.trimEnd()
+    if (t.endsWith(g)) return t.removeSuffix(g).trimEnd()
+    val i = text.lastIndexOf(g)
+    return if (i < 0) text else (text.substring(0, i).trimEnd() + " " + text.substring(i + g.length).trimStart()).trim()
+}
+
 @Composable
 private fun Composer(
     value: String, onValue: (String) -> Unit, running: Boolean, modelLabel: String,
@@ -1076,6 +1204,7 @@ private fun Composer(
     team: String? = null, onTeam: () -> Unit = {},
     onModel: () -> Unit, onSend: () -> Unit, onStop: () -> Unit,
     micState: com.aura.agent.agent.DictationState = com.aura.agent.agent.DictationState.Idle, partial: String = "", onMic: () -> Unit = {},
+    level: Float = 0f, onMicCancel: () -> Unit = {}, onMicStop: () -> Unit = {},
     queued: List<MainVM.QueueItem> = emptyList(), onQueueSendNow: () -> Unit = {}, onQueueRemove: (String) -> Unit = {}, onQueueEdit: (String) -> Unit = {},
     onImprove: () -> Unit = {}, improving: Boolean = false,
 ) {
@@ -1092,14 +1221,10 @@ private fun Composer(
                     attachments.forEach { AttachmentChip(it) { onRemoveAttachment(it) } }
                 }
             }
-            // while listening with text already in the box, what is being heard shows above it
-            if (micState == com.aura.agent.agent.DictationState.Listening && value.isNotEmpty()) Text(
-                partial.ifBlank { stringResource(R.string.listening) }, color = A.accent, fontSize = 14.sp, lineHeight = 19.sp, maxLines = 3,
-                overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(bottom = 6.dp).testTag("dictation-live"),
-            )
+            val listening = micState == com.aura.agent.agent.DictationState.Listening
             Box(Modifier.fillMaxWidth()) {
-                if (value.isEmpty()) Text(
-                    when (micState) { com.aura.agent.agent.DictationState.Listening -> partial.ifBlank { stringResource(R.string.listening) }; com.aura.agent.agent.DictationState.Polishing -> stringResource(R.string.polishing); else -> stringResource(R.string.message_hint) },
+                if (value.isEmpty() && !(listening && partial.isNotBlank())) Text(
+                    when (micState) { com.aura.agent.agent.DictationState.Listening -> stringResource(R.string.listening); com.aura.agent.agent.DictationState.Polishing -> stringResource(R.string.polishing); else -> stringResource(R.string.message_hint) },
                     color = if (micState == com.aura.agent.agent.DictationState.Idle) A.dim else A.accent, fontSize = 16.sp, modifier = Modifier.testTag("input-hint"),
                 )
                 BasicTextField(
@@ -1108,7 +1233,28 @@ private fun Composer(
                     cursorBrush = SolidColor(A.accent), maxLines = 7,
                 )
             }
-            Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // what is being heard right now is typed out after the text, letter by letter, as if someone were typing it as you speak
+            if (listening && partial.isNotBlank()) LiveTyping(partial, Modifier.padding(top = if (value.isEmpty()) 0.dp else 4.dp).testTag("dictation-live"))
+            // while listening the row is the voice bar: throw it away, the moving voice, stop (the words stay) and send
+            if (listening) Row(Modifier.padding(top = 10.dp).testTag("voice-bar"), verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.requiredSize(40.dp).clip(CircleShape).background(A.bubble).clickable(onClick = onMicCancel).testTag("mic-cancel"),
+                    contentAlignment = Alignment.Center,
+                ) { AIcon(R.drawable.ic_close, tint = A.text, size = 18.dp) }
+                Spacer(Modifier.width(12.dp))
+                VoiceWave(level, Modifier.weight(1f).height(30.dp).testTag("mic-wave"))
+                Spacer(Modifier.width(12.dp))
+                Box(
+                    Modifier.requiredSize(40.dp).clip(CircleShape).background(A.bubble).clickable(onClick = onMicStop).testTag("mic-stop"),
+                    contentAlignment = Alignment.Center,
+                ) { Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.dp)).background(A.text)) }
+                Spacer(Modifier.width(8.dp))
+                Box(
+                    Modifier.requiredSize(40.dp).testTag("send").clip(CircleShape).background(A.accent).clickable(onClick = onSend),
+                    contentAlignment = Alignment.Center,
+                ) { AIcon(R.drawable.ic_send, tint = A.onAccent, size = 20.dp) }
+            }
+            if (!listening) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box {
                     IconBtn(R.drawable.ic_attach, { plusMenu = true }, tint = A.dim, size = 38.dp, modifier = Modifier.testTag("attach"))
                     AuraMenu(plusMenu, { plusMenu = false }) {
@@ -1429,10 +1575,14 @@ private fun DrawerContent(
     onRename: (String, String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onPanels: () -> Unit = {},
     projects: List<com.aura.agent.data.ProjectInfo> = emptyList(), chatProject: Map<String, String> = emptyMap(), filter: String? = null,
     onFilter: (String?) -> Unit = {}, onNewProject: () -> Unit = {}, onEditProject: (com.aura.agent.data.ProjectInfo) -> Unit = {},
+    pinned: Set<String> = emptySet(), onPin: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     var query by remember { mutableStateOf("") }
     var renaming by remember { mutableStateOf<ChatEntity?>(null) }
     val list = remember(chats, query, filter, chatProject) { chats.filter { (query.isBlank() || it.title.contains(query, true)) && (filter == null || chatProject[it.id] == filter) } }
+    // pinned chats stay at the top, in their own group
+    val pinnedList = remember(list, pinned) { list.filter { it.id in pinned } }
+    val recentList = remember(list, pinned) { list.filter { it.id !in pinned } }
     ModalDrawerSheet(drawerContainerColor = A.bg, drawerContentColor = A.text, drawerTonalElevation = 0.dp, modifier = Modifier.widthIn(max = 330.dp)) {
         Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
             Row(Modifier.padding(top = 10.dp, bottom = 14.dp, start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1472,9 +1622,10 @@ private fun DrawerContent(
                 projects.forEach { p -> chip(p.name, filter == p.id, "project-chip", onLong = { onEditProject(p) }) { onFilter(if (filter == p.id) null else p.id) } }
                 chip("+ Project", false, "project-new") { onNewProject() }
             }
-            Text(stringResource(R.string.recent), color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp))
             LazyColumn(Modifier.weight(1f)) {
-                items(list, key = { it.id }) { c ->
+                if (pinnedList.isNotEmpty()) item(key = "pinned-head") { Text("Pinned", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, bottom = 4.dp).testTag("drawer-pinned")) }
+                items(pinnedList + listOf(null) + recentList, key = { it?.id ?: "recent-head" }) { c ->
+                    if (c == null) { Text(stringResource(R.string.recent), color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp, top = if (pinnedList.isEmpty()) 0.dp else 10.dp, bottom = 4.dp)); return@items }
                     var menu by remember { mutableStateOf(false) }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
@@ -1482,10 +1633,12 @@ private fun DrawerContent(
                             .clickable { onOpen(c.id) }.padding(start = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
+                        if (c.id in pinned) { AIcon(R.drawable.ic_pin, tint = A.accent, size = 14.dp); Spacer(Modifier.width(8.dp)) }
                         Text(c.title, color = A.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(vertical = 12.dp))
                         Box {
                             IconBtn(R.drawable.ic_more, { menu = true }, tint = A.dim, size = 40.dp)
                             AuraMenu(menu, { menu = false }) {
+                                AuraMenuItem(if (c.id in pinned) "Unpin" else "Pin to top", R.drawable.ic_pin, { menu = false; onPin(c.id, c.id !in pinned) }, Modifier.testTag("drawer-pin"))
                                 AuraMenuItem(stringResource(R.string.rename), R.drawable.ic_edit, { menu = false; renaming = c })
                                 AuraMenuItem(stringResource(R.string.delete), R.drawable.ic_trash, { menu = false; onDelete(c.id) }, danger = true)
                             }
@@ -1654,10 +1807,11 @@ private fun EffortSection(mode: com.aura.agent.agent.ThinkMode, onMode: (com.aur
 /** Slash command suggestions shown while the message starts with "/": tap one to put it in the box. */
 @Composable
 private fun SlashPopup(list: List<com.aura.agent.agent.SlashCommands.Profile>, onPick: (com.aura.agent.agent.SlashCommands.Profile) -> Unit) {
-    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(14.dp)).background(A.surface).border(1.dp, A.border, RoundedCornerShape(14.dp)).testTag("slash-popup")) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp).clip(RoundedCornerShape(14.dp)).background(A.surface).border(1.dp, A.border, RoundedCornerShape(14.dp))
+        .heightIn(max = 280.dp).verticalScroll(rememberScrollState()).testTag("slash-popup")) {
         list.forEach { p ->
             Row(Modifier.fillMaxWidth().clickable { onPick(p) }.padding(horizontal = 14.dp, vertical = 10.dp).testTag("slash-" + p.name), verticalAlignment = Alignment.CenterVertically) {
-                Text("/" + p.name, color = A.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.width(96.dp))
+                Text("/" + p.name, color = A.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(110.dp))
                 Text(p.hint, color = A.dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -1696,12 +1850,18 @@ private fun QueueStrip(items: List<MainVM.QueueItem>, onSendNow: () -> Unit, onR
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun RunningTasksSheet(jobs: List<com.aura.agent.net.BgJob>, checks: List<com.aura.agent.data.ScheduledCheck>, onStop: (String) -> Unit, onCancelCheck: (String) -> Unit, onDismiss: () -> Unit) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = A.surface) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = A.bg) {
         var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
         LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); now = System.currentTimeMillis() } }
         fun ago(ms: Long): String { val s = ((now - ms) / 1000).coerceAtLeast(0); return if (s < 60) "${s}s" else if (s < 3600) "${s / 60}m" else "${s / 3600}h ${s % 3600 / 60}m" }
         LazyColumn(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 24.dp).testTag("running-sheet"), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item { Text("Running tasks", color = A.text, fontSize = 18.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 2.dp)) }
+            item {
+                val live = jobs.count { it.running }
+                SheetHeading("Running tasks", listOfNotNull(
+                    if (jobs.isNotEmpty()) "$live of ${jobs.size} command${if (jobs.size == 1) "" else "s"} running" else null,
+                    if (checks.isNotEmpty()) "${checks.size} scheduled check${if (checks.size == 1) "" else "s"}" else null,
+                ).joinToString(" · "), onClose = onDismiss)
+            }
             if (jobs.isEmpty() && checks.isEmpty()) item { Text("Nothing is running in this chat.", color = A.dim, fontSize = 14.sp) }
             items(jobs.sortedByDescending { it.running }, key = { "j" + it.id }) { j ->
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.dp, A.border, RoundedCornerShape(16.dp)).padding(12.dp).testTag("bg-job")) {
@@ -1740,3 +1900,10 @@ private fun RunningTasksSheet(jobs: List<com.aura.agent.net.BgJob>, checks: List
 
 /** A model's own name, for the message box: "deepseek/deepseek-r1:free" is "deepseek-r1:free", "models/gemini-2.5-pro" is "gemini-2.5-pro". */
 internal fun shortModelName(id: String): String = com.aura.agent.agent.Teams.shortName(id)
+
+/** the rows (newest first) whose message holds [q], as row positions; only what the user wrote and the AI's answers are searched */
+internal fun findHits(rows: List<MessageEntity?>, q: String): List<Int> {
+    val w = q.trim()
+    if (w.isEmpty()) return emptyList()
+    return rows.indices.filter { i -> rows[i]?.let { (it.role == "user" || it.role == "assistant") && it.content.contains(w, ignoreCase = true) } == true }
+}

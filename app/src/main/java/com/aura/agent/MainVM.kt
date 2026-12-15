@@ -281,7 +281,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         full
     }
 
-    fun openChat(id: String?) { if (editing.value?.chatId != id) { editing.value = null; improved.value = null }; currentId.value = id; pendingRepo.value = if (id == null) store.defaultRepo() else ""; pendingExtra.value = emptyList(); route.value = Route.Chat }
+    fun openChat(id: String?) { if (editing.value?.chatId != id) { editing.value = null; improved.value = null }; if (currentId.value != id) closeFind(); currentId.value = id; pendingRepo.value = if (id == null) store.defaultRepo() else ""; pendingExtra.value = emptyList(); route.value = Route.Chat }
 
     /** Every repository attached to the chat on screen (or being prepared), the main one first. */
     fun repoList(chat: ChatEntity?): List<String> =
@@ -387,6 +387,8 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
             a.extras.resetChain(id)   // a real message from the user restarts the count of scheduled wake-ups
             if (a.window.enabled()) { a.window.submit(id); return@launch }   // window mode: the sandbox runs the whole agent, this phone only shows it
             if (a.cloud.enabled()) { a.cloud.submit(id); return@launch }   // Cloud Agent Gateway: no service, no loop; the chat screen asks while it is open
+            // no network at all: the message is kept and goes out by itself when the phone is online again
+            if (com.aura.agent.agent.OfflineSend.noNetwork(a)) { com.aura.agent.agent.OfflineSend.hold(a, id); return@launch }
             runner.start(id)
             AgentService.start(app)
         }
@@ -404,9 +406,77 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
 
     fun delete(id: String) = viewModelScope.launch(Dispatchers.IO) {
         runner.stop(id)
-        dao.deleteMessages(id); dao.deleteChat(id)
+        dao.deleteMessages(id); dao.deleteChat(id); a.tasks.forget(id)
         if (currentId.value == id) currentId.value = null
     }
+
+    // ---- find in chat: the bar under the top bar, what is searched, which match is shown and how many there are ----
+    val findOpen = MutableStateFlow(false)
+    val findQuery = MutableStateFlow("")
+    val findAt = MutableStateFlow(0)
+    val findTotal = MutableStateFlow(0)
+    fun closeFind() { findOpen.value = false; findQuery.value = ""; findAt.value = 0; findTotal.value = 0 }
+
+    /** the "Dictate" app shortcut asks the chat screen to start listening */
+    val dictateRequest = MutableStateFlow(false)
+
+    /**
+     * "Branch from here" on a message you sent: a new chat with the conversation before it, and that message back in the box (with
+     * its files) to change and send. The original chat stays as it is.
+     */
+    fun branchFrom(m: MessageEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val src = dao.chat(m.chatId) ?: return@launch
+            val copy = Ids.id()
+            dao.upsertChat(ChatEntity(copy, ("Branch of " + src.title).take(50), Ids.now(), Ids.now(), repo = src.repo, extraRepos = src.extraRepos, titled = true))
+            var t = Ids.now()
+            for (x in dao.messagesOnce(m.chatId).filter { it.role != "switch" && it.createdAt < m.createdAt }) dao.upsertMessage(x.copy(id = Ids.id(), chatId = copy, createdAt = t++))
+            a.extras.projectOf(m.chatId)?.let { a.extras.setChatProject(copy, it.id) }
+            withContext(Dispatchers.Main) {
+                openChat(copy)
+                pending.value = Attachments.parse(m.attachments)
+                prefill.value = m.content
+                notice.value = "New branch: change the message and send it. The original chat is kept."
+            }
+        }
+    }
+
+    /** the chat on screen as a Markdown file, handed to the share sheet (save it to Files, send it, keep it in notes) */
+    fun exportChat() {
+        val id = currentId.value ?: return
+        viewModelScope.launch(Dispatchers.IO) {
+            val chat = dao.chat(id) ?: return@launch
+            val md = com.aura.agent.agent.ChatExport.markdown(chat.title, dao.messagesOnce(id).filter { !it.compacted || it.role == "user" })
+            val dir = java.io.File(a.filesDir, "generated").apply { mkdirs() }
+            val f = java.io.File(dir, com.aura.agent.agent.ChatExport.fileName(chat.title))
+            runCatching { f.writeText(md) }.onFailure { notice.value = "Could not write the file: ${it.message}"; return@launch }
+            val r = com.aura.agent.agent.AndroidActions.share(a, f)
+            if (r.startsWith("ERROR")) notice.value = r.removePrefix("ERROR: ")
+        }
+    }
+
+    /** text, pictures or files shared to Aura from another app: a new chat with them in the message box, ready to send */
+    fun shareIn(text: String, uris: List<Uri>) {
+        openChat(null)
+        if (text.isNotBlank()) prefill.value = text.take(20_000)
+        if (uris.isNotEmpty()) attach(uris)
+    }
+
+    // ---- the chat's task list: the user's own changes (the AI changes it with its task tools) ----
+    private fun tasksEdit(chatId: String, change: (List<com.aura.agent.data.ChatTask>) -> Result<List<com.aura.agent.data.ChatTask>>) {
+        a.tasks.edit(chatId) { list -> change(list).getOrNull() ?: list }
+    }
+
+    fun addTask(chatId: String, subject: String) = tasksEdit(chatId) { com.aura.agent.data.TaskList.create(it, subject, byYou = true).map { r -> r.first } }
+
+    fun setTaskStatus(chatId: String, id: String, status: String) = tasksEdit(chatId) { com.aura.agent.data.TaskList.update(it, id, status = status, byYou = true).map { r -> r.first } }
+
+    fun editTask(chatId: String, id: String, subject: String, description: String) =
+        tasksEdit(chatId) { com.aura.agent.data.TaskList.update(it, id, subject = subject, description = description, byYou = true).map { r -> r.first } }
+
+    fun deleteTask(chatId: String, id: String) = tasksEdit(chatId) { com.aura.agent.data.TaskList.update(it, id, status = com.aura.agent.data.ChatTask.DELETED, byYou = true).map { r -> r.first } }
+
+    fun clearDoneTasks(chatId: String) = a.tasks.edit(chatId) { com.aura.agent.data.TaskList.clearDone(it) }
 
     // ---- settings helpers ----
     val device = MutableStateFlow<com.aura.agent.net.GhOAuth.Device?>(null)

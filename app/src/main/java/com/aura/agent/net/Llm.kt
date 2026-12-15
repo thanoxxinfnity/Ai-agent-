@@ -521,12 +521,18 @@ object Llm {
     }
 
     fun windowSpec(p: Provider, model: String): JsonObject? {
-        val fmt = WireBodies.detect(p)
-        if (fmt != WireBodies.CHAT) return null
-        val url = p.baseUrl.trimEnd('/') + "/chat/completions"
+        val base = p.baseUrl.trim().trimEnd('/')
+        val origin = runCatching { java.net.URI(base).let { "${it.scheme}://${it.authority}" } }.getOrNull() ?: return null
+        // the sandbox speaks chat/completions; Gemini and Anthropic answer that too at their own addresses, so every model can run there
+        val (url, fmt) = when (WireBodies.detect(p)) {
+            WireBodies.CHAT, WireBodies.RESPONSES -> "$base/chat/completions" to WireBodies.CHAT
+            WireBodies.GEMINI -> if ("generativelanguage.googleapis.com" in origin) "$origin/v1beta/openai/chat/completions" to WireBodies.GEMINI else return null
+            WireBodies.ANTHROPIC -> if ("api.anthropic.com" in origin) "$origin/v1/chat/completions" to WireBodies.CHAT else return null
+            else -> return null
+        }
         val h = Request.Builder().url(url).auth(p, fmt).build().headers
         return buildJsonObject {
-            put("url", url); put("model", model)
+            put("url", url); put("model", if (fmt == WireBodies.GEMINI) model.removePrefix("models/") else model)
             putJsonArray("fallbacks") { fallbackModels(p, model).forEach { add(it) } }
             putJsonObject("headers") { for ((n, v) in h) put(n, v) }
         }

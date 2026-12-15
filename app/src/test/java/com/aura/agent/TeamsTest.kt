@@ -87,14 +87,15 @@ class TeamsTest {
         assertEquals(Teams.MAX_MEMBERS, t.members.size)
         assertEquals("Member 1", t.members[0].name)
         assertTrue("no blank or repeated names", t.members.none { it.name.isBlank() } && t.members.map { it.name.lowercase() }.distinct().size == t.members.size)
-        // a team is only its name and members: no saved roles, and the lead is the chat's model
+        // a team is its name, its lead and its members: no saved roles; the lead the user picked is kept
         assertTrue("no member keeps a role or instructions", t.members.all { it.role.isEmpty() && it.instructions.isEmpty() && it.canChange })
-        assertTrue(t.goal.isEmpty() && t.leadNote.isEmpty() && t.leadModel.isEmpty() && t.leadProviderId.isEmpty() && t.leadAssigns)
+        assertTrue(t.goal.isEmpty() && t.leadNote.isEmpty() && t.leadAssigns)
+        assertEquals("pa" to "m", t.leadProviderId to t.leadModel)
         app.extras.saveTeam(t.copy(name = "N".repeat(50)))
         assertEquals("a name is 35 characters at most", 35, app.extras.teams.value.single().name.length)
         app.extras.setActiveTeam("tt")
         assertEquals("tt", Teams.active(app)?.id)
-        assertNull("the chat keeps its own model", Teams.leadModel(app))
+        assertNull("a lead whose provider is gone leaves the chat on its own model", Teams.leadModel(app))
         app.extras.saveTeam(t.copy(members = emptyList()))
         assertNull("a team with nobody on it is no team", Teams.active(app))
         app.extras.removeTeam("tt")

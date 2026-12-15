@@ -63,6 +63,8 @@ fun LongAnswersSection(vm: MainVM) {
         }
         AuraSwitch(on, "long-answers") { vm.extras.setLongAnswers(it) }
     }
+    ReplyStyleRow(vm)
+    TextSizeRow(vm)
 }
 
 @Composable
@@ -777,8 +779,8 @@ fun CloudServicesSection(vm: MainVM) {
         }
         CardRow {
             Column(Modifier.weight(1f)) {
-                Text("Window mode: the sandbox is the server", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("On: the whole task (AI + commands) runs on your sandbox and the phone is only a window onto it. The task starts in the sandbox when you send, and the key and task are deleted there when the work ends. On a weak signal \"Waiting for signal\" spins while the sandbox keeps working, and everything shows once the signal returns. Sandbox tools for now: bash, read/write file, fetch_url; OpenAI-style providers only (chat/completions). A sandbox address above is required; GitHub and phone tools do not run in this mode.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+                Text("Run tasks on the sandbox", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text("On (recommended): with a sandbox connected, the whole task (AI and commands) runs on your sandbox and the phone only shows it. If the phone loses signal, the sandbox keeps working and everything shows once the signal returns. If the sandbox does not answer, the task waits and Aura keeps reconnecting: the work starts or goes on there as soon as it answers, and it never moves to the phone. Works with OpenAI-style providers, Gemini and Anthropic. Off: the AI runs on the phone and only commands run on the sandbox.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
             }
             AuraSwitch(windowMode, "window-mode") { vm.extras.setWindowMode(it) }
         }

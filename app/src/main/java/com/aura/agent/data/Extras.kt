@@ -71,8 +71,9 @@ data class TeamMember(
 )
 
 /**
- * An AI team the user built: only a [name] and its [members]. The lead is the chat's model; in each chat it decides which members the
- * work needs and what each one does, and nothing about that is saved. The other fields are from older teams and are cleared on load.
+ * An AI team the user built: a [name], its lead ([leadModel] of [leadProviderId]; empty = the chat's model) and its [members]. In each
+ * chat the lead decides which members the work needs and what each one does, and nothing about that is saved. [goal], [leadNote]
+ * and the members' roles are from older teams and are cleared on load.
  */
 @Serializable
 data class AiTeam(
@@ -175,6 +176,49 @@ class Extras(ctx: Context) {
     }
     fun setActiveTeam(id: String) { _activeTeam.value = id; prefs.edit().putString("activeTeam", id).apply() }
 
+    // ---- chats pinned to the top of the list ----
+    private val _pinned = MutableStateFlow(prefs.getStringSet("pinnedChats", emptySet())?.toSet() ?: emptySet())
+    val pinnedChats: StateFlow<Set<String>> = _pinned.asStateFlow()
+    fun setPinned(chatId: String, on: Boolean) {
+        _pinned.value = if (on) _pinned.value + chatId else _pinned.value - chatId
+        prefs.edit().putStringSet("pinnedChats", _pinned.value).apply()
+    }
+
+    // ---- the user's own slash commands: "/name" puts the saved prompt in front of what they type ----
+    private val _commands = MutableStateFlow(runCatching { AppJson.decodeFromString<List<MyCommand>>(prefs.getString("myCommands", "[]") ?: "[]") }.getOrDefault(emptyList()))
+    val myCommands: StateFlow<List<MyCommand>> = _commands.asStateFlow()
+    /** saves a command (a name already in use is replaced); returns an error to show, or null */
+    fun saveCommand(c: MyCommand, oldName: String? = null): String? {
+        val name = MyCommand.clean(c.name)
+        if (name.isEmpty()) return "Give the command a name: letters, numbers or -"
+        if (name in com.aura.agent.agent.SlashCommands.ALL.map { it.name }) return "/$name is already a built-in command"
+        if (c.prompt.isBlank()) return "Write what the command asks the AI to do"
+        val rest = _commands.value.filterNot { it.name == name || it.name == oldName }
+        if (rest.size >= MyCommand.MAX) return "You can keep up to ${MyCommand.MAX} commands"
+        _commands.value = (rest + c.copy(name = name, prompt = c.prompt.trim().take(MyCommand.PROMPT_MAX), hint = c.hint.trim().take(60))).sortedBy { it.name }
+        prefs.edit().putString("myCommands", AppJson.encodeToString(_commands.value)).apply()
+        return null
+    }
+    fun removeCommand(name: String) { _commands.value = _commands.value.filterNot { it.name == name }; prefs.edit().putString("myCommands", AppJson.encodeToString(_commands.value)).apply() }
+
+    // ---- how big the chat's text is: 0.85 to 1.3 times the normal size ----
+    private val _textScale = MutableStateFlow(prefs.getFloat("chatTextScale", 1f).coerceIn(0.85f, 1.3f))
+    val chatTextScale: StateFlow<Float> = _textScale.asStateFlow()
+    fun setChatTextScale(v: Float) { _textScale.value = v.coerceIn(0.85f, 1.3f); prefs.edit().putFloat("chatTextScale", _textScale.value).apply() }
+
+    // ---- how the AI writes its answers (a style), "" = normal ----
+    private val _style = MutableStateFlow(prefs.getString("replyStyle", "") ?: "")
+    val replyStyle: StateFlow<String> = _style.asStateFlow()
+    fun setReplyStyle(id: String) { _style.value = if (ReplyStyles.of(id) != null) id else ""; prefs.edit().putString("replyStyle", _style.value).apply() }
+
+    // ---- chats whose message waits for the network (sent the moment the phone is online again) ----
+    private val _offline = MutableStateFlow(prefs.getStringSet("offlineChats", emptySet())?.toSet() ?: emptySet())
+    val offlineChats: StateFlow<Set<String>> = _offline.asStateFlow()
+    @Synchronized fun setOffline(chatId: String, waiting: Boolean) {
+        _offline.value = if (waiting) _offline.value + chatId else _offline.value - chatId
+        prefs.edit().putStringSet("offlineChats", _offline.value).apply()
+    }
+
     // ---- answer length ----
     private val _longAnswers = MutableStateFlow(prefs.getBoolean("longAnswers", false))
     val longAnswers: StateFlow<Boolean> = _longAnswers.asStateFlow()
@@ -243,7 +287,12 @@ class Extras(ctx: Context) {
     fun setSandboxKeys(on: Boolean) { _sandboxKeys.value = on; prefs.edit().putBoolean("sandboxKeys", on).apply() }
 
     /** window mode: the sandbox runs the whole agent for a task and the phone only shows it; needs a sandbox address */
-    private val _windowMode = MutableStateFlow(prefs.getBoolean("windowMode", false))
+    private val _windowMode = MutableStateFlow(
+        // sandbox first: with a sandbox connected the work runs there, so a dropped phone network never stops it (turned on once for
+        // everyone, including phones that had it off; the user can still switch it off)
+        if (!prefs.getBoolean("sandboxFirst", false)) { prefs.edit().putBoolean("sandboxFirst", true).putBoolean("windowMode", true).apply(); true }
+        else prefs.getBoolean("windowMode", true)
+    )
     val windowMode: StateFlow<Boolean> = _windowMode.asStateFlow()
     fun setWindowMode(on: Boolean) { _windowMode.value = on; prefs.edit().putBoolean("windowMode", on).apply() }
 
@@ -647,4 +696,29 @@ data class FileStoreConfig(
     val driveReady get() = driveClientId.isNotBlank() && driveSecret.isNotBlank() && driveRefresh.isNotBlank()
     val s3Ready get() = s3Endpoint.isNotBlank() && s3Bucket.isNotBlank() && s3Access.isNotBlank() && s3Secret.isNotBlank()
     companion object { val KINDS = listOf("phone", "github", "drive", "s3", "host") }
+}
+
+
+/** A slash command the user made: typing "/name" puts [prompt] in front of what they write, for that message. */
+@Serializable
+data class MyCommand(val name: String, val prompt: String, val hint: String = "") {
+    companion object {
+        const val MAX = 30
+        const val PROMPT_MAX = 4000
+        fun clean(n: String) = n.trim().removePrefix("/").lowercase().replace(Regex("[^a-z0-9-]+"), "-").trim('-').take(24)
+    }
+}
+
+/** How the AI writes: a few styles the user picks from (Settings > Reply style, or the model sheet). */
+object ReplyStyles {
+    class Style(val id: String, val title: String, val hint: String, val prompt: String)
+
+    val ALL = listOf(
+        Style("concise", "Concise", "Short and direct", "Reply style: concise. Give the answer first in as few words as it needs; skip background, repetition and pleasantries. Use a short list only when it really helps."),
+        Style("explanatory", "Explanatory", "Teaches the why", "Reply style: explanatory. Explain the reasoning and the concepts behind the answer like a patient teacher, with a small example, so the user understands it and could do it again."),
+        Style("formal", "Formal", "Clear and professional", "Reply style: formal. Write in clear, polished, professional language with complete sentences and a neat structure, suitable to forward to a colleague or client."),
+        Style("learning", "Learning", "Guides you step by step", "Reply style: learning. Help the user learn instead of only handing over the answer: break the problem into steps, give hints and ask short questions that lead them, and give the full answer when they ask for it or are stuck."),
+    )
+
+    fun of(id: String?): Style? = ALL.firstOrNull { it.id == id }
 }

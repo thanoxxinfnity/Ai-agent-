@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "26"
+VERSION = "27"
 
 import base64, hashlib, hmac, json, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -164,7 +164,142 @@ class Mcp:
         return tail("\n".join(parts))
 
 
+    def raw(self, name, arguments, timeout=60, wait=None):
+        """one call whose result is returned as it came (images too); with wait, gives up (None) when another call holds the browser longer"""
+        if not self.lock.acquire(timeout=wait if wait is not None else -1):
+            return None
+        try:
+            self.start()
+            return self._rpc("tools/call", {"name": name, "arguments": arguments or {}}, timeout=timeout)
+        finally:
+            self.lock.release()
+
+    def names(self):
+        if self.cached is None:
+            self.cached = self.tools()
+        return {t["name"] for t in self.cached}
+
+    cached = None
+    last_shot = None   # (base64 jpeg, when)
+
+    def shot(self):
+        """the browser's page as a small JPEG for the live view in the app (the last one again while the agent is using the browser)"""
+        try:
+            res = self.raw("browser_take_screenshot", {"type": "jpeg", "filename": "aura-live.jpeg"}, timeout=20, wait=1.5)
+        except Exception:
+            res = None
+        for c in (res or {}).get("content", []):
+            if c.get("type") == "image" and c.get("data"):
+                self.last_shot = (c["data"], time.time())
+                break
+        return self.last_shot
+
+    def page(self):
+        """the page's address and title, or empty strings"""
+        try:
+            res = self.raw("browser_evaluate", {"function": "() => JSON.stringify([location.href, document.title])"}, timeout=10, wait=0.5)
+        except Exception:
+            res = None
+        text = " ".join(c.get("text", "") for c in (res or {}).get("content", []) if c.get("type") == "text")
+        m = re.search(r'\[\s*\\?"(.*?)\\?"\s*,\s*\\?"(.*?)\\?"\s*\]', text)
+        return (m.group(1), m.group(2)) if m else ("", "")
+
+
 MCP = Mcp()
+
+
+# ---------- the browser the agent uses, watched live in the app and handed to the user when a site needs them ----------
+HANDOFF_WAIT = 30 * 60
+
+
+def _wait_handoff(task):
+    """while the user has the browser, the agent's own browser steps wait"""
+    while task.get("handoff") and not task.get("cancel"):
+        time.sleep(0.5)
+    if task.get("cancel"):
+        raise Cancelled()
+
+
+def _browser_tool(name, a, task):
+    """browser_open, browser_handoff and the browser server's own tools. None for any other tool."""
+    if name == "browser_open":
+        if not shutil.which("npx"):
+            return "ERROR: the browser needs Node.js (npx) on this machine. Install Node.js first (for example: apt-get install -y nodejs npm), then call browser_open again.", True
+        task["live"] = "Starting the browser"
+        try:
+            MCP.cached = MCP.tools()
+        except Exception as e:
+            return "ERROR: the browser did not start: %s. If Chromium is missing, run: npx -y playwright install --with-deps chromium" % str(e)[:300], True
+        have = {(t.get("function") or {}).get("name") for t in task["tools"]}
+        for t in MCP.cached:
+            if t["name"] not in have:
+                task["tools"].append({"type": "function", "function": {"name": t["name"], "description": t["description"],
+                                                                        "parameters": t.get("inputSchema") or {"type": "object", "properties": {}}}})
+        if not task.get("browser"):
+            task["browser"] = True
+            _agent_event(task, {"t": "browser", "on": True})
+        _wait_handoff(task)
+        out = MCP.call("browser_navigate", {"url": str(a.get("url") or "about:blank")})
+        return ("The browser is open and the user can watch it live in the app. Its tools: %s\n\n%s"
+                % (", ".join(sorted(MCP.names())), out)), out.startswith("TOOL ERROR")
+    if name == "browser_handoff":
+        if not task.get("browser"):
+            return "ERROR: open the browser first with browser_open", True
+        why = str(a.get("reason") or "Please do what the page needs, then hand the browser back.")[:400]
+        task["handoff"] = {"by": "agent", "reason": why, "at": time.time()}
+        _agent_event(task, {"t": "browser", "on": True, "ask": why})
+        task["live"] = "Waiting for you in the browser"
+        end = time.time() + HANDOFF_WAIT
+        while task.get("handoff") and not task.get("cancel") and time.time() < end:
+            time.sleep(0.5)
+        if task.get("cancel"):
+            raise Cancelled()
+        if task.get("handoff"):
+            task["handoff"] = None
+            return "The user did not hand the browser back within %d minutes. Tell them what is still needed and stop here." % (HANDOFF_WAIT // 60), True
+        return "The user handed the browser back. Take a browser_snapshot to see where the page is now, then go on.", False
+    if name.startswith("browser_") and MCP.cached is not None and name in MCP.names():
+        _wait_handoff(task)
+        out = MCP.call(name, a)
+        return out, out.startswith("TOOL ERROR")
+    return None
+
+
+def _screen_input(task, d):
+    """what the user does in the live view while they have the browser: a tap, typed text, a key, a scroll, back or an address"""
+    k = str(d.get("kind") or "")
+    if k == "click":
+        fx, fy = max(0.0, min(float(d.get("x") or 0), 1.0)), max(0.0, min(float(d.get("y") or 0), 1.0))
+        js = ("() => { const x = %f * innerWidth, y = %f * innerHeight; const el = document.elementFromPoint(x, y); if (!el) return 'nothing there';"
+              " const o = {bubbles: true, cancelable: true, clientX: x, clientY: y, view: window};"
+              " el.dispatchEvent(new PointerEvent('pointerdown', o)); el.dispatchEvent(new MouseEvent('mousedown', o));"
+              " if (el.focus) el.focus(); el.dispatchEvent(new PointerEvent('pointerup', o)); el.dispatchEvent(new MouseEvent('mouseup', o));"
+              " el.click(); return el.tagName.toLowerCase(); }") % (fx, fy)
+        return MCP.raw("browser_evaluate", {"function": js}, timeout=20)
+    if k == "type":
+        text = str(d.get("text") or "")[:2000]
+        js = ("() => { const t = %s; const el = document.activeElement; if (!el || el === document.body) return 'tap a field first';"
+              " if (!document.execCommand('insertText', false, t) && 'value' in el) { el.value += t; el.dispatchEvent(new Event('input', {bubbles: true})); }"
+              " return 'typed'; }") % json.dumps(text)
+        return MCP.raw("browser_evaluate", {"function": js}, timeout=20)
+    if k == "key":
+        key = str(d.get("key") or "")
+        if key not in ("Enter", "Backspace", "Tab", "Escape", "ArrowDown", "ArrowUp"):
+            raise ValueError("unknown key")
+        return MCP.raw("browser_press_key", {"key": key}, timeout=20)
+    if k == "scroll":
+        dy = max(-3.0, min(float(d.get("dy") or 0), 3.0))
+        return MCP.raw("browser_evaluate", {"function": "() => { window.scrollBy(0, %f * innerHeight); return scrollY; }" % dy}, timeout=20)
+    if k == "back":
+        return MCP.raw("browser_navigate_back", {}, timeout=30)
+    if k == "go":
+        url = str(d.get("url") or "").strip()
+        if not url:
+            raise ValueError("no address")
+        if "://" not in url:
+            url = "https://" + url
+        return MCP.raw("browser_navigate", {"url": url}, timeout=60)
+    raise ValueError("unknown input")
 
 
 # ---------- the user's own variables: what their shell files set, not only what this server was started with ----------
@@ -618,12 +753,26 @@ def _activity(name, a):
         return "Scheduling a check"
     if name == "send_file":
         return "Sending " + (os.path.basename(str(a.get("path") or "")) or "a file")
+    if name in ("browser_open", "browser_navigate"):
+        return "Opening " + (urllib.parse.urlparse(str(a.get("url") or "")).netloc or "the browser")
+    if name == "browser_handoff":
+        return "Waiting for you in the browser"
+    if name in ("browser_click", "browser_type", "browser_press_key", "browser_select_option", "browser_fill_form", "browser_hover"):
+        return "Using the page: " + short(a.get("element") or a.get("text") or a.get("key") or "", 40)
+    if name.startswith("browser_"):
+        return "Looking at the page"
     if name == "watch":
         return "Starting a watch: " + short(a.get("description") or a.get("command"), 45)
     if name == "watch_stop":
         return "Stopping a watch"
     if name == "use_skill":
         return "Loading the " + short(a.get("name"), 30) + " skill"
+    if name == "task_create":
+        return "Planning: " + short(a.get("subject"), 50)
+    if name == "task_update":
+        return "Updating task #" + str(a.get("id") or "").lstrip("#")
+    if name == "task_list":
+        return "Checking the task list"
     if name == "team_assign":
         n = len(a.get("assignments") or [])
         return "Team at work: %d assignment%s" % (n, "" if n == 1 else "s")
@@ -694,6 +843,8 @@ def _sse_to_message(text):
                 slot = slots.setdefault(i, {"id": "", "type": "function", "function": {"name": "", "arguments": ""}})
                 if tc.get("id"):
                     slot["id"] = tc["id"]
+                if tc.get("extra_content"):   # Gemini's thought signature: it must go back with the call in the next request
+                    slot["extra_content"] = tc["extra_content"]
                 fn = tc.get("function") or {}
                 slot["function"]["name"] += fn.get("name") or ""
                 slot["function"]["arguments"] += fn.get("arguments") or ""
@@ -1332,6 +1483,112 @@ CHAT_TOOLS = [
     _fn("watch_stop", "Stop a watch you started (its id is in the watch result).", {"id": {"type": "string"}}, ["id"]),
 ]
 
+# ---- the chat's task list: the phone sends it with the task, this copy changes as the agent works, and each changed task goes back to
+# the phone with the step's result, so the user sees the plan and its progress live
+TASK_WHEN = ("Use the task list for work with three or more real steps or when the user gives several things to do: write each step as a task "
+             "first, mark one in_progress right before you start it, and mark it completed as soon as it is really done (not when tests fail or "
+             "it is half done). Keep only one task in progress. Do not use it for a question or a one-step change.")
+TASK_TOOLS = [
+    _fn("task_create", "Add a task to this chat's task list, which the user sees live. " + TASK_WHEN,
+        {"subject": {"type": "string", "description": "Short title in the imperative, like 'Run the tests' (max 120 characters)"},
+         "description": {"type": "string", "description": "What needs to be done and how you will know it is done"},
+         "active_form": {"type": "string", "description": "The title in the -ing form shown while it is worked on, like 'Running the tests'"}},
+        ["subject"]),
+    _fn("task_update", "Change a task in this chat's task list: its status (pending, in_progress, completed, or deleted to remove it), title or "
+        "description, or add a note to its history (what you found, why it is blocked). Mark a task completed only when it is fully done.",
+        {"id": {"type": "string", "description": "The task's number, like '3'"}, "status": {"type": "string"},
+         "subject": {"type": "string"}, "description": {"type": "string"}, "note": {"type": "string", "description": "A short line for the task's history"}},
+        ["id"]),
+    _fn("task_list", "Read this chat's task list with each task's number and status, including tasks the user added or ticked.", {}, []),
+]
+TASK_MAX = 60
+_TASK_STATUS = {"pending": "pending", "todo": "pending", "open": "pending", "not_started": "pending",
+                "in_progress": "in_progress", "working": "in_progress", "active": "in_progress", "started": "in_progress", "doing": "in_progress",
+                "completed": "completed", "complete": "completed", "done": "completed", "finished": "completed",
+                "deleted": "deleted", "delete": "deleted", "removed": "deleted", "remove": "deleted", "cancelled": "deleted", "canceled": "deleted"}
+
+
+def _tasks_clean(v):
+    out = []
+    for t in (v if isinstance(v, list) else [])[:TASK_MAX]:
+        if isinstance(t, dict) and str(t.get("id") or "").strip() and str(t.get("subject") or "").strip():
+            out.append(dict(t, id=str(t["id"]).strip(), subject=str(t["subject"])[:120],
+                            status=t.get("status") if t.get("status") in ("pending", "in_progress", "completed") else "pending",
+                            notes=[n for n in (t.get("notes") or []) if isinstance(n, dict)][-30:]))
+    return out
+
+
+def _task_line(t):
+    mark = {"completed": "[x]", "in_progress": "[>]"}.get(t.get("status"), "[ ]")
+    d = str(t.get("description") or "").replace("\n", " ")[:200]
+    return "#%s %s %s%s%s" % (t["id"], mark, t["subject"], " (added by the user)" if t.get("byYou") else "", (" - " + d) if d.strip() else "")
+
+
+def _task_progress(lst):
+    return "%d of %d done" % (sum(1 for t in lst if t.get("status") == "completed"), len(lst))
+
+
+def _task_tool(task, name, a):
+    lst = task.setdefault("todo", [])
+    now = int(time.time() * 1000)
+
+    def note(t, text):
+        t["updatedAt"] = now
+        t["notes"] = (list(t.get("notes") or []) + [{"at": now, "text": text}])[-30:]
+
+    if name == "task_list":
+        if not lst:
+            return "The task list is empty.", False
+        return "\n".join(_task_line(t) for t in lst) + "\n(" + _task_progress(lst) + ")", False
+    if name == "task_create":
+        subject = " ".join(str(a.get("subject") or "").split())[:120]
+        if not subject:
+            return "ERROR: subject required: a short title for the task", True
+        if len(lst) >= TASK_MAX:
+            return "ERROR: the list already has %d tasks; finish or delete some first" % TASK_MAX, True
+        nid = str(max([int(t["id"]) for t in lst if str(t["id"]).isdigit()] or [0]) + 1)
+        t = {"id": nid, "subject": subject, "description": str(a.get("description") or "").strip()[:2000], "status": "pending",
+             "active": " ".join(str(a.get("active_form") or "").split())[:120], "byYou": False, "createdAt": now, "updatedAt": now,
+             "notes": [{"at": now, "text": "Created by Aura"}]}
+        lst.append(t)
+        task["task_changed"] = [t]
+        return "Task #%s created: %s" % (nid, subject), False
+    key = str(a.get("id") or a.get("task_id") or "").strip().lstrip("#")
+    t = next((x for x in lst if x["id"] == key), None)
+    if t is None:
+        return "ERROR: no task #%s%s" % (key, " (the list is empty)" if not lst else "; the tasks are " + ", ".join("#" + x["id"] for x in lst)), True
+    raw = str(a.get("status") or "").strip().lower().replace(" ", "_").replace("-", "_")
+    st = _TASK_STATUS.get(raw) if raw else None
+    if raw and st is None:
+        return "ERROR: status must be pending, in_progress, completed or deleted", True
+    if st == "deleted":
+        lst.remove(t)
+        task["task_gone"] = key
+        return "Task #%s deleted. %s" % (key, _task_progress(lst)), False
+    subject = " ".join(str(a.get("subject") or "").split())[:120]
+    if subject and subject != t["subject"]:
+        t["subject"] = subject
+        note(t, "Renamed by Aura")
+    if a.get("description") is not None and str(a["description"]).strip()[:2000] != t.get("description", ""):
+        t["description"] = str(a["description"]).strip()[:2000]
+        note(t, "Description changed by Aura")
+    paused = []
+    if st and st != t.get("status"):
+        if st == "in_progress":
+            for o in lst:
+                if o is not t and o.get("status") == "in_progress":
+                    o["status"] = "pending"
+                    note(o, "Paused while #%s is worked on" % key)
+                    paused.append(o)
+        t["status"] = st
+        note(t, {"in_progress": "Started by Aura", "completed": "Done"}.get(st, "Back to pending by Aura"))
+    if str(a.get("note") or "").strip():
+        note(t, str(a["note"]).strip()[:500])
+    task["task_changed"] = [t] + paused
+    nxt = next((x for x in lst if x.get("status") == "pending"), None) if st == "completed" else None
+    return "Task #%s is %s: %s. %s%s" % (key, t["status"].replace("_", " "), t["subject"], _task_progress(lst),
+                                         (" Next pending: #%s %s" % (nxt["id"], nxt["subject"])) if nxt else ""), False
+
 TEAM_TOOL = _fn("team_assign", "Hand parts of the work to members of your AI team (listed in YOUR TEAM). Each assignment names a member and a task "
                 "that stands alone; the members work at the same time on their own models and you get one merged report of what each did. "
                 "Use it for big or many-sided tasks.",
@@ -1347,8 +1604,19 @@ TEAM_TOOL = _fn("team_assign", "Hand parts of the work to members of your AI tea
 SKILL_TOOL = _fn("use_skill", "Load the full instructions of one of the skills listed in the system prompt.", {"name": {"type": "string"}}, ["name"])
 
 
+BROWSER_TOOLS = [
+    _fn("browser_open", "Open a real web browser (Chromium) on this machine at an address, to use a website like a person: log in, click, fill "
+        "forms, read pages that need JavaScript, take screenshots. The user watches it live in the app and can take over. Once it is open the "
+        "browser_* tools (browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_take_screenshot and more) are "
+        "yours: take a browser_snapshot to see the page and the refs to click. When a site needs the user (a login, a one-time code, a captcha, a "
+        "payment), call browser_handoff and say what they should do.", {"url": {"type": "string"}}, ["url"]),
+    _fn("browser_handoff", "Hand the browser to the user and wait until they hand it back: for a login, a one-time code, a captcha or a choice only "
+        "they can make. Say exactly what they should do. Returns when they are done; then take a browser_snapshot to see the page.",
+        {"reason": {"type": "string"}}, ["reason"]),
+]
+
 def _task_tools(task):
-    tools = list(AGENT_TOOLS) + BG_TOOLS + CHAT_TOOLS + list(task.get("phone_tools") or [])
+    tools = list(AGENT_TOOLS) + BG_TOOLS + CHAT_TOOLS + TASK_TOOLS + BROWSER_TOOLS + list(task.get("phone_tools") or [])
     if _gh_token(task):
         tools += GH_TOOLS
     if task.get("skills"):
@@ -1410,6 +1678,8 @@ def _extra_tool(name, a, task):
         return "Scheduled: you will be woken in %g minutes with your note. End your turn now with a short message for the user." % mins, False
     if name == "send_file":
         return _send_file(task, a)
+    if name in ("task_create", "task_update", "task_list"):
+        return _task_tool(task, name, a)
     if name == "team_assign":
         return _team_assign(task, a)
     if name == "watch":
@@ -1439,7 +1709,7 @@ TEAM_MAX = 6
 TEAM_STEPS = 14
 TEAM_PARALLEL = 3
 TEAM_READ_TOOLS = {"read_file", "list_dir", "search_files", "web_search", "research", "fetch_url", "use_skill"}
-TEAM_NEVER = {"team_assign", "schedule_check", "watch", "watch_stop", "send_file"}
+TEAM_NEVER = {"team_assign", "schedule_check", "watch", "watch_stop", "send_file", "task_create", "task_update", "browser_open", "browser_handoff"}
 
 
 class _MemberTask(dict):
@@ -2038,6 +2308,9 @@ def _agent_tool(name, args_json, task):
             a = {}
         if name in _phone_tool_names(task):
             return _phone_tool(task, name, a)
+        web = _browser_tool(name, a, task)
+        if web is not None:
+            return web
         extra = _extra_tool(name, a, task)
         if extra is not None:
             return extra
@@ -2372,6 +2645,12 @@ def _agent_run(tid):
                     sent = task.pop("sent_file", None)
                     if sent:
                         ev["file"] = sent   # the phone fetches it and shows it in the chat as a file card
+                    changed = task.pop("task_changed", None)
+                    if changed:
+                        ev["tasks"] = [dict(x) for x in changed]   # the phone puts them in the chat's task list
+                    gone = task.pop("task_gone", None)
+                    if gone:
+                        ev["task_gone"] = gone
                     _agent_event(task, ev)
                     msgs.append({"role": "tool", "tool_call_id": cid, "content": out})
                     if task["cancel"]:
@@ -2468,7 +2747,7 @@ def _agent_start(data):
                        "system": data.get("system") or "", "messages": data.get("messages") or [], "chat": str(data.get("chat") or ""),
                        "gh": {"token": str(gh.get("token") or ""), "user": str(gh.get("user") or "")}, "skills": skills,
                        "keys": keys, "key_info": info, "team": _team_clean(data.get("team")), "relay": bool(data.get("relay")), "asks": {},
-                       "store": _store_clean(data.get("store")),
+                       "store": _store_clean(data.get("store")), "todo": _tasks_clean(data.get("tasks")),
                        "phone_tools": [t for t in (data.get("phone_tools") or []) if isinstance(t, dict) and isinstance(t.get("function"), dict)
                                        and str(t["function"].get("name") or "").startswith("studio_")][:12]}
     threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()
@@ -2662,6 +2941,19 @@ class H(BaseHTTPRequestHandler):
                         return self._send(404, {"error": "unknown task (the server may have restarted)"})
                     return self._send(200, {"events": t["events"][after:], "done": t["done"], "next": len(t["events"]),
                                             "live": t.get("live") or "", "asks": [] if t["done"] else _asks(t), "unread": [x.get("text", "") if isinstance(x, dict) else x for x in (t.get("inbox") or [])] if t["done"] else []})
+            if u.path == "/agent/screen":
+                # the live view: the browser's page now, and whether the user has it
+                with AGENTS_LOCK:
+                    t = AGENTS.get((q.get("task") or [""])[0])
+                if t is None:
+                    return self._send(404, {"error": "unknown task (the server may have restarted)"})
+                if not t.get("browser"):
+                    return self._send(200, {"on": False})
+                got = MCP.shot()
+                url, title = MCP.page() if (q.get("page") or ["1"])[0] == "1" else ("", "")
+                h = t.get("handoff") or {}
+                return self._send(200, {"on": True, "img": got[0] if got else "", "at": int(got[1] * 1000) if got else 0, "url": url, "title": title,
+                                        "user": bool(h), "ask": h.get("reason", "") if h.get("by") == "agent" else "", "done": bool(t.get("done"))})
             if u.path == "/bg/list":
                 chat = (q.get("chat") or [""])[0]
                 with BG_LOCK:
@@ -2760,6 +3052,36 @@ class H(BaseHTTPRequestHandler):
                 return self._send(200, {"task": _agent_start(data)})
             if u.path == "/agent/llm_answer":
                 return self._send(200, {"ok": _llm_answer(data)})
+            if u.path == "/agent/handoff":
+                # the user takes the browser (the agent's browser steps wait) or hands it back
+                with AGENTS_LOCK:
+                    t = AGENTS.get(str(data.get("task") or ""))
+                if t is None:
+                    return self._send(404, {"error": "unknown task (the server may have restarted)"})
+                if data.get("on"):
+                    if not t.get("handoff"):
+                        t["handoff"] = {"by": "user", "reason": "", "at": time.time()}
+                else:
+                    was = t.get("handoff") or {}
+                    t["handoff"] = None
+                    if was.get("by") == "user" and not t["done"]:
+                        with AGENTS_LOCK:
+                            t["inbox"].append("(I used the browser myself and handed it back to you. Take a browser_snapshot before your next browser step.)")
+                return self._send(200, {"ok": True, "user": bool(t.get("handoff"))})
+            if u.path == "/agent/screen_input":
+                with AGENTS_LOCK:
+                    t = AGENTS.get(str(data.get("task") or ""))
+                if t is None:
+                    return self._send(404, {"error": "unknown task (the server may have restarted)"})
+                if not t.get("handoff"):
+                    return self._send(409, {"error": "take over the browser first"})
+                try:
+                    _screen_input(t, data)
+                except ValueError as e:
+                    return self._send(400, {"error": str(e)})
+                except Exception as e:
+                    return self._send(200, {"ok": False, "error": str(e)[:300]})
+                return self._send(200, {"ok": True})
             if u.path == "/agent/say":
                 # a message typed while the task runs: the task reads it after its current step
                 with AGENTS_LOCK:

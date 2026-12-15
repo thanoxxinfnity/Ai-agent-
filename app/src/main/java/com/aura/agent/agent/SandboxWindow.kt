@@ -148,7 +148,9 @@ class SandboxWindow(private val app: App) {
             // every queued message that was in the conversation went with this task
             for (m in included) dao.upsertMessage(m.copy(toolName = null))
         } catch (e: IOException) {
-            setStatus(row, WAITING); schedule()
+            // the phone has signal but the sandbox does not answer (stopped, restarting, a tunnel that dropped): the task waits for it
+            // and starts there as soon as it answers; it never moves to the phone
+            setStatus(row, if (online()) RECONNECTING else WAITING); schedule()
         } catch (e: LlmError) {
             fail(row, "Your sandbox refused the task: ${e.message}")
         } catch (e: kotlinx.coroutines.CancellationException) {
@@ -165,7 +167,10 @@ class SandboxWindow(private val app: App) {
         val ghToken = app.store.githubToken.value
         return buildJsonObject {
             put("spec", spec)
-            put("system", app.runner.windowPrompt(github = ghToken.isNotBlank(), team = team))
+            val tasks = app.tasks.of(chatId)
+            put("system", app.runner.windowPrompt(github = ghToken.isNotBlank(), team = team, tasks = com.aura.agent.data.TaskList.promptBlock(tasks)))
+            // the chat's task list: the sandbox keeps its own copy while it works and sends back each task it changes
+            put("tasks", com.aura.agent.data.AppJson.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(com.aura.agent.data.ChatTask.serializer()), tasks))
             // the AI team the lead runs on the sandbox: each member's instructions and, where the sandbox can call it, its own model
             if (team != null) put("team", Teams.forWindow(team, app.store, dao.chat(chatId)?.repo.orEmpty(), TEAM_NOTE))
             put("messages", history(dao.messagesOnce(chatId), resume, saveAttachments(chatId, dao.messagesOnce(chatId).filter { it.role == "user" && !it.compacted }.takeLast(12))))
@@ -234,7 +239,9 @@ class SandboxWindow(private val app: App) {
         val p = try {
             client(chatId).agentEvents(id, cursor)
         } catch (e: IOException) {
-            if (row.content != WAITING) setStatus(row, WAITING); schedule(); return false
+            // the sandbox keeps working without the phone: only the reading is tried again (every poll, and in the background)
+            val waitText = if (online()) RECONNECTING else WAITING
+            if (row.content != waitText) setStatus(row, waitText); schedule(); return false
         } catch (e: TaskGone) {
             // the sandbox restarted and forgot the task: start it again with what was already done (files it wrote are still there)
             val n = (resumes[row.id] ?: 0) + 1
@@ -271,6 +278,9 @@ class SandboxWindow(private val app: App) {
                         val file = ev["file"] as? JsonObject
                         val got = file?.let { fetchFile(chatId, it) }
                         val note = if (file != null && got == null) "\n(The file could not be fetched from the sandbox. Ask the AI to send it again.)" else ""
+                        // a task the sandbox added or changed (task_create / task_update): the chat's list shows it at once
+                        (ev["tasks"] as? JsonArray)?.forEach { o -> (o as? JsonObject)?.let { app.tasks.fromSandbox(chatId, com.aura.agent.data.TaskList.fromServer(it)) } }
+                        ev["task_gone"]?.jsonPrimitive?.contentOrNull?.let { app.tasks.fromSandbox(chatId, null, deletedId = it) }
                         dao.upsertMessage(call.copy(content = s("d") + note, isError = ev["err"]?.jsonPrimitive?.booleanOrNull == true || (file != null && got == null),
                             attachments = got?.let { com.aura.agent.data.Attachments.toJson(listOf(it)) } ?: call.attachments))
                     }
@@ -291,6 +301,12 @@ class SandboxWindow(private val app: App) {
                         ?.let { dao.upsertMessage(it.copy(toolName = null)) }
                 }
                 "summary" -> app.extras.addWorkLog(chatId, s("d"))
+                "browser" -> {
+                    // the task opened a browser: the chat shows it live; when the agent needs the user there, they are told
+                    val ask = s("ask")
+                    browsers.update { it + (chatId to LiveBrowser(id, ask)) }
+                    if (ask.isNotBlank()) dao.chat(chatId)?.let { c -> app.notifyApproval(chatId, ask, heading = "Aura needs you in the browser" + (if (c.title.isNotBlank()) " (${c.title.take(40)})" else "")) }
+                }
                 "error" -> failedText = s("d")
             }
         }
@@ -300,6 +316,36 @@ class SandboxWindow(private val app: App) {
         if (p.done) { deliver(after, id, failedText); return true }
         return false
     }
+
+    /** the live view: the browser's page now (null when it cannot be read just now) */
+    suspend fun screen(chatId: String, page: Boolean = true): com.aura.agent.net.LiveScreen? {
+        val b = browsers.value[chatId] ?: return null
+        return try { client(chatId).agentScreen(b.task, page) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { null }
+    }
+
+    /** the user takes the browser or hands it back */
+    suspend fun handoff(chatId: String, on: Boolean): Boolean {
+        val b = browsers.value[chatId] ?: return false
+        val ok = try { client(chatId).agentHandoff(b.task, on) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
+        if (ok && !on) browsers.update { m -> m[chatId]?.let { m + (chatId to it.copy(ask = "")) } ?: m }
+        if (ok && !on) app.clearApprovalNotification(chatId)
+        return ok
+    }
+
+    /** what the user does in the browser while they have it: tap, type, key, scroll, back, go */
+    suspend fun screenInput(chatId: String, input: JsonObject): Boolean {
+        val b = browsers.value[chatId] ?: return false
+        return try { client(chatId).agentScreenInput(b.task, input) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
+    }
+
+    /** a browser a sandbox task is using: the live view reads it from [task]; [ask] = what the agent asked the user to do in it */
+    data class LiveBrowser(val task: String, val ask: String = "")
+
+    /** chats whose sandbox task has a browser open, shown live above the message box until the task ends */
+    val browsers = MutableStateFlow<Map<String, LiveBrowser>>(emptyMap())
+
+    /** model calls for a sandbox that this phone could not make because its own network dropped: call id -> tries */
+    private val relayMisses = ConcurrentHashMap<String, Int>()
 
     /** model calls this phone is making for a sandbox that cannot reach the provider: "<task>|<call id>" */
     private val relaying: MutableSet<String> = ConcurrentHashMap.newKeySet()
@@ -335,7 +381,15 @@ class SandboxWindow(private val app: App) {
         var code = 0; var text: String? = null; var err: String? = null
         try { val (cd, t) = Llm.relayPost(p, a.url, body); code = cd; text = t }
         catch (e: kotlinx.coroutines.CancellationException) { throw e }
+        catch (e: IOException) {
+            // this phone's own signal dropped: the ask stays open on the sandbox, which waits, and it is made again at the next look
+            // (only a provider the phone keeps failing to reach, with signal, is reported as an error)
+            val n = (relayMisses[a.id] ?: 0) + 1
+            if (!online() || n < 4) { relayMisses[a.id] = n; return }
+            relayMisses.remove(a.id); err = e.message ?: e.javaClass.simpleName
+        }
         catch (e: Exception) { err = e.message ?: e.javaClass.simpleName }
+        relayMisses.remove(a.id)
         repeat(4) { i ->
             try { c.llmAnswer(task, a.id, code, text, err); return }
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
@@ -440,6 +494,7 @@ class SandboxWindow(private val app: App) {
     suspend fun cancel(chatId: String, quiet: Boolean = false) {
         val row = pending(chatId) ?: return
         stopped += row.id
+        browsers.update { it - chatId }
         app.sandboxes.dismiss(chatId)   // a question about which sandbox to use ends with the task
         dao.deleteMessage(row.id)
         for (m in dao.messagesOnce(chatId)) if (m.role == "user" && (m.toolName == QUEUED || m.toolName == GIVEN)) dao.upsertMessage(m.copy(toolName = null))
@@ -473,6 +528,7 @@ class SandboxWindow(private val app: App) {
 
     /** Everything was read: show the end of the task, remove the task (and its key) from the sandbox, and tell the user if the app is closed. */
     private suspend fun deliver(row: MessageEntity, taskId: String, error: String?) {
+        browsers.update { it - row.chatId }
         if (error != null) dao.upsertMessage(MessageEntity("w-$taskId-end", row.chatId, "assistant", error, row.createdAt + 1, isError = true))
         dao.deleteMessage(row.id)
         resumes.remove(row.id)
@@ -500,6 +556,7 @@ class SandboxWindow(private val app: App) {
         const val WINDOW = "window"
         const val SENDING = "Sending to your sandbox..."
         const val WAITING = "Waiting for signal..."
+        const val RECONNECTING = "Reconnecting to your sandbox..."
         const val WORKING = "Working in your sandbox..."
         const val RESTARTED = "The sandbox restarted. Picking up where it stopped..."
         const val RESUMED = "Picking up where it stopped..."

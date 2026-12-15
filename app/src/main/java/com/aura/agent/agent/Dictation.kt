@@ -25,6 +25,8 @@ interface SpeechEngine {
         /** what was said in this stretch of speech; [alternatives] are the recognizer's other guesses for it */
         fun onFinal(text: String, alternatives: List<String> = emptyList())
         fun onError(message: String)
+        /** how loud the voice is right now, as the recognizer reports it (in dB, roughly -2 to 10) */
+        fun onLevel(rmsdB: Float) {}
     }
     fun start(language: String, cb: Callback)
     fun stop()
@@ -104,7 +106,7 @@ class AndroidSpeechEngine(private val ctx: Context, private val online: () -> Bo
             r.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
-                override fun onRmsChanged(rmsdB: Float) {}
+                override fun onRmsChanged(rmsdB: Float) { cb.onLevel(rmsdB) }
                 override fun onBufferReceived(buffer: ByteArray?) {}
                 override fun onEndOfSpeech() {}
                 override fun onEvent(eventType: Int, params: Bundle?) {}
@@ -243,6 +245,8 @@ class Dictation(
     val partial = MutableStateFlow("")
     val error = MutableStateFlow("")
     val last = MutableStateFlow<DictationResult?>(null)
+    /** the voice's loudness while listening, 0 to 1, for the moving bars */
+    val level = MutableStateFlow(0f)
 
     private var muted = emptyList<Int>()
     private var session = 0
@@ -297,6 +301,7 @@ class Dictation(
     private fun listen(mine: Int) {
         engine.start(language(), object : SpeechEngine.Callback {
             override fun onPartial(text: String) { if (mine == session && state.value == DictationState.Listening) partial.value = text.trim() }
+            override fun onLevel(rmsdB: Float) { if (mine == session && state.value == DictationState.Listening) level.value = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f) }
             override fun onFinal(text: String, alternatives: List<String>) {
                 if (mine != session || state.value != DictationState.Listening) return
                 stumbles = 0
@@ -340,17 +345,34 @@ class Dictation(
         session++
         stopping = true
         runCatching { engine.stop() }
-        partial.value = ""
+        partial.value = ""; level.value = 0f
         state.value = DictationState.Idle
         unmuteSoon()
         return rest
     }
 
-    private fun reset() { partial.value = ""; state.value = DictationState.Idle; unmuteSoon() }
+    /**
+     * The user threw this dictation away (the X): listening ends at once and nothing is tidied or swapped in. Returns what this session
+     * already put in the box, so the box can take it out again.
+     */
+    fun cancel(): String {
+        if (state.value == DictationState.Idle) return ""
+        val inBox = inserted.joinToString(" ")
+        session++
+        stopping = true
+        runCatching { engine.stop() }
+        partial.value = ""; level.value = 0f
+        state.value = DictationState.Idle
+        unmuteSoon()
+        return inBox
+    }
+
+    private fun reset() { partial.value = ""; level.value = 0f; state.value = DictationState.Idle; unmuteSoon() }
 
     private fun finish(mine: Int) {
         if (mine != session || state.value != DictationState.Listening) return
         unmuteSoon()
+        level.value = 0f
         // words still being heard when it ended go in too
         VoiceText.lightClean(partial.value).takeIf { it.isNotBlank() }?.let { said += partial.value.trim(); inserted += it; onText(it) }
         partial.value = ""

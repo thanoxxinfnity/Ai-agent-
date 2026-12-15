@@ -26,7 +26,7 @@ object StepView {
     private val SEARCH = setOf("web_search", "research", "search_code", "find_files", "folder_search", "search_memory", "mcp_search", "search_files", "grep")
     private val WEB = setOf("youtube_info", "web_fetch", "fetch_url", "open_url", "playwright_call", "browse_page", "playwright_tools", "vercel_deploy")
     private val KEYS = setOf("api_request", "api_list", "api_configure", "request_api_key")
-    private val TASKS = setOf("schedule_check", "schedule_cancel", "update_plan", "todo_write", "save_memory", "delete_memory", "use_skill")
+    private val TASKS = setOf("schedule_check", "schedule_cancel", "update_plan", "todo_write", "task_create", "task_update", "task_list", "save_memory", "delete_memory", "use_skill")
 
     fun mark(name: String): Mark = when {
         name == "watch" || name == "watch_stop" || name == "watch_event" -> Mark.WATCH

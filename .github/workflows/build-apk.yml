@@ -20,6 +20,25 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           gradle-version: '8.7'
+      - name: Use the private signing key when one is set
+        env:
+          KS: ${{ secrets.AURA_KEYSTORE_B64 }}
+          KS_PASS: ${{ secrets.AURA_KEYSTORE_PASS }}
+          KEY_ALIAS: ${{ secrets.AURA_KEY_ALIAS }}
+          KEY_PASS: ${{ secrets.AURA_KEY_PASS }}
+        run: |
+          if [ -n "$KS" ]; then
+            echo "$KS" | base64 -d > "$RUNNER_TEMP/aura.jks"
+            {
+              echo "AURA_KEYSTORE_FILE=$RUNNER_TEMP/aura.jks"
+              echo "AURA_KEYSTORE_PASS=$KS_PASS"
+              echo "AURA_KEY_ALIAS=$KEY_ALIAS"
+              echo "AURA_KEY_PASS=$KEY_PASS"
+            } >> "$GITHUB_ENV"
+            echo "Signing with the private key."
+          else
+            echo "No private key set: signing with the development key."
+          fi
       - name: Build release APK
         run: gradle :app:assembleRelease --no-daemon --stacktrace
       - name: Rename APK

@@ -163,12 +163,19 @@ private fun memberModel(m: TeamMember, vm: MainVM): String {
 private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, onBack: () -> Unit, onSaved: (AiTeam) -> Unit, onDelete: () -> Unit) {
     var draft by remember(start.id) { mutableStateOf(start) }
     var picking by remember { mutableStateOf(false) }
+    var pickingLead by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     val nameLen = draft.name.trim().length
     val ok = nameLen in 1..Teams.NAME_MAX && draft.members.isNotEmpty()
     if (picking) {
         MemberPicker(vm, draft.members, onBack = { picking = false }) { picks ->
             draft = draft.copy(members = draft.members + Teams.membersFrom(picks, draft.members)); picking = false
+        }
+        return
+    }
+    if (pickingLead) {
+        LeadPicker(vm, draft.leadProviderId, draft.leadModel, onBack = { pickingLead = false }) { pid, model ->
+            draft = draft.copy(leadProviderId = pid, leadModel = model); pickingLead = false
         }
         return
     }
@@ -185,11 +192,31 @@ private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, on
                     color = A.dim, fontSize = 11.sp, modifier = Modifier.align(Alignment.End).padding(top = 4.dp, end = 4.dp).testTag("team-name-count"))
             }
         }
+        // who leads: the chat's model unless the user picks one; it plans and hands out the work in every chat
+        item(key = "lead") {
+            Column {
+                Text("Team lead", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
+                Row(
+                    Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.surface).border(1.dp, A.border, RoundedCornerShape(14.dp))
+                        .clickable { pickingLead = true }.padding(horizontal = 14.dp, vertical = 12.dp).testTag("team-lead"),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 18.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(Teams.leadOf(draft, vm.store)?.second?.let { Teams.shortName(it) } ?: "The chat's model", color = A.text, fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("team-lead-name"))
+                        Text("Plans the work and gives each member its part", color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 14.dp)
+                }
+            }
+        }
         item(key = "how") {
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.bubble).padding(12.dp).testTag("team-how"), verticalAlignment = Alignment.Top) {
                 AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 16.dp)
                 Spacer(Modifier.width(10.dp))
-                Text("The lead is the model you chat with. In every chat it decides which members the work needs and what each one does, and leaves out the rest. Nothing about that is saved to the team: a new chat starts fresh.",
+                Text("In every chat the lead decides which members the work needs and what each one does, and leaves out the rest. Nothing about that is saved to the team: a new chat starts fresh.",
                     color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
             }
         }
@@ -286,6 +313,46 @@ private fun ColumnScope.MemberPicker(vm: MainVM, have: List<TeamMember>, onBack:
                     Text(p.name + (if (m in p.free) " · free" else "") + (if (added) " · on the team" else ""), color = A.dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
+        }
+        item(key = "end") { Spacer(Modifier.height(24.dp)) }
+    }
+}
+
+/** Who leads the team: the chat's model (the default), or one model picked from the list, strongest first, with a search. */
+@Composable
+private fun ColumnScope.LeadPicker(vm: MainVM, providerId: String, model: String, onBack: () -> Unit, onPick: (String, String) -> Unit) {
+    val ranked = remember { Teams.ranked(vm.store) }
+    var q by remember { mutableStateOf("") }
+    Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+        IconBtn(R.drawable.ic_back, onBack, tint = A.text, size = 40.dp, modifier = Modifier.testTag("lead-back"))
+        Text("Team lead", color = A.text, fontFamily = FontFamily.Serif, fontSize = 22.sp, modifier = Modifier.weight(1f))
+    }
+    Text("The lead plans the work, picks the members it needs and checks what they report. While this team is in use, the chat runs on it.",
+        color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
+    if (ranked.size > 6) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(A.surface).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+        AIcon(R.drawable.ic_search, tint = A.dim, size = 15.dp)
+        Spacer(Modifier.width(8.dp))
+        Box(Modifier.weight(1f)) {
+            if (q.isEmpty()) Text("Search models", color = A.dim, fontSize = 14.sp)
+            BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 14.sp), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth().testTag("lead-search"))
+        }
+    }
+    val shown = ranked.filter { q.isBlank() || it.second.contains(q.trim(), true) || it.first.name.contains(q.trim(), true) }
+    @Composable fun option(title: String, sub: String, selected: Boolean, tag: String, onClick: () -> Unit) = Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (selected) A.bubble else Color.Transparent).clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 11.dp).testTag(tag),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = A.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(sub, color = A.dim, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+        if (selected) AIcon(R.drawable.ic_check, tint = A.accent, size = 18.dp)
+    }
+    LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("lead-picker"), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        item(key = "chat") { option("The chat's model", "Whatever model the chat uses", model.isBlank(), "lead-chat") { onPick("", "") } }
+        items(shown, key = { it.first.id + "/" + it.second }) { (p, m) ->
+            option(Teams.shortName(m), p.name + (if (m in p.free) " · free" else ""), providerId == p.id && model == m, "lead-$m") { onPick(p.id, m) }
         }
         item(key = "end") { Spacer(Modifier.height(24.dp)) }
     }

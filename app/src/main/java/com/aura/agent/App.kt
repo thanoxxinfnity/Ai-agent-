@@ -23,9 +23,22 @@ import kotlinx.coroutines.*
 import java.util.concurrent.atomic.AtomicBoolean
 
 class App : Application() {
+    /** long-press on the app icon: New chat and Dictate */
+    private fun shortcuts() = runCatching {
+        fun one(id: String, label: String, icon: Int, action: String) = androidx.core.content.pm.ShortcutInfoCompat.Builder(this, id)
+            .setShortLabel(label).setLongLabel(label).setIcon(androidx.core.graphics.drawable.IconCompat.createWithResource(this, icon))
+            .setIntent(android.content.Intent(this, MainActivity::class.java).setAction(action).addFlags(android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP)).build()
+        androidx.core.content.pm.ShortcutManagerCompat.setDynamicShortcuts(this, listOf(
+            one("new_chat", "New chat", R.drawable.ic_shortcut_chat, ACTION_NEW_CHAT),
+            one("dictate", "Dictate", R.drawable.ic_shortcut_mic, ACTION_DICTATE),
+        ))
+    }
+
     lateinit var db: AppDb
     lateinit var store: Store
     lateinit var extras: com.aura.agent.data.Extras
+    /** each chat's task list (the AI's plan for long work, and the user's own tasks) */
+    lateinit var tasks: com.aura.agent.data.ChatTasks
     lateinit var mcp: com.aura.agent.agent.McpHub
     lateinit var runner: AgentRunner
     /** answers made in the user's Cloud Agent Gateway while the phone is offline or closed */
@@ -63,6 +76,8 @@ class App : Application() {
         db = Room.databaseBuilder(this, AppDb::class.java, "aura.db").addMigrations(AppDb.MIGRATION_1_2, AppDb.MIGRATION_2_3, AppDb.MIGRATION_3_4, AppDb.MIGRATION_4_5, AppDb.MIGRATION_5_6).fallbackToDestructiveMigration().build()
         store = Store(this)
         extras = com.aura.agent.data.Extras(this)
+        tasks = com.aura.agent.data.ChatTasks(java.io.File(filesDir, "tasks"))
+        com.aura.agent.agent.SlashCommands.custom = { extras.myCommands.value }
         // the Blender and Godot skills are offered only while a 3D studio is set in Settings
         store.extraSkills = { if (extras.studio() != null) com.aura.agent.data.StudioSkills.ALL else emptyList() }
         mcp = com.aura.agent.agent.McpHub(extras)
@@ -73,6 +88,9 @@ class App : Application() {
         appScope.launch { supabase.loadConfig() }
         // the floating bubble comes back after a restart, but only when the user switched it on and allowed it
         if (extras.bubbleOn.value) runCatching { com.aura.agent.agent.OverlayService.sync(this) }
+        // messages kept while there was no network go out as soon as there is one
+        if (extras.offlineChats.value.isNotEmpty()) com.aura.agent.agent.OfflineSend.listen(this)
+        shortcuts()
         appScope.launch { CloudSession.recover(store, ::codespacePat) }
         val nm = getSystemService(NotificationManager::class.java)
         nm.createNotificationChannel(NotificationChannel(CH_RUN, "Background work", NotificationManager.IMPORTANCE_LOW))
@@ -184,6 +202,9 @@ class App : Application() {
     }
 
     companion object {
+        /** the app shortcuts (long-press the icon): a new chat, or a new chat that listens at once */
+        const val ACTION_NEW_CHAT = "com.aura.agent.NEW_CHAT"
+        const val ACTION_DICTATE = "com.aura.agent.DICTATE"
         const val CH_RUN = "run"
         const val CH_DONE = "done"
         const val CH_ASK = "ask"

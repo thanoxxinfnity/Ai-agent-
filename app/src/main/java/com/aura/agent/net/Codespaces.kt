@@ -23,6 +23,12 @@ class AgentPoll(val events: List<JsonObject>, val done: Boolean, val next: Int, 
  * Something a sandbox task waits for this phone to do: a model call it cannot make itself (it cannot reach the provider; [url] is the
  * provider's), or ([kind] "tool") a tool the app runs, such as the 3D studio's ([name], [args], [call] = the step's call id).
  */
+/**
+ * The browser the sandbox agent is using, as the app's live view shows it: [img] = the page as base64 JPEG, [user] = the user has it now,
+ * [ask] = what the agent asked the user to do in it (a login, a code).
+ */
+data class LiveScreen(val on: Boolean, val img: String = "", val at: Long = 0, val url: String = "", val title: String = "", val user: Boolean = false, val ask: String = "", val done: Boolean = false)
+
 data class RelayAsk(val id: String, val url: String, val kind: String = "model", val name: String = "", val args: JsonObject? = null, val call: String = "")
 
 /** A command the agent left running on the sandbox (a dev server, a watcher, a long build). [tail] = its last lines, secrets hidden. */
@@ -257,6 +263,26 @@ class CloudClient(
             (AppJsonLenient.parseToJsonElement(t) as? JsonObject)?.get("ok")?.jsonPrimitive?.booleanOrNull == true
         }
     }
+
+    /** The browser of a sandbox task, for the live view. Null when the server is older or does not know the task. */
+    suspend fun agentScreen(task: String, page: Boolean = true): LiveScreen? = withContext(Dispatchers.IO) {
+        val enc = java.net.URLEncoder.encode(task, "UTF-8")
+        client(30).newCall(req("/agent/screen?task=$enc&page=${if (page) 1 else 0}").get().build()).execute().use { r ->
+            if (!r.isSuccessful) return@use null
+            val o = (AppJsonLenient.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject) ?: return@use null
+            fun s(k: String) = o[k]?.jsonPrimitive?.contentOrNull.orEmpty()
+            LiveScreen(o["on"]?.jsonPrimitive?.booleanOrNull == true, s("img"), o["at"]?.jsonPrimitive?.longOrNull ?: 0, s("url"), s("title"),
+                o["user"]?.jsonPrimitive?.booleanOrNull == true, s("ask"), o["done"]?.jsonPrimitive?.booleanOrNull == true)
+        }
+    }
+
+    /** The user takes the browser (the agent's browser steps wait) or hands it back. True when the server took it. */
+    suspend fun agentHandoff(task: String, on: Boolean): Boolean =
+        json("/agent/handoff", buildJsonObject { put("task", task); put("on", on) }, 20).jsonObject["ok"]?.jsonPrimitive?.booleanOrNull == true
+
+    /** A tap (x and y as parts of the page, 0 to 1), typed text, a key, a scroll, back or an address, while the user has the browser. */
+    suspend fun agentScreenInput(task: String, input: JsonObject): Boolean =
+        json("/agent/screen_input", buildJsonObject { put("task", task); input.forEach { (k, v) -> put(k, v) } }, 60).jsonObject["ok"]?.jsonPrimitive?.booleanOrNull == true
 
     suspend fun agentCancel(task: String) { json("/agent/cancel", buildJsonObject { put("task", task) }, 15) }
     suspend fun agentDelete(task: String) { json("/agent/delete", buildJsonObject { put("task", task) }, 15) }

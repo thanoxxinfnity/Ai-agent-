@@ -26,7 +26,7 @@ object Tools {
         putJsonArray("required") { add("path"); add("content") }
     }
 
-    val defs: List<ToolDef> by lazy { (baseDefs + ToolsPro.defs + ToolsVercel.defs + ToolsMemory.defs + ToolsLive.defs + ToolsMcp.defs + ToolsFolders.defs + ToolsVault.defs + ToolsFiles.defs + ToolsSchedule.defs + ToolsNotes.defs + ToolsPanels.defs + ToolsExec.defs + ToolsAndroid.defs + LocalTools.defs).map(::relaxRepo) }
+    val defs: List<ToolDef> by lazy { (baseDefs + ToolsPro.defs + ToolsVercel.defs + ToolsMemory.defs + ToolsLive.defs + ToolsMcp.defs + ToolsFolders.defs + ToolsVault.defs + ToolsFiles.defs + ToolsSchedule.defs + ToolsNotes.defs + ToolsTasks.defs + ToolsPanels.defs + ToolsExec.defs + ToolsAndroid.defs + LocalTools.defs).map(::relaxRepo) }
 
     /** `repo` stops being required: it defaults to the repository chosen when the chat started. */
     private fun relaxRepo(t: ToolDef): ToolDef {
@@ -187,6 +187,7 @@ object Tools {
         if (name in ToolsExec.NAMES) return if (ctx.readOnly) "ERROR: workers cannot run commands." else ToolsExec.run(ctx, name, a)
         if (name in ToolsPanels.NAMES) return if (ctx.readOnly) "ERROR: workers cannot change panels." else ToolsPanels.run(ctx, name, a)
         if (name in ToolsNotes.NAMES) return if (ctx.readOnly) "ERROR: workers cannot write notes." else ToolsNotes.run(ctx, name, a)
+        if (name in ToolsTasks.NAMES) return if (ctx.readOnly && name != "task_list") "ERROR: only the lead keeps the task list." else ToolsTasks.run(ctx, name, a)
         if (name in ToolsSchedule.NAMES) return if (ctx.readOnly) "ERROR: workers cannot schedule wake-ups." else ToolsSchedule.run(ctx, name, a)
         if (name in ToolsVault.NAMES) return ToolsVault.run(ctx, name, a)
         if (name in ToolsFiles.NAMES) return ToolsFiles.run(ctx, name, a)
@@ -460,7 +461,11 @@ object Tools {
         if (args.isNullOrBlank()) return ""
         val o = runCatching { kotlinx.serialization.json.Json.parseToJsonElement(args) as? kotlinx.serialization.json.JsonObject }.getOrNull() ?: return ""
         if (name == "watch" || name == "watch_event") (o["description"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }?.let { return it.take(80) }
-        for (k in listOf("path", "file", "filename", "command", "cmd", "query", "url", "repo", "name", "title")) {
+        if (name == "task_update") (o["id"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.trim()?.takeIf { it.isNotBlank() }?.let { id ->
+            val st = (o["status"] as? kotlinx.serialization.json.JsonPrimitive)?.contentOrNull?.let { com.aura.agent.data.TaskList.status(it) }
+            return "#" + id.removePrefix("#") + when (st) { "completed" -> " done"; "in_progress" -> " started"; "deleted" -> " removed"; "pending" -> " back to pending"; else -> "" }
+        }
+        for (k in listOf("path", "file", "filename", "command", "cmd", "query", "url", "repo", "name", "title", "subject")) {
             val v = (o[k] as? kotlinx.serialization.json.JsonPrimitive)?.takeIf { it.isString }?.content?.trim().orEmpty()
             if (v.isNotBlank()) return v.lineSequence().first().take(80)
         }
@@ -480,6 +485,9 @@ object Tools {
         "playwright_call" -> "Browsing with Playwright"
         "vercel_deploy" -> "Deploying to Vercel"
         "save_memory" -> "Saving to memory"
+        "task_create" -> "Adding a task"
+        "task_update" -> "Updating a task"
+        "task_list" -> "Checking the task list"
         "search_memory" -> "Searching memory"
         "delete_memory" -> "Forgetting"
         "send_file" -> "Preparing a file for you"

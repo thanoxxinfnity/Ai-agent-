@@ -1,0 +1,157 @@
+package com.aura.agent
+
+import androidx.compose.ui.test.*
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.aura.agent.agent.SandboxWindow
+import com.aura.agent.data.ChatEntity
+import com.aura.agent.data.Ids
+import com.aura.agent.data.MessageEntity
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.*
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.Assert.*
+import org.junit.Assume
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import java.io.File
+import java.nio.file.Files
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+
+/** The real exec_server.py with a scripted model and a stand-in browser server: open, hand to the user, their taps and typing, hand back. */
+class BrowserServerTest {
+    private fun has(cmd: String) = runCatching { ProcessBuilder(cmd, "--version").start().waitFor(20, TimeUnit.SECONDS) }.getOrDefault(false)
+
+    @Test fun the_agent_hands_the_browser_to_the_user_and_goes_on_when_it_comes_back() {
+        Assume.assumeTrue(has("python3"))
+        val dir = Files.createTempDirectory("browser").toFile()
+        try {
+            File("src/main/assets/cloud/exec_server.py").copyTo(File(dir, "exec_server.py"))
+            val script = File(javaClass.classLoader!!.getResource("window_browser_check.py")!!.toURI())
+            val p = ProcessBuilder("python3", script.absolutePath, dir.absolutePath).directory(dir).start()
+            val out = p.inputStream.bufferedReader().readText(); val err = p.errorStream.bufferedReader().readText()
+            assertTrue(p.waitFor(200, TimeUnit.SECONDS)); assertEquals(err, 0, p.exitValue())
+            val o = Json.parseToJsonElement(out.trim().lines().last()).jsonObject
+            fun str(k: String) = o[k]!!.jsonPrimitive.content
+            assertFalse("no browser before it is opened", o["before"]!!.jsonObject["on"]!!.jsonPrimitive.boolean)
+            assertEquals("the user cannot touch the browser before it is handed to them", 409, o["early_input"]!!.jsonPrimitive.int)
+            assertTrue(o["opened"]!!.jsonPrimitive.boolean)
+            assertEquals("Please sign in to example.com", str("asked"))
+            // the live view: the page, where it is, and that the user has it
+            val sc = o["screen"]!!.jsonObject
+            assertTrue(o["img"]!!.jsonPrimitive.boolean)
+            assertEquals("https://example.com/login", sc["url"]!!.jsonPrimitive.content); assertEquals("Sign in", sc["title"]!!.jsonPrimitive.content)
+            assertTrue(sc["user"]!!.jsonPrimitive.boolean)
+            // tap, type, Enter, a key that is not allowed, scroll
+            assertEquals(listOf(200, 200, 200, 400, 200), o["inputs"]!!.jsonArray.map { it.jsonPrimitive.int })
+            val calls = o["calls"]!!.jsonArray.map { it.jsonPrimitive.content }
+            assertTrue(calls.toString(), calls.any { it.startsWith("browser_evaluate|() => { const x = 0.250000") })
+            assertTrue(calls.toString(), calls.any { it.contains("tester@example.com") })
+            assertTrue(calls.toString(), "browser_press_key|Enter" in calls)
+            assertTrue("the agent waited while the user had the browser", o["waited"]!!.jsonPrimitive.boolean)
+            // handed back: the agent is told, looks at the page and finishes
+            assertTrue(str("after").startsWith("The user handed the browser back"))
+            assertEquals("browser_snapshot", calls.last())
+            assertTrue(o["done"]!!.jsonPrimitive.boolean)
+            assertEquals(listOf("Signed in and done."), o["texts"]!!.jsonArray.map { it.jsonPrimitive.content })
+            val tools = o["tools"]!!.jsonArray.map { it.jsonPrimitive.content }
+            assertTrue("the browser's own tools are the agent's once it is open", "browser_click" in tools && "browser_open" in tools)
+            assertTrue(o["lives"]!!.jsonArray.map { it.jsonPrimitive.content }.contains("Waiting for you in the browser"))
+        } finally { dir.deleteRecursively() }
+    }
+}
+
+/** The chat shows the browser live, says when Aura needs the user there, and the user taps, types and hands it back. */
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class BrowserUiTest : UiBase() {
+    private fun page(): String {
+        val bmp = android.graphics.Bitmap.createBitmap(640, 400, android.graphics.Bitmap.Config.ARGB_8888)
+        val c = android.graphics.Canvas(bmp)
+        c.drawColor(android.graphics.Color.WHITE)
+        val p = android.graphics.Paint().apply { color = android.graphics.Color.rgb(36, 41, 47) }
+        c.drawRect(0f, 0f, 640f, 56f, p)
+        p.color = android.graphics.Color.rgb(220, 220, 220); c.drawRect(170f, 150f, 470f, 190f, p); c.drawRect(170f, 210f, 470f, 250f, p)
+        p.color = android.graphics.Color.rgb(31, 136, 61); c.drawRect(170f, 280f, 470f, 320f, p)
+        val out = java.io.ByteArrayOutputStream(); bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out)
+        return android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+    }
+
+    @Test fun the_user_watches_takes_over_and_hands_the_browser_back() {
+        if (rule.onAllNodesWithText("Skip for now").fetchSemanticsNodes().isNotEmpty()) { rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle() }
+        val app = vm().appRef   // the app the screen reads (it may be an earlier test's)
+        val img = page()
+        val inputs = CopyOnWriteArrayList<JsonObject>()
+        val handoffs = CopyOnWriteArrayList<Boolean>()
+        val mineRef = java.util.concurrent.atomic.AtomicBoolean(true)
+        val s = MockWebServer()
+        s.dispatcher = object : Dispatcher() {
+            override fun dispatch(r: RecordedRequest): MockResponse {
+                val p = r.path.orEmpty()
+                fun json(b: String) = MockResponse().setHeader("Content-Type", "application/json").setBody(b)
+                return when {
+                    p == "/health" -> json("{\"ok\":true,\"version\":\"999\",\"busy\":0}")
+                    p.startsWith("/agent/screen?") -> json(buildJsonObject {
+                        put("on", true); put("img", img); put("at", 1); put("url", "https://example.com/login"); put("title", "Sign in")
+                        put("user", mineRef.get()); put("ask", if (mineRef.get()) "Please sign in to example.com" else ""); put("done", false)
+                    }.toString())
+                    p == "/agent/screen_input" -> { inputs += Json.parseToJsonElement(r.body.readUtf8()).jsonObject; json("{\"ok\":true}") }
+                    p == "/agent/handoff" -> { val on = Json.parseToJsonElement(r.body.readUtf8()).jsonObject["on"]!!.jsonPrimitive.boolean; handoffs += on; mineRef.set(on); json("{\"ok\":true,\"user\":$on}") }
+                    else -> MockResponse().setResponseCode(404)
+                }
+            }
+        }
+        s.start()
+        try {
+            app.extras.setSandboxUrl(s.url("/").toString().trimEnd('/'))
+            runBlocking {
+                app.db.dao().upsertChat(ChatEntity("b-chat", "Sign in", Ids.now(), Ids.now(), titled = true))
+                app.db.dao().upsertMessage(MessageEntity("b1", "b-chat", "user", "sign in to example.com for me", Ids.now()))
+            }
+            rule.runOnUiThread { vm().openChat("b-chat") }; rule.waitForIdle()
+            assertTrue(rule.onAllNodesWithTag("browser-strip").fetchSemanticsNodes().isEmpty())
+            // the sandbox task opened a browser and asks the user to sign in
+            app.window.browsers.value = mapOf("b-chat" to SandboxWindow.LiveBrowser("t1", "Please sign in to example.com"))
+            assertTrue(text("Aura needs you in the browser"))
+            rule.onNodeWithTag("browser-strip").performClick(); rule.waitForIdle()
+            assertTrue("the address shows", text("https://example.com/login"))
+            rule.onNodeWithTag("browser-ask").assertExists()
+            screenAll("build/browser-sheet.png")
+            // a tap on the page, typed text and Enter go to the browser
+            rule.onNodeWithTag("browser-shot").performTouchInput { click(center) }
+            rule.onNodeWithTag("browser-text").performTextInput("tester@example.com")
+            rule.onNodeWithTag("browser-type").performClick()
+            rule.onNodeWithTag("browser-key-Enter").performClick()
+            val end = System.currentTimeMillis() + 5000
+            while (inputs.size < 3 && System.currentTimeMillis() < end) { Thread.sleep(50); rule.waitForIdle() }
+            val kinds = inputs.map { it["kind"]!!.jsonPrimitive.content }
+            assertEquals(listOf("click", "type", "key"), kinds)
+            val tap = inputs.first()
+            assertEquals(0.5, tap["x"]!!.jsonPrimitive.double, 0.05); assertEquals("t1", tap["task"]!!.jsonPrimitive.content)
+            assertEquals("tester@example.com", inputs[1]["text"]!!.jsonPrimitive.content)
+            assertEquals("Enter", inputs[2]["key"]!!.jsonPrimitive.content)
+            // handed back to Aura: the view goes back to watching, and "Take over" is offered
+            rule.onNodeWithTag("browser-give").performClick()
+            val end2 = System.currentTimeMillis() + 5000
+            while (handoffs.isEmpty() && System.currentTimeMillis() < end2) { Thread.sleep(50); rule.waitForIdle() }
+            assertEquals(listOf(false), handoffs.toList())
+            assertTrue(text("Take over"))
+            assertEquals("", app.window.browsers.value["b-chat"]!!.ask)
+            screenAll("build/browser-watch.png")
+            rule.onNodeWithTag("browser-take").performClick()
+            val end3 = System.currentTimeMillis() + 5000
+            while (handoffs.size < 2 && System.currentTimeMillis() < end3) { Thread.sleep(50); rule.waitForIdle() }
+            assertEquals(listOf(false, true), handoffs.toList())
+        } finally {
+            app.window.browsers.value = emptyMap()
+            app.extras.setSandboxUrl("")
+            s.shutdown()
+        }
+    }
+}

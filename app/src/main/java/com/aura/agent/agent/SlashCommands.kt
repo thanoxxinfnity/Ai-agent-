@@ -20,12 +20,18 @@ object SlashCommands {
             "Deep mode. Take your time: reason step by step inside the think block, consider at least two approaches and their trade-offs, check edge cases, and verify your result before you answer."),
     )
 
-    private val head = Regex("^/([a-z]+)\\b\\s*", RegexOption.IGNORE_CASE)
+    /** the user's own commands (Settings > My commands), read when a message is typed or sent */
+    @Volatile var custom: () -> List<com.aura.agent.data.MyCommand> = { emptyList() }
+
+    /** the built-in commands and then the user's own */
+    fun all(): List<Profile> = ALL + custom().filter { c -> ALL.none { it.name == c.name } }.map { Profile(it.name, "/" + it.name, it.hint.ifBlank { "Your command" }, it.prompt) }
+
+    private val head = Regex("^/([a-z0-9][a-z0-9-]*)(?![a-z0-9-])\\s*", RegexOption.IGNORE_CASE)
 
     /** The profile a message starts with, and the rest of the message; null profile when it does not start with a known command. */
     fun parse(text: String): Pair<Profile?, String> {
         val m = head.find(text.trimStart()) ?: return null to text
-        val p = ALL.firstOrNull { it.name.equals(m.groupValues[1], true) } ?: return null to text
+        val p = all().firstOrNull { it.name.equals(m.groupValues[1], true) } ?: return null to text
         return p to text.trimStart().substring(m.range.last + 1).trim()
     }
 
@@ -38,7 +44,7 @@ object SlashCommands {
 
     /** Commands matching what the user is typing ("/" or "/fi"), for the suggestion list. */
     fun suggest(input: String): List<Profile> {
-        val m = Regex("^/([a-z]*)$", RegexOption.IGNORE_CASE).find(input.trimStart()) ?: return emptyList()
-        return ALL.filter { it.name.startsWith(m.groupValues[1], true) }
+        val m = Regex("^/([a-z0-9-]*)$", RegexOption.IGNORE_CASE).find(input.trimStart()) ?: return emptyList()
+        return all().filter { it.name.startsWith(m.groupValues[1], true) }
     }
 }

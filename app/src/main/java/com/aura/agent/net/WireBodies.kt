@@ -14,6 +14,8 @@ object WireBodies {
     /** The format a provider is really spoken to in: its own setting, or for "auto" a guess from the address (chat unless the host is a known native one). */
     fun detect(p: Provider): String {
         val u = p.baseUrl.lowercase()
+        // Google's newer "AQ." keys only work on Gemini's own API (x-goog-api-key), not on its OpenAI-style /openai path
+        if ("generativelanguage.googleapis.com" in u && p.apiKey.trim().startsWith("AQ.")) return GEMINI
         return when (p.wire) {
             ANTHROPIC, GEMINI, RESPONSES, CHAT -> p.wire
             else -> when {
