@@ -96,10 +96,10 @@ class StudioUiTest : UiBase() {
 
         // with a login: both are kept, the password is not shown again
         scrollTo("studio-url"); rule.onNodeWithTag("studio-url").performTextReplacement(r.base)
-        scrollTo("studio-user"); rule.onNodeWithTag("studio-user").performTextInput("tejas")
+        scrollTo("studio-user"); rule.onNodeWithTag("studio-user").performTextInput("demo")
         scrollTo("studio-pass"); rule.onNodeWithTag("studio-pass").performTextInput("pw-123456")
         scrollTo("studio-save"); click("studio-save")
-        assertEquals("tejas" to "pw-123456", ex.studio()!!.auth())
+        assertEquals("demo" to "pw-123456", ex.studio()!!.auth())
         scrollTo("studio-status")
         assertTrue("connected: " + vm().studio.problem.value + "\n" + r.log(), stateIs("Connected"))
         assertTrue(text("Saved and connected"))

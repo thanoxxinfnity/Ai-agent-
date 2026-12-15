@@ -21,8 +21,8 @@ import java.io.File
 
 class GatewayOffloadUnitTest {
     @Test fun a_login_in_the_address_is_taken_out_and_kept_apart() {
-        assertEquals("https://gw.example.com", Gateway.normalize("https://tejas:s3cret@gw.example.com/"))
-        assertEquals("tejas" to "s3cret", Gateway.login("https://tejas:s3cret@gw.example.com"))
+        assertEquals("https://gw.example.com", Gateway.normalize("https://demo:s3cret@gw.example.com/"))
+        assertEquals("demo" to "s3cret", Gateway.login("https://demo:s3cret@gw.example.com"))
         assertNull(Gateway.login("https://gw.example.com"))
     }
 
@@ -98,7 +98,7 @@ class GatewayOffloadTest {
         val port = java.net.ServerSocket(0).use { it.localPort }
         val gwPort = java.net.ServerSocket(0).use { it.localPort }
         val pb = ProcessBuilder("python3", "exec_server.py").directory(dir).redirectErrorStream(true)
-        pb.environment().apply { put("AURA_PORT", "$port"); put("AURA_USER", "tejas"); put("AURA_PASS", "pw"); put("HOME", home.absolutePath); put("AURA_GATEWAY_PORT", "$gwPort") }
+        pb.environment().apply { put("AURA_PORT", "$port"); put("AURA_USER", "demo"); put("AURA_PASS", "pw"); put("HOME", home.absolutePath); put("AURA_GATEWAY_PORT", "$gwPort") }
         val proc = pb.start()
         val base = "http://127.0.0.1:$port"
         try {
@@ -108,7 +108,7 @@ class GatewayOffloadTest {
             app.store.setSupabase("", "", false)
             app.store.upsertProvider(Provider("p", "T", llm.url("/v1").toString().trimEnd('/'), "k-secret", models = listOf("m"), defaultModel = "m"))
             app.store.select("p", "m")
-            app.extras.setSandboxUrl(base); app.extras.setSandboxAuth("tejas", "pw")
+            app.extras.setSandboxUrl(base); app.extras.setSandboxAuth("demo", "pw")
             app.extras.setGatewayUrl(base)   // the sandbox address is the gateway address; its login comes from the sandbox fields
             var kicks = 0
             app.cloud.online = { true }; app.cloud.schedule = {}; app.cloud.kick = { kicks++ }
@@ -134,7 +134,7 @@ class GatewayOffloadTest {
             assertTrue("the request asked for a stream", llmBodies[0].contains("\"stream\":true"))
             assertTrue("on its own sandbox the cloud gets the coding tools", llmBodies[0].contains("\"name\":\"bash\"") && llmBodies[0].contains("\"name\":\"edit_file\""))
             // the gateway forgot the task once the answer was saved, and never wrote the key to disk
-            val gone = okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder().url("$base/api/tasks/$taskId").header("Authorization", okhttp3.Credentials.basic("tejas", "pw")).build()).execute()
+            val gone = okhttp3.OkHttpClient().newCall(okhttp3.Request.Builder().url("$base/api/tasks/$taskId").header("Authorization", okhttp3.Credentials.basic("demo", "pw")).build()).execute()
             assertEquals(404, gone.code); gone.close()
             assertTrue(File(home, "aura-gateway-tasks").walk().filter { it.isFile }.none { it.readText().contains("k-secret") })
             // without the login the gateway is closed

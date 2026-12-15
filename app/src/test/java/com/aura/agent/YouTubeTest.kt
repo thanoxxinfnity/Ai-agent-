@@ -146,12 +146,12 @@ class YouTubeTest {
     @Test fun when_the_phone_cannot_reach_youtube_the_gateway_reads_it() = runBlocking {
         yt.playerDown = true; yt.captionsDown = true
         yt.gatewayAnswer = """{"ok":true,"title":"Via gateway","channel":"GW","lengthSeconds":"61","transcript":"[0:00] from the gateway","lang":"English","auto":true}"""
-        val v = YouTube.read("dQw4w9WgXcQ", YouTube.Options(langs = listOf("hi", "en"), gateway = yt.base() to ("tejas" to "pw")))
+        val v = YouTube.read("dQw4w9WgXcQ", YouTube.Options(langs = listOf("hi", "en"), gateway = yt.base() to ("demo" to "pw")))
         assertEquals("the phone's oEmbed still named it", yt.title, v.title)
         assertEquals("[0:00] from the gateway", v.transcript); assertTrue(v.autoCaptions)
         val gw = yt.seen.first { it.path.orEmpty().startsWith("/api/youtube") }
         assertEquals("/api/youtube?v=dQw4w9WgXcQ&lang=hi%2Cen", gw.path)
-        assertEquals(okhttp3.Credentials.basic("tejas", "pw"), gw.getHeader("Authorization"))
+        assertEquals(okhttp3.Credentials.basic("demo", "pw"), gw.getHeader("Authorization"))
     }
 
     @Test fun a_video_without_captions_does_not_bother_the_gateway() = runBlocking {
