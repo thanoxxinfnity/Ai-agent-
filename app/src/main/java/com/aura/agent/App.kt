@@ -97,6 +97,11 @@ class App : Application() {
         nm.createNotificationChannel(NotificationChannel(CH_RUN, "Background work", NotificationManager.IMPORTANCE_LOW))
         nm.createNotificationChannel(NotificationChannel(CH_DONE, "Finished replies", NotificationManager.IMPORTANCE_DEFAULT))
         nm.createNotificationChannel(NotificationChannel(CH_ASK, "Approval requests", NotificationManager.IMPORTANCE_HIGH))
+        // shown only while the phone makes calls for a sandbox that cannot: kept quiet (no status bar icon, not on the lock screen)
+        nm.createNotificationChannel(NotificationChannel(CH_HELP, "Sandbox helper", NotificationManager.IMPORTANCE_MIN).apply {
+            description = "Shown only while your phone does something for your sandbox that it cannot do itself"
+            lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
+        })
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
             override fun onStart(owner: LifecycleOwner) { foreground = true; refreshModels(false) }
             override fun onStop(owner: LifecycleOwner) { foreground = false }
@@ -209,5 +214,6 @@ class App : Application() {
         const val CH_RUN = "run"
         const val CH_DONE = "done"
         const val CH_ASK = "ask"
+        const val CH_HELP = "sandbox_help"
     }
 }

@@ -27,9 +27,7 @@ class AgentService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val app = application as App
-        if (intent?.action == ACTION_STOP) {
-            app.runner.stopAll()
-        }
+        if (intent?.action == ACTION_STOP) stopEverything(app)
         try {
             ServiceCompat.startForeground(this, NOTIF_ID, buildNotification("Aura is working", ""), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } catch (e: Exception) {
@@ -44,10 +42,11 @@ class AgentService : Service() {
             if (intent?.getBooleanExtra(EXTRA_SCHEDULED, false) == true) withContext(Dispatchers.IO) { runCatching { Scheduler.fireDue(app) } }
             var seen = app.runner.active.value.isNotEmpty()
             // a sandbox task that needs this phone for its model calls keeps the service too
-            combine(app.runner.active, app.runner.status, app.window.relayChats) { a, s, r -> Triple(a, s, r) }.collect { (active, status, relay) ->
+            combine(app.runner.active, app.runner.status, app.window.relayChats, app.window.relayNote) { a, s, r, n -> Snap(a, s, r, n) }.collect { (active, status, relay, note) ->
                 if (active.isNotEmpty() || relay.isNotEmpty()) {
                     seen = true
-                    val n = if (active.isEmpty()) buildNotification("Aura is working on your sandbox", "Your phone reaches the model for it")
+                    // only a sandbox task that needs this phone: a quiet notification that says what the phone does for it
+                    val n = if (active.isEmpty()) buildNotification("Aura is helping your sandbox", note.ifBlank { "Your phone does a step your sandbox cannot do itself" }, App.CH_HELP, progress = false)
                         else buildNotification(if (status.isBlank()) "Aura is working" else status, if (active.size > 1) "${active.size} chats running" else "")
                     getSystemService(android.app.NotificationManager::class.java).notify(NOTIF_ID, n)
                 } else {
@@ -61,15 +60,21 @@ class AgentService : Service() {
         return START_STICKY
     }
 
-    private fun buildNotification(title: String, text: String): Notification {
+    private data class Snap(val active: Set<String>, val status: String, val relay: Set<String>, val note: String)
+
+    private fun buildNotification(title: String, text: String, channel: String = App.CH_RUN, progress: Boolean = true): Notification {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val stop = PendingIntent.getService(this, 1, Intent(this, AgentService::class.java).setAction(ACTION_STOP), PendingIntent.FLAG_IMMUTABLE)
-        return NotificationCompat.Builder(this, App.CH_RUN)
+        val body = text.ifBlank { "Running in the background" }
+        return NotificationCompat.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_sparkle)
             .setContentTitle(title)
-            .setContentText(text.ifBlank { "Running in the background" })
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(if (channel == App.CH_HELP) NotificationCompat.PRIORITY_MIN else NotificationCompat.PRIORITY_LOW)
+            .setVisibility(if (channel == App.CH_HELP) NotificationCompat.VISIBILITY_SECRET else NotificationCompat.VISIBILITY_PRIVATE)
             .setOngoing(true).setOnlyAlertOnce(true).setSilent(true)
-            .setProgress(0, 0, true)
+            .apply { if (progress) setProgress(0, 0, true) }
             .setContentIntent(open)
             .addAction(0, "Stop", stop)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
@@ -93,6 +98,16 @@ class AgentService : Service() {
         const val ACTION_STOP = "com.aura.agent.STOP"
         const val EXTRA_RESUME = "resume"
         const val EXTRA_SCHEDULED = "scheduled"
+        /**
+         * The notification's Stop: the chats this phone runs stop, and so do the sandbox tasks it is helping (those are what the
+         * notification is for; a task that needs the phone cannot go on without it anyway).
+         */
+        fun stopEverything(app: App) {
+            app.runner.stopAll()
+            val helped = app.window.relayChats.value
+            if (helped.isNotEmpty()) app.background { helped.forEach { runCatching { app.window.cancel(it) } } }
+        }
+
         fun start(ctx: Context, resume: Boolean = false, scheduled: Boolean = false) {
             runCatching { ContextCompat.startForegroundService(ctx, Intent(ctx, AgentService::class.java).putExtra(EXTRA_RESUME, resume).putExtra(EXTRA_SCHEDULED, scheduled)) }
         }

@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "29"
+VERSION = "30"
 
 import base64, hashlib, hmac, json, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -902,6 +902,11 @@ RELAY_HOSTS = {}    # provider host -> since when this machine cannot reach it
 RELAY_FAILS = {}    # provider host -> (failures in a row, last failure)
 RELAY_FOR = 30 * 60
 RELAY_WAIT = 3 * 3600
+# while the phone makes the calls, this machine looks again this often and goes back to its own way out when it can
+RELAY_RECHECK = int(os.environ.get("AURA_RELAY_RECHECK") or 120)
+RELAY_CHECKED = {}  # provider host -> when this machine last tried to reach it itself
+# after the phone ran a tool for a task, it stays ready this long for the next one
+PHONE_TOOL_HOLD = 600
 _RELAY_SEQ = [0]
 
 
@@ -936,6 +941,12 @@ def _ask_phone(root, task, ask, live, late):
     ask.update({"ev": threading.Event(), "answer": None, "taken": 0})
     with AGENTS_LOCK:
         root.setdefault("asks", {})[ask["id"]] = ask
+        if ask.get("kind") == "tool":
+            root["phone_tool_at"] = time.time()
+        elif ask.get("url"):
+            hosts = root.setdefault("relay_hosts", [])
+            if _host(ask["url"]) not in hosts:
+                hosts.append(_host(ask["url"]))
     task["live"] = live
     try:
         end = time.time() + RELAY_WAIT
@@ -2474,12 +2485,53 @@ def _relay(root, task, url, payload):
     return text
 
 
+def _can_reach(url):
+    """whether this machine reaches the provider's address at all: any answer from it counts, a firewall's refusal does not"""
+    p = urlparse(url)
+    try:
+        with urllib.request.urlopen(urllib.request.Request("%s://%s/" % (p.scheme or "https", p.netloc), headers={"User-Agent": "Aura"}), timeout=8):
+            return True
+    except urllib.error.HTTPError as e:
+        try:
+            body = e.read(2048).decode("utf-8", "replace")
+        except Exception:
+            body = ""
+        return not _blocked(ProviderHTTPError(e.code, body))
+    except Exception:
+        return False
+
+
+def _reach_again(url, h):
+    """while the phone makes this provider's calls: every couple of minutes this machine looks again, and makes them itself when it can"""
+    if time.time() - RELAY_CHECKED.get(h, 0) < RELAY_RECHECK:
+        return False
+    RELAY_CHECKED[h] = time.time()
+    if not _can_reach(url):
+        return False
+    RELAY_HOSTS.pop(h, None)
+    sys.stderr.write("aura: this machine reaches %s again; it makes the model calls itself\n" % h)
+    return True
+
+
+def _needs_phone(t):
+    """whether the task needs the phone now (the app keeps itself awake, with a notification, only then): a request waiting for it,
+    a model this machine reaches only through the phone, or a tool the phone ran for it a short while ago"""
+    if t.get("done"):
+        return False
+    if _asks(t):
+        return True
+    now = time.time()
+    if any(now - RELAY_HOSTS.get(h, 0) < RELAY_FOR for h in (t.get("relay_hosts") or [])):
+        return True
+    return now - (t.get("phone_tool_at") or 0) < PHONE_TOOL_HOLD
+
+
 def _model_post(url, headers, payload, task):
     """One streamed model request: straight from this machine, or through the phone when this machine cannot reach the provider."""
     root = _root(task) if task is not None else None
     can_relay = bool(root is not None and root.get("relay"))
     h = _host(url)
-    if can_relay and time.time() - RELAY_HOSTS.get(h, 0) < RELAY_FOR:
+    if can_relay and time.time() - RELAY_HOSTS.get(h, 0) < RELAY_FOR and not _reach_again(url, h):
         return _relay(root, task, url, payload)
     try:
         out = _stream_post(url, headers, payload, 600, task, _Live(task))
@@ -2500,8 +2552,11 @@ def _model_post(url, headers, payload, task):
         RELAY_FAILS[h] = (n, time.time())
         if n < 2:
             raise
+        # a slow or busy provider also drops connections: only when its address cannot be reached at all is the phone asked
+        if _can_reach(url):
+            raise
         why = str(e)
-    RELAY_HOSTS[h] = time.time()
+    RELAY_HOSTS[h] = RELAY_CHECKED[h] = time.time()
     RELAY_FAILS.pop(h, None)
     sys.stderr.write("aura: this machine cannot reach %s (%s); the phone makes the model calls\n" % (h, why[:200]))
     return _relay(root, task, url, payload)
@@ -4489,7 +4544,7 @@ class H(BaseHTTPRequestHandler):
                     if t is None:
                         return self._send(404, {"error": "unknown task (the server may have restarted)"})
                     return self._send(200, {"events": t["events"][after:], "done": t["done"], "next": len(t["events"]),
-                                            "live": t.get("live") or "", "asks": [] if t["done"] else _asks(t), "unread": [x.get("text", "") if isinstance(x, dict) else x for x in (t.get("inbox") or [])] if t["done"] else []})
+                                            "live": t.get("live") or "", "asks": [] if t["done"] else _asks(t), "phone": _needs_phone(t), "unread": [x.get("text", "") if isinstance(x, dict) else x for x in (t.get("inbox") or [])] if t["done"] else []})
             if u.path == "/agent/screen":
                 # the live view: the browser's page now, and whether the user has it
                 with AGENTS_LOCK:

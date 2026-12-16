@@ -249,7 +249,7 @@ class SandboxWindow(private val app: App) {
         if (!online()) { if (row.content != WAITING) setStatus(row, WAITING); return false }
         val cursor = row.toolArgs?.toIntOrNull() ?: 0
         val p = try {
-            client(chatId).agentEvents(id, cursor)
+            client(chatId).agentEvents(id, cursor).also { lastRead[chatId] = Ids.now(); if (it.phone == null) needsPhone.remove(chatId) else needsPhone[chatId] = it.phone }
         } catch (e: IOException) {
             // the sandbox keeps working without the phone: only the reading is tried again (every poll, and in the background)
             val waitText = if (online()) RECONNECTING else WAITING
@@ -323,6 +323,7 @@ class SandboxWindow(private val app: App) {
             }
         }
         if (p.asks.isNotEmpty() && !p.done) relay(chatId, id, p.asks)
+        else if (p.phone == true && !p.done) follow(chatId)   // its model is reached only through this phone: be ready for the next call
         val live = LiveStatus.fromServer(p.live).ifBlank { WORKING }
         val after = setStatus(row, live, id, p.next.toString(), at = t + 1)
         if (p.done) { deliver(after, id, failedText); return true }
@@ -379,10 +380,22 @@ class SandboxWindow(private val app: App) {
     /** tests replace this: how often a followed chat is read */
     @Volatile var followMs = 2000L
 
+    /** what the phone does for the followed tasks, for the notification that keeps it awake */
+    val relayNote = MutableStateFlow("")
+
+    /** per chat: whether its sandbox task says it needs this phone now (missing = an older sandbox that does not say) */
+    private val needsPhone = ConcurrentHashMap<String, Boolean>()
+    /** per chat: when its sandbox was last read */
+    private val lastRead = ConcurrentHashMap<String, Long>()
+    /** tests replace this: how long a sandbox that cannot be read is followed before the background check takes over */
+    @Volatile var letGoMs = 120_000L
+
     private fun relay(chatId: String, task: String, asks: List<RelayAsk>) {
         for (a in asks) {
-            val key = "$task|${a.id}"
+            val key = "$chatId|$task|${a.id}"
             if (!relaying.add(key)) continue
+            relayNote.value = if (a.kind == "tool") "Your phone is doing a step your sandbox cannot reach"
+                else "Your sandbox cannot reach the AI provider, so your phone makes the model calls for it"
             app.background { try { relayOne(chatId, task, a) } finally { relaying.remove(key) } }
         }
         follow(chatId)
@@ -445,14 +458,24 @@ class SandboxWindow(private val app: App) {
         relayChats.update { it + chatId }
         AgentService.start(app)   // the phone stays awake for it in the background
         followers[chatId] = app.launch {
+            val since = Ids.now()
             try {
                 while (pending(chatId) != null) {
                     kotlinx.coroutines.delay(followMs)
                     try { poll(chatId) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) {}
+                    // the phone stays awake (with its notification) only while the sandbox needs it: once it works on its own again,
+                    // the phone lets go, and the next thing it asks brings the phone back
+                    val busy = relaying.any { it.startsWith("$chatId|") }
+                    if (needsPhone[chatId] == false && !busy) break
+                    // a sandbox that cannot be read: nothing the phone can do for it now; the background check reads it later
+                    if (!busy && Ids.now() - maxOf(lastRead[chatId] ?: 0L, since) > letGoMs) break
                 }
             } finally {
                 followers.remove(chatId)
                 relayChats.update { it - chatId }
+                if (relayChats.value.isEmpty()) relayNote.value = ""
+                // still running: the background check keeps reading it; ended: nothing is kept for it
+                runCatching { if (pending(chatId) != null) schedule() else { needsPhone.remove(chatId); lastRead.remove(chatId) } }
             }
         }
     }
