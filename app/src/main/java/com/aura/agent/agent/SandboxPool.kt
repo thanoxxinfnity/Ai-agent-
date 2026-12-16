@@ -122,8 +122,9 @@ class SandboxPool(private val app: App) {
         val title = app.db.dao().chat(chatId)?.title?.takeIf { it.isNotBlank() } ?: "this chat"
         // free ones first, so the obvious answer is at the top
         val shown = opts.sortedWith(compareBy<Option>({ !it.free }, { it.problem != null }, { it.busy }))
-        ask.value = Ask(Ids.id(), chatId, title, shown)
+        // the chat says it waits before the question shows, so it never reads "Sending..." next to the question
         onStatus(PICKING)
+        ask.value = Ask(Ids.id(), chatId, title, shown)
         app.notifyApproval(chatId, summary(shown), heading = "Which sandbox should Aura use?")
         try {
             val choice = withTimeoutOrNull(askTimeoutMs) { d.await() } ?: FREE
