@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "28"
+VERSION = "29"
 
 import base64, hashlib, hmac, json, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -771,6 +771,11 @@ def _activity(name, a):
         return "Scheduling a check"
     if name == "send_file":
         return "Sending " + (os.path.basename(str(a.get("path") or "")) or "a file")
+    if name == "generate_image":
+        return "Making a picture: " + short(a.get("prompt"), 45)
+    if name.startswith("mcp__"):
+        parts = name.split("__")
+        return "Using %s (MCP)%s" % (parts[1] if len(parts) > 1 else "an MCP server", (": " + parts[2]) if len(parts) > 2 else "")
     if name == "studio_blender":
         return "Running Blender in your 3D studio"
     if name == "studio_godot":
@@ -948,7 +953,8 @@ def _ask_phone(root, task, ask, live, late):
 def _phone_tool(task, name, a):
     """a tool the app runs itself (the 3D studio): the phone does it and gives back what the model reads"""
     ans = _ask_phone(_root(task), task, {"kind": "tool", "name": name, "args": a, "call": task.get("cur_call") or "", "url": ""},
-                     "Working in your 3D studio" if name.startswith("studio_") else "Your phone is running " + name,
+                     "Working in your 3D studio" if name.startswith("studio_") else
+                     ("Your phone is using %s (MCP)" % name.split("__")[1]) if name.startswith("mcp__") else "Your phone is running " + name,
                      "the phone did not run %s (open Aura so it can)" % name)
     if ans.get("error"):
         return "ERROR: %s" % ans["error"], True
@@ -1875,6 +1881,586 @@ def _studio_tool(task, name, a):
     return _hide(text, _task_secrets(task)), err
 
 
+# ---------- the MCP servers the user connected in the app (Settings > MCP), used from this machine ----------
+# The app sends their addresses and headers (a token stays in this task's memory and is hidden from every output); this machine
+# connects to them itself, so their tools work while the phone is offline. A server this machine cannot reach is used through the
+# phone instead (the app sends those tools too), as the 3D studio is.
+MCP_PROTOCOL = "2025-06-18"
+MCP_MAX_RESULT = 20000
+RMCP_CONNS = {}
+RMCP_LOCK = threading.Lock()
+_MCP_PLAIN_HEADERS = ("accept", "content-type", "user-agent", "accept-language", "mcp-protocol-version")
+
+
+class McpDown(Exception):
+    """this machine could not reach the server (the phone may)"""
+
+
+class McpFailed(Exception):
+    """the server answered, with an error"""
+
+
+class _McpNotStreamable(McpFailed):
+    pass
+
+
+def _mcp_clean(lst):
+    out = []
+    for s in (lst if isinstance(lst, list) else [])[:20]:
+        if not isinstance(s, dict):
+            continue
+        url, name = str(s.get("url") or "").strip(), str(s.get("name") or "").strip()[:60]
+        if not url.startswith(("http://", "https://")) or not name:
+            continue
+        h = s.get("headers") if isinstance(s.get("headers"), dict) else {}
+        headers = {str(k).strip(): str(v).strip() for k, v in h.items()
+                   if str(k).strip() and "\n" not in str(k) + str(v) and "\r" not in str(k) + str(v) and len(str(v)) < 8000}
+        out.append({"name": name, "url": url, "headers": headers})
+    return out
+
+
+def _mcp_secrets(task):
+    out = []
+    for s in _root(task).get("mcp") or []:
+        for k, v in s["headers"].items():
+            if k.lower() in _MCP_PLAIN_HEADERS or len(v) < 6:
+                continue
+            out.append(v)
+            if " " in v:
+                out.append(v.split(" ", 1)[1])
+    return out
+
+
+def _mcp_slug(s):
+    return re.sub(r"[^a-z0-9_]+", "_", s.lower()).strip("_") or "x"
+
+
+class _RemoteMcp:
+    """A small MCP client: initialize, tools/list, tools/call, over Streamable HTTP or the older SSE transport (as the app's)."""
+
+    def __init__(self, url, headers):
+        self.url, self.headers = url, headers
+        self.session, self.n, self.lock, self.sse, self.tools = None, 0, threading.Lock(), None, []
+
+    def _hdr(self, extra):
+        h = {"User-Agent": "Aura"}
+        h.update(extra)
+        h.update(self.headers)
+        return h
+
+    def _down(self, e):
+        return McpDown(str(getattr(e, "reason", e))[:200] or e.__class__.__name__)
+
+    def _refused(self, code, text):
+        t = (text or "").lower().strip()
+        if code == 403 and not t.startswith("{") and any(w in t for w in ("blocked", "not allowed", "access denied", "error code: 10")):
+            raise McpDown("a firewall between this machine and the server blocked the request")
+        raise McpFailed("the server refused access (HTTP %d): check its token or header in Settings > MCP" % code)
+
+    def _id(self):
+        with self.lock:
+            self.n += 1
+            return self.n
+
+    # ---- Streamable HTTP: each request is a POST; the answer is JSON or a short event stream
+    def _post(self, body, timeout=120):
+        h = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream", "MCP-Protocol-Version": MCP_PROTOCOL}
+        if self.session:
+            h["Mcp-Session-Id"] = self.session
+        r = urllib.request.Request(self.url, data=json.dumps(body).encode(), method="POST", headers=self._hdr(h))
+        try:
+            with urllib.request.urlopen(r, timeout=timeout) as x:
+                return x.status, x.headers, x.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            return e.code, e.headers, e.read().decode("utf-8", "replace")
+        except (urllib.error.URLError, OSError) as e:
+            raise self._down(e)
+
+    @staticmethod
+    def _reply(ctype, text, rid):
+        cands = []
+        if "event-stream" in (ctype or ""):
+            for ev in text.replace("\r\n", "\n").split("\n\n"):
+                d = "\n".join(line[5:].strip() for line in ev.split("\n") if line.startswith("data:"))
+                if d.strip():
+                    cands.append(d)
+        else:
+            cands.append(text)
+        for c in cands:
+            try:
+                el = json.loads(c)
+            except ValueError:
+                continue
+            for o in (el if isinstance(el, list) else [el]):
+                if isinstance(o, dict) and str(o.get("id")) == str(rid):
+                    return o
+        raise McpFailed("the server sent no answer for the request")
+
+    @staticmethod
+    def _result(msg):
+        if isinstance(msg.get("error"), dict):
+            raise McpFailed(str(msg["error"].get("message") or "the server returned an error"))
+        return msg.get("result") if isinstance(msg.get("result"), dict) else {}
+
+    def rpc(self, method, params=None, retried=False):
+        if self.sse is not None:
+            return self._rpc_sse(method, params, retried)
+        rid, had = self._id(), self.session is not None
+        body = {"jsonrpc": "2.0", "id": rid, "method": method}
+        if params is not None:
+            body["params"] = params
+        code, hdrs, text = self._post(body)
+        if method == "initialize" and hdrs is not None and hdrs.get("Mcp-Session-Id"):
+            self.session = hdrs.get("Mcp-Session-Id")
+        if code >= 400:
+            if code == 404 and had and not retried and method != "initialize":   # the server forgot the session: a new one, once
+                self.initialize()
+                return self.rpc(method, params, True)
+            if code in (401, 403):
+                self._refused(code, text)
+            if code in (404, 405) and method == "initialize":
+                raise _McpNotStreamable("HTTP %d" % code)
+            raise McpFailed("HTTP %d: %s" % (code, text[:300]))
+        return self._result(self._reply(hdrs.get("Content-Type") if hdrs is not None else "", text, rid))
+
+    def notify(self, method):
+        body = {"jsonrpc": "2.0", "method": method}
+        try:
+            if self.sse is not None:
+                self._sse_post(body)
+            else:
+                self._post(body, 30)
+        except Exception:
+            pass
+
+    def initialize(self):
+        self.session = None
+        self.close()
+        params = {"protocolVersion": MCP_PROTOCOL, "capabilities": {}, "clientInfo": {"name": "Aura", "version": "1.0"}}
+        if not urllib.parse.urlparse(self.url).path.rstrip("/").endswith("/sse"):
+            try:
+                self.rpc("initialize", params, True)
+                self.notify("notifications/initialized")
+                return
+            except _McpNotStreamable as e:
+                try:
+                    self._open_sse()
+                except McpFailed:
+                    raise McpFailed("this address speaks neither Streamable HTTP MCP (%s) nor the older SSE transport" % e)
+        else:
+            self._open_sse()
+        self.rpc("initialize", params, True)
+        self.notify("notifications/initialized")
+
+    # ---- the older SSE transport: GET opens an event stream that names a POST address; answers come back on the stream
+    def _open_sse(self):
+        r = urllib.request.Request(self.url, headers=self._hdr({"Accept": "text/event-stream", "Cache-Control": "no-cache"}))
+        try:
+            resp = urllib.request.urlopen(r, timeout=600)
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                self._refused(e.code, e.read().decode("utf-8", "replace"))
+            raise McpFailed("HTTP %d" % e.code)
+        except (urllib.error.URLError, OSError) as e:
+            raise self._down(e)
+        link = {"post": None, "pending": {}, "dead": None, "resp": resp, "ready": threading.Event()}
+
+        def reader():
+            ev, data = "", []
+            try:
+                while True:
+                    line = resp.readline()
+                    if not line:
+                        break
+                    line = line.decode("utf-8", "replace").rstrip("\r\n")
+                    if line == "":
+                        self._sse_dispatch(link, ev, "\n".join(data))
+                        ev, data = "", []
+                    elif line.startswith("event:"):
+                        ev = line[6:].strip()
+                    elif line.startswith("data:"):
+                        data.append(line[5:].strip())
+            except Exception as e:
+                link["dead"] = str(e)[:200] or "the stream broke"
+            finally:
+                link["dead"] = link["dead"] or "the stream ended"
+                link["ready"].set()
+                for q in list(link["pending"].values()):
+                    q["ev"].set()
+        threading.Thread(target=reader, daemon=True).start()
+        link["ready"].wait(15)
+        if not link["post"]:
+            try:
+                resp.close()
+            except Exception:
+                pass
+            raise McpFailed("the server did not announce a message address (older SSE MCP servers send an endpoint event)")
+        self.sse = link
+
+    def _sse_dispatch(self, link, ev, data):
+        if ev == "endpoint":
+            target = urllib.parse.urljoin(self.url, data.strip())
+            if urllib.parse.urlparse(target).hostname == urllib.parse.urlparse(self.url).hostname:   # only the server's own host
+                link["post"] = target
+            link["ready"].set()
+            return
+        if not data.startswith(("{", "[")):
+            return
+        try:
+            el = json.loads(data)
+        except ValueError:
+            return
+        for o in (el if isinstance(el, list) else [el]):
+            if isinstance(o, dict) and "id" in o:
+                q = link["pending"].pop(str(o["id"]), None)
+                if q is not None:
+                    q["msg"] = o
+                    q["ev"].set()
+
+    def _sse_post(self, body):
+        r = urllib.request.Request(self.sse["post"], data=json.dumps(body).encode(), method="POST", headers=self._hdr({"Content-Type": "application/json"}))
+        try:
+            with urllib.request.urlopen(r, timeout=60) as x:
+                return x.status
+        except urllib.error.HTTPError as e:
+            if e.code in (401, 403):
+                self._refused(e.code, e.read().decode("utf-8", "replace"))
+            return e.code
+        except (urllib.error.URLError, OSError) as e:
+            raise self._down(e)
+
+    def _rpc_sse(self, method, params, retried):
+        link = self.sse
+        if link["dead"] and not retried and method != "initialize":
+            self.initialize()
+            return self.rpc(method, params, True)
+        rid = self._id()
+        q = {"ev": threading.Event(), "msg": None}
+        link["pending"][str(rid)] = q
+        body = {"jsonrpc": "2.0", "id": rid, "method": method}
+        if params is not None:
+            body["params"] = params
+        code = self._sse_post(body)
+        if code >= 400:
+            link["pending"].pop(str(rid), None)
+            if code in (404, 410) and not retried and method != "initialize":
+                self.initialize()
+                return self.rpc(method, params, True)
+            raise McpFailed("HTTP %d from the server's message address" % code)
+        if not q["ev"].wait(100) or q["msg"] is None:
+            link["pending"].pop(str(rid), None)
+            raise McpFailed("the connection to the server was lost" if link["dead"] else "the server did not answer in time")
+        return self._result(q["msg"])
+
+    def close(self):
+        link, self.sse = self.sse, None
+        if link:
+            try:
+                link["resp"].close()
+            except Exception:
+                pass
+
+    def list_tools(self):
+        out, cursor = [], None
+        for _ in range(10):
+            r = self.rpc("tools/list", {"cursor": cursor} if cursor else None)
+            for t in r.get("tools") or []:
+                if isinstance(t, dict) and t.get("name"):
+                    schema = t.get("inputSchema") if isinstance(t.get("inputSchema"), dict) else {}
+                    out.append({"name": str(t["name"]), "description": str(t.get("description") or ""), "schema": schema})
+            cursor = r.get("nextCursor")
+            if not cursor:
+                break
+        return out
+
+    def call(self, tool, args):
+        r = self.rpc("tools/call", {"name": tool, "arguments": args})
+        parts = []
+        for c in r.get("content") or []:
+            if not isinstance(c, dict):
+                continue
+            k = c.get("type")
+            if k == "text":
+                parts.append(str(c.get("text") or ""))
+            elif k == "image":
+                parts.append("[image %s omitted]" % (c.get("mimeType") or ""))
+            elif k == "resource":
+                parts.append(str((c.get("resource") or {}).get("text") or "[resource]"))
+            else:
+                parts.append(json.dumps(c)[:2000])
+        text = "\n".join(parts).strip() or (json.dumps(r["structuredContent"]) if isinstance(r.get("structuredContent"), dict) else "") \
+            or "(the tool returned no text)"
+        if len(text) > MCP_MAX_RESULT:
+            text = text[:MCP_MAX_RESULT] + "\n... [cut at %d characters]" % MCP_MAX_RESULT
+        return text, bool(r.get("isError"))
+
+
+def _mcp_connect(s):
+    """a connected client for this server, kept between tasks (a new one when its address or headers change)"""
+    key = s["url"] + "|" + json.dumps(s["headers"], sort_keys=True)
+    with RMCP_LOCK:
+        c = RMCP_CONNS.get(key)
+    if c is not None and time.time() - c.at < 600:
+        return c
+    c = _RemoteMcp(s["url"], s["headers"])
+    c.initialize()
+    c.tools, c.at = c.list_tools(), time.time()
+    with RMCP_LOCK:
+        old = RMCP_CONNS.get(key)
+        RMCP_CONNS[key] = c
+    if old is not None and old is not c:
+        old.close()
+    return c
+
+
+def _mcp_setup(task):
+    """Connects the task's MCP servers (all at once, for at most 25 s) and returns their tools, named as the app names them
+    (mcp__server__tool). A server that cannot be reached from here is noted; the phone runs its tools."""
+    servers = task.get("mcp") or []
+    if not servers:
+        return []
+    task["live"] = "Connecting your MCP servers"
+    got = {}
+
+    def one(i, s):
+        try:
+            got[i] = _mcp_connect(s)
+        except Exception as e:
+            got[i] = e
+    threads = [threading.Thread(target=one, args=(i, s), daemon=True) for i, s in enumerate(servers)]
+    for t in threads:
+        t.start()
+    end = time.time() + 25
+    for t in threads:
+        t.join(max(0.0, end - time.time()))
+    names, defs, down = {}, [], {}
+    for i, s in sorted(enumerate(servers), key=lambda x: x[1]["name"]):
+        c = got.get(i)
+        if not isinstance(c, _RemoteMcp):
+            down[s["name"]] = str(c or "it did not answer in time")[:200]
+            continue
+        for t in c.tools:
+            n = ("mcp__" + _mcp_slug(s["name"])[:20] + "__" + _mcp_slug(t["name"]))[:64]
+            k = 2
+            while n in names:
+                n = n[:60] + "_" + str(k)
+                k += 1
+            names[n] = (c, t["name"], s["name"])
+            schema = t["schema"] if t["schema"].get("type") == "object" else {"type": "object", "properties": {}}
+            defs.append({"type": "function", "function": {"name": n, "description": ("[MCP server %s] %s" % (s["name"], t["description"]))[:1000],
+                                                          "parameters": schema}})
+    task["mcp_names"], task["mcp_down"] = names, down
+    return defs
+
+
+def _mcp_note(task):
+    down = task.get("mcp_down") or {}
+    if not down:
+        return ""
+    return ("\n\nThese MCP servers could not be reached from this machine: %s. Their tools (if any are listed) run through the user's "
+            "phone while it is online." % "; ".join("%s (%s)" % (k, v) for k, v in sorted(down.items())))
+
+
+def _mcp_tool(task, name, a):
+    c, tool, server = _root(task)["mcp_names"][name]
+    try:
+        text, err = c.call(tool, a)
+    except McpDown as e:
+        return ("ERROR: the MCP server %s could not be reached from this machine (%s). If this tool changes something, check whether it "
+                "took effect before calling it again." % (server, e)), True
+    except McpFailed as e:
+        return "ERROR: %s: %s" % (server, e), True
+    return _hide(text, _task_secrets(task)), err
+
+
+# ---------- pictures: the user's own image generator (Settings > Image generators) or the free Pollinations one ----------
+POLLINATIONS = os.environ.get("AURA_POLLINATIONS_URL") or "https://image.pollinations.ai"
+
+
+class ImageError(Exception):
+    pass
+
+
+def _image_clean(s):
+    if not isinstance(s, dict) or not str(s.get("base") or "").startswith(("http://", "https://")):
+        return None
+    return {"name": str(s.get("name") or "your image generator")[:60], "base": str(s["base"]).rstrip("/"),
+            "key": str(s.get("key") or "")[:4000], "model": str(s.get("model") or "")[:200]}
+
+
+FREE_LIMIT_NOTE = ("Pollinations' free limit was reached (it allows one picture every 45 seconds per network). "
+                    "Wait a minute and try again, or add your own image generator in Settings.")
+
+
+def _image_wait(e):
+    """the free limit or a rate limit: how many seconds the service asks to wait (None = not a limit)"""
+    try:
+        body = e.read(4096).decode("utf-8", "replace")
+    except Exception:
+        body = ""
+    free = e.code == 402 and ("FREE_LIMIT" in body or "free limit" in body.lower())
+    if not free and e.code != 429:
+        return None, False
+    m = re.search(r"retry after (\d+)\s*s", body, re.I)
+    try:
+        secs = int(m.group(1)) if m else int(e.headers.get("Retry-After") or 0)
+    except (TypeError, ValueError):
+        secs = 0
+    return max(1, min(secs + 1, 50)) if secs else (46 if free else 0), free
+
+
+def _image_pollinations(prompt, w, h, seed, status=None):
+    q = "width=%d&height=%d&nologo=true" % (w, h) + ("&seed=%d" % seed if seed is not None else "")
+    url = POLLINATIONS.rstrip("/") + "/prompt/" + urllib.parse.quote(prompt[:1200], safe="") + "?" + q
+    last, limited = "", False
+    for i in range(4):
+        wait = 0
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Aura)"}), timeout=120) as r:
+                ct = (r.headers.get("Content-Type") or "").lower()
+                data = r.read((15 << 20) + 1)
+            if len(data) > 15 << 20:
+                raise ImageError("The image is larger than 15 MB.")
+            if ct.startswith("image/") and data:
+                return data
+            last = "the service did not return an image (%s)" % (ct or "unknown type")
+        except urllib.error.HTTPError as e:
+            wait, free = _image_wait(e)
+            limited = limited or free
+            if wait is None and e.code != 408 and e.code < 500:
+                raise ImageError("The image service refused this request (HTTP %d). Try a shorter, simpler prompt." % e.code)
+            last = "the free limit was reached" if free else "the image service is busy (HTTP %d)" % e.code
+            wait = wait or 0
+        except (urllib.error.URLError, OSError) as e:
+            last = "network problem (%s)" % str(getattr(e, "reason", e))[:120]
+        if i < 3:
+            wait = wait or (2 << i)
+            if status and wait > 5:
+                status("Waiting %ds for the free image service (%s)" % (wait, last))
+            time.sleep(wait)
+    if limited:
+        raise ImageError(FREE_LIMIT_NOTE)
+    raise ImageError("Could not make the image with Pollinations: %s, even after 4 tries." % last)
+
+
+def _image_openai(ep, prompt, w, h):
+    url, name, with_size, last = ep["base"] + "/images/generations", ep["name"], True, ""
+    for i in range(4):
+        body = {"prompt": prompt[:4000], "n": 1, "response_format": "b64_json"}
+        if ep["model"]:
+            body["model"] = ep["model"]
+        if with_size:
+            body["size"] = "%dx%d" % (w, h)
+        hdr = {"Content-Type": "application/json"}
+        if ep["key"]:
+            hdr["Authorization"] = "Bearer " + ep["key"].strip()
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, data=json.dumps(body).encode(), headers=hdr, method="POST"), timeout=120) as r:
+                j = json.loads(r.read().decode("utf-8", "replace"))
+            item = ((j.get("data") if isinstance(j, dict) else None) or [{}])[0]
+            if item.get("b64_json"):
+                return base64.b64decode(item["b64_json"])
+            if item.get("url"):
+                with urllib.request.urlopen(urllib.request.Request(item["url"], headers={"User-Agent": "Aura"}), timeout=120) as r:
+                    return r.read((15 << 20) + 1)
+            raise ImageError("%s answered without an image." % name)
+        except urllib.error.HTTPError as e:
+            text = e.read().decode("utf-8", "replace")
+            try:
+                msg = str((json.loads(text).get("error") or {}).get("message") or text[:160])
+            except (ValueError, AttributeError):
+                msg = text[:160]
+            if e.code == 400 and with_size and re.search(r"(?i)size", msg):
+                with_size = False
+                continue
+            if e.code in (401, 403):
+                raise ImageError("%s rejected the key (%d). Check the key in Settings > Image generators." % (name, e.code))
+            if e.code == 404:
+                raise ImageError("%s has no image endpoint at %s (404). Check the address and the model name." % (name, url))
+            if e.code in (400, 422):
+                raise ImageError("%s refused this request: %s" % (name, msg))
+            if e.code != 429 and e.code < 500:
+                raise ImageError("%s answered HTTP %d: %s" % (name, e.code, msg))
+            last = "%s is busy (HTTP %d)" % (name, e.code)
+        except (urllib.error.URLError, OSError) as e:
+            last = "network problem (%s)" % str(getattr(e, "reason", e))[:120]
+        if i < 3:
+            time.sleep(2 << i)
+    raise ImageError("Could not get an image from %s: %s, even after 4 tries." % (name, last))
+
+
+def _image_kind(data):
+    if data[:8] == b"\x89PNG\r\n\x1a\n":
+        return "png"
+    if data[:3] == b"\xff\xd8\xff":
+        return "jpg"
+    if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "webp"
+    return "img"
+
+
+def _gen_image(task, a):
+    prompt = str(a.get("prompt") or "").strip()
+    if len(prompt) < 3:
+        return "ERROR: prompt required (at least a few words).", True
+
+    def size(v):
+        try:
+            return max(64, min(int(v or 1024), 2048))
+        except (TypeError, ValueError):
+            return 1024
+    w, h = size(a.get("width")), size(a.get("height"))
+    try:
+        seed = int(a["seed"]) if a.get("seed") not in (None, "") else None
+    except (TypeError, ValueError):
+        seed = None
+    ep, note, used, data = _root(task).get("image"), "", "Pollinations (free)", None
+    try:
+        if ep:
+            try:
+                data, used = _image_openai(ep, prompt, w, h), ep["name"]
+            except ImageError as e:
+                note = " (%s The free Pollinations generator made it instead.)" % e
+        if data is None:
+            data = _image_pollinations(prompt, w, h, seed, status=lambda s: task.__setitem__("live", s[:90]))
+    except ImageError as e:
+        return "ERROR: %s%s" % (e, note), True
+    kind = _image_kind(data)
+    fn = os.path.expanduser(str(a.get("filename") or "").strip())
+    if fn:
+        path = os.path.abspath(fn if os.path.isabs(fn) else os.path.join(AGENT_WORK, fn))
+    else:
+        path = os.path.join(AGENT_WORK, "images", "%s-%dx%d.png" % (re.sub(r"[^a-z0-9]+", "-", prompt.lower())[:40].strip("-") or "image", w, h))
+    want = os.path.splitext(path)[1].lower().lstrip(".")
+    if want in ("png", "jpg", "jpeg", "webp") and want.replace("jpeg", "jpg") != kind:
+        try:   # the file type asked for (an app icon wants PNG), when Pillow is here
+            import io
+            from PIL import Image
+            im, buf = Image.open(io.BytesIO(data)), io.BytesIO()
+            im.save(buf, {"jpg": "JPEG", "jpeg": "JPEG"}.get(want, want.upper()))
+            data, kind = buf.getvalue(), want.replace("jpeg", "jpg")
+        except Exception:
+            path = os.path.splitext(path)[0] + "." + kind
+            note += " It is a %s file (it could not be converted to %s here), so it was saved as %s." % (kind.upper(), want.upper(), os.path.basename(path))
+    elif not want:
+        path += "." + kind
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "wb") as f:
+        f.write(data)
+    sent, err = _send_file(task, {"path": path})
+    head = "Made a %dx%d %s image (%s) with %s, saved as %s.%s" % (w, h, kind.upper(), _human(len(data)), used, path, note)
+    return _hide(head + "\n" + sent, _task_secrets(task)), err
+
+
+IMAGE_TOOL = _fn("generate_image", "Make a picture from a text prompt (an app icon, a logo, a game sprite or background, an illustration). It is "
+                 "saved on this machine and shown in the user's chat. Uses the user's own image generator from Settings, else the free one.",
+                 {"prompt": {"type": "string", "description": "What the picture shows, in detail"},
+                  "width": {"type": "integer", "description": "64 to 2048, default 1024"},
+                  "height": {"type": "integer", "description": "64 to 2048, default 1024"},
+                  "filename": {"type": "string", "description": "Where to save it, e.g. ~/aura-work/myapp/icon.png (default ~/aura-work/images/)"},
+                  "seed": {"type": "integer", "description": "The same seed and prompt give the same picture"}}, ["prompt"])
+
+
 def _relay(root, task, url, payload):
     a = _ask_phone(root, task, {"kind": "model", "url": url, "body": payload}, "Thinking (your phone reaches the model for this machine)",
                    "this machine cannot reach the model's provider, and the phone did not make the call for it "
@@ -2132,6 +2718,10 @@ def _task_secrets(task):
     out += [v for v in (task.get("keys") or {}).values() if "\n" not in v[:200]]
     out += _store_secrets(task)
     out += _studio_secrets(task)
+    out += _mcp_secrets(task)
+    img = _root(task).get("image") or {}
+    if len(img.get("key") or "") >= 6:
+        out.append(img["key"].strip())
     out += _env_secrets(_base_env())
     if AURA_PASS:
         out.append(AURA_PASS)
@@ -2559,7 +3149,11 @@ BROWSER_TOOLS = [
 ]
 
 def _task_tools(task):
-    tools = list(AGENT_TOOLS) + BG_TOOLS + CHAT_TOOLS + TASK_TOOLS + BROWSER_TOOLS + list(task.get("phone_tools") or [])
+    # the MCP servers' tools this machine reached itself; the phone keeps only the ones it could not
+    mcp = _mcp_setup(task)
+    mine = {d["function"]["name"] for d in mcp}
+    phone = [t for t in (task.get("phone_tools") or []) if t["function"].get("name") not in mine]
+    tools = list(AGENT_TOOLS) + BG_TOOLS + CHAT_TOOLS + TASK_TOOLS + BROWSER_TOOLS + [IMAGE_TOOL] + mcp + phone
     if _gh_token(task):
         tools += GH_TOOLS
     if task.get("skills"):
@@ -3251,6 +3845,10 @@ def _agent_tool(name, args_json, task):
             a = {}
         if name in STUDIO_NAMES and _root(task).get("studio"):
             return _studio_tool(task, name, a)
+        if name.startswith("mcp__") and name in (_root(task).get("mcp_names") or {}):
+            return _mcp_tool(task, name, a)
+        if name == "generate_image":
+            return _gen_image(task, a)
         if name in _phone_tool_names(task):
             return _phone_tool(task, name, a)
         web = _browser_tool(name, a, task)
@@ -3513,6 +4111,7 @@ def _agent_run(tid):
     finished = False
     try:
         task["tools"] = _task_tools(task)
+        system += _mcp_note(task)
         while True:
             finished = False
             for step in range(AGENT_MAX_STEPS):
@@ -3665,6 +4264,10 @@ def _agent_run(tid):
             task["skills"] = None
             task["tools"] = None
             task["team"] = None
+            task["studio"] = None
+            task["mcp"] = None
+            task["mcp_names"] = None
+            task["image"] = None
             task["done"] = True
             task["live"] = ""
             task["finished_at"] = time.time()
@@ -3694,8 +4297,8 @@ def _agent_start(data):
                        "keys": keys, "key_info": info, "team": _team_clean(data.get("team")), "relay": bool(data.get("relay")), "asks": {},
                        "store": _store_clean(data.get("store")), "todo": _tasks_clean(data.get("tasks")),
                        "phone_tools": [t for t in (data.get("phone_tools") or []) if isinstance(t, dict) and isinstance(t.get("function"), dict)
-                                       and str(t["function"].get("name") or "").startswith("studio_")][:12],
-                       "studio": _studio_clean_cfg(data.get("studio"))}
+                                       and str(t["function"].get("name") or "").startswith(("studio_", "mcp__"))][:200],
+                       "studio": _studio_clean_cfg(data.get("studio")), "mcp": _mcp_clean(data.get("mcp")), "image": _image_clean(data.get("image"))}
     threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()
     return tid
 

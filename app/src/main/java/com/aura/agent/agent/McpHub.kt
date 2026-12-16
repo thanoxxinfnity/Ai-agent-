@@ -145,10 +145,31 @@ class McpHub(private val extras: Extras) {
     fun toolInfo(id: String): List<Pair<String, String>> = conns[id]?.tools?.map { it.name to it.description }.orEmpty()
 
     /** Tool definitions for every connected server. */
-    fun defs(): List<ToolDef> = names.map { (n, p) ->
+    fun defs(): List<ToolDef> = defsOf(names)
+
+    private fun defsOf(m: Map<String, Pair<Conn, McpTool>>): List<ToolDef> = m.map { (n, p) ->
         val (c, t) = p
         val schema = if ((t.schema["type"] as? JsonPrimitive)?.contentOrNull == "object") t.schema else buildJsonObject { put("type", "object"); putJsonObject("properties") { } }
         ToolDef(n, "[MCP server ${c.server.name}] ${t.description}".take(1000), schema)
+    }
+
+    /**
+     * The servers a sandbox task uses itself (Settings > MCP, the ones switched on): their address and headers go with the task, so the
+     * sandbox calls them without the phone. The cloud browser stays on the phone: the sandbox has a browser of its own.
+     */
+    fun forSandbox(): List<McpServer> = extras.mcpServers.value.filter { it.enabled }
+
+    /** the same servers' tools as this phone knows them: the sandbox gives the phone only those it cannot reach itself */
+    fun sandboxDefs(): List<ToolDef> = defsOf(names.filterValues { it.first.server.id != CLOUD_BROWSER })
+
+    /** A tool the sandbox could not reach: run here for that task (the user started it, so it needs no approval of its own). */
+    suspend fun runFor(name: String, args: JsonObject): Pair<String, Boolean> {
+        if (names[name] == null) ensureConnected()
+        val (conn, tool) = names[name] ?: return "ERROR: the MCP tool $name is not connected on the phone either. The user can check it in Settings > MCP." to true
+        return try {
+            val text = conn.client.call(tool.name, args)
+            text to text.startsWith("ERROR:")
+        } catch (e: McpException) { "ERROR: ${e.message}" to true }
     }
 
     fun owns(name: String) = name.startsWith("mcp__")

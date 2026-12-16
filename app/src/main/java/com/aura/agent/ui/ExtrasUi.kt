@@ -158,7 +158,7 @@ fun McpScreen(vm: MainVM) {
         }
         LazyColumn(Modifier.weight(1f).testTag("mcp-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
             item {
-                Text("MCP servers give Aura extra tools (search, docs, databases, your own services). Tokens you enter stay on this phone, encrypted, and are never put in a repository.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp, start = 2.dp))
+                Text("MCP servers give Aura extra tools (search, docs, databases, your own services). Tokens you enter are kept encrypted on this phone and never put in a repository. With \"Run tasks on the sandbox\" on, a task gives them to your sandbox for its run only, so it uses these servers itself while your phone is offline.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp, start = 2.dp))
             }
             items(servers, key = { it.id }) { s ->
                 val st = status[s.id]
@@ -980,7 +980,7 @@ private fun ImageDialog(existing: com.aura.agent.data.ImageEndpoint?, onDismiss:
                 Field("Address (up to /v1, without /images/generations)", url, { url = it; err = "" }, placeholder = "https://api.openai.com/v1", mono = true, tag = "image-url")
                 Field(if (existing == null) "Key (if it needs one)" else "Key (leave empty to keep the saved one)", key, { key = it }, secret = true, mono = true, tag = "image-key")
                 Field("Model", model, { model = it }, placeholder = "gpt-image-1, dall-e-3 or imagen-3.0-generate-002", mono = true, tag = "image-model")
-                Text("Gemini: use https://generativelanguage.googleapis.com/v1beta/openai with an imagen model. The key stays on this phone and is only sent to this address.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+                Text("Gemini: use https://generativelanguage.googleapis.com/v1beta/openai with an imagen model. The key is kept on this phone and sent only to this address (and, with \"Run tasks on the sandbox\" on, to your sandbox for a task's run, so it makes pictures itself).", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
                 if (err.isNotBlank()) Text(err, color = A.danger, fontSize = 13.sp)
             }
         },

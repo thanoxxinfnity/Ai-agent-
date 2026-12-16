@@ -144,6 +144,29 @@ class ImageToolTest {
         assertTrue(c.content, c.isError && c.content.contains("did not return an image"))
     }
 
+    private fun freeLimit(secs: Int) = MockResponse().setResponseCode(402).setHeader("Content-Type", "application/json")
+        .setBody("{\"status\":402,\"success\":false,\"error\":{\"code\":\"FREE_LIMIT\",\"message\":\"Free limit reached: 1 image every 45 seconds per network. Retry after ${secs}s, or get unlimited images with a key\"}}")
+
+    @Test fun the_free_limit_is_waited_out_then_the_picture_is_made() {
+        val (m, app) = env()
+        queue += freeLimit(4); queue += ok()
+        m.script += m.tool("generate_image", """{"prompt":"a fox in the snow"}""")
+        m.script += m.text("done")
+        val c = Env.run(app).tools.single()
+        assertTrue(c.content, !c.isError); assertEquals("asked again after the wait it gave", 2, imgRequests(m).size)
+    }
+
+    @Test fun a_free_limit_that_does_not_lift_says_what_to_do() {
+        val (m, app) = env()
+        repeat(6) { queue += freeLimit(2) }
+        m.script += m.tool("generate_image", """{"prompt":"a fox in the snow"}""")
+        m.script += m.text("sorry")
+        val c = Env.run(app).tools.single()
+        assertTrue(c.content, c.isError && c.content.contains("free limit was reached") && c.content.contains("add your own image generator in Settings"))
+        assertFalse("not the advice for a refused prompt", c.content.contains("shorter, simpler prompt"))
+        assertEquals(4, imgRequests(m).size)
+    }
+
     @Test fun a_refused_request_is_not_retried() {
         val (m, app) = env()
         queue += MockResponse().setResponseCode(400)

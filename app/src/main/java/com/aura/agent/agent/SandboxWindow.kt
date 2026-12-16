@@ -178,10 +178,20 @@ class SandboxWindow(private val app: App) {
             // a sandbox that cannot reach the model's provider (a host that lets only a few sites through) gives its model calls to this
             // phone, which makes them with the user's key and hands the answers back
             put("relay", true)
-            // the 3D studio's tools: the sandbox drives the studio itself (its address and login go with the task); only when the
-            // sandbox cannot reach the studio does it ask this phone to run them
-            app.studio.defs().takeIf { it.isNotEmpty() }?.let { put("phone_tools", StudioHub.forWindow(it)) }
+            // the sandbox drives everything itself: the 3D studio (its address and login), the user's MCP servers (address and headers)
+            // and the image generator go with the task. Only a studio or an MCP server the sandbox cannot reach is run by this phone.
             app.studio.forSandbox(sb)?.let { put("studio", it) }
+            val mcp = app.mcp.forSandbox()
+            if (mcp.isNotEmpty()) {
+                putJsonArray("mcp") {
+                    for (m in mcp) add(buildJsonObject { put("name", m.name); put("url", m.url); putJsonObject("headers") { m.headers.forEach { (k, v) -> put(k, v) } } })
+                }
+                try { app.mcp.ensureConnected(waitMs = 4000) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+            }
+            (app.studio.defs() + (if (mcp.isNotEmpty()) app.mcp.sandboxDefs() else emptyList())).takeIf { it.isNotEmpty() }?.let { put("phone_tools", StudioHub.forWindow(it)) }
+            app.extras.activeImage()?.let { ep ->
+                putJsonObject("image") { put("name", ep.name); put("base", ep.baseUrl); put("key", ep.key); put("model", ep.model) }
+            }
             // the sandbox is the user's own machine: with GitHub connected, git push and the build tools work there too.
             // The token stays in that task's memory only and is hidden from every output.
             if (ghToken.isNotBlank()) putJsonObject("github") { put("token", ghToken); put("user", app.store.githubUser.value) }
@@ -409,11 +419,14 @@ class SandboxWindow(private val app: App) {
         }
     }
 
-    /** a tool the sandbox task asked this phone to run (the 3D studio's); a file it makes goes on that step's card in the chat */
+    /** a tool the sandbox task asked this phone to run (a 3D studio or MCP server it cannot reach); a file goes on that step's card */
     private suspend fun toolFor(chatId: String, c: CloudClient, task: String, a: RelayAsk) {
         val files = ArrayList<com.aura.agent.data.Attachment>()
-        val (text, err) = if (a.name in StudioHub.NAMES) app.studio.run(a.name, a.args ?: JsonObject(emptyMap())) { files += it }
-            else "ERROR: this app cannot run ${a.name}" to true
+        val (text, err) = when {
+            a.name in StudioHub.NAMES -> app.studio.run(a.name, a.args ?: JsonObject(emptyMap())) { files += it }
+            app.mcp.owns(a.name) -> app.mcp.runFor(a.name, a.args ?: JsonObject(emptyMap()))
+            else -> "ERROR: this app cannot run ${a.name}" to true
+        }
         if (files.isNotEmpty()) {
             val step = dao.messagesOnce(chatId).lastOrNull { it.role == "tool" && a.call.isNotBlank() && it.toolCallId == a.call }
             if (step != null) dao.upsertMessage(step.copy(attachments = com.aura.agent.data.Attachments.toJson(com.aura.agent.data.Attachments.parse(step.attachments) + files)))
