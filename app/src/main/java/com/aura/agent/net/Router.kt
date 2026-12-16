@@ -143,7 +143,7 @@ object LlmRouter {
         if (!auto) cands[0].let { (p, m) -> ModelGuard.reason(p, m)?.let { throw LlmError(ModelGuard.warning(p, m, it), 400) } }
         // a chosen backup provider: the same switching as Auto mode, but only between the primary and its backup
         if (!auto) store.fallbackFor(cands[0].first)?.let { cands = cands + it }
-        if (!auto && cands.size == 1) return Llm.stream(cands[0].first, cands[0].second, system, msgs, tools, onText, 3, hooks.onWait, effort, hooks.onUsage, { Quota.tokens(cands[0].first, it.prompt + it.completion); hooks.onTokens(cands[0].first, cands[0].second, it) }, think, hooks.onThinking, hooks.onThinkSig, hooks.terminal)
+        if (!auto && cands.size == 1) return Llm.stream(cands[0].first, cands[0].second, ModelIdentity.swap(system, cands[0].first.name, cands[0].second), msgs, tools, onText, 3, hooks.onWait, effort, hooks.onUsage, { Quota.tokens(cands[0].first, it.prompt + it.completion); hooks.onTokens(cands[0].first, cands[0].second, it) }, think, hooks.onThinking, hooks.onThinkSig, hooks.terminal)
 
         val ready = cands.filter { Cooldowns.remaining(Cooldowns.key(it.first, it.second)) == 0L }
         val cooling = cands.filter { Cooldowns.remaining(Cooldowns.key(it.first, it.second)) > 0 }.sortedBy { Cooldowns.remaining(Cooldowns.key(it.first, it.second)) }
@@ -157,7 +157,8 @@ object LlmRouter {
             if (rem > 0) for (left in (rem / 1000).toInt().coerceIn(1, 60) downTo 1) { hooks.onWait(left); delay(1000) }
             if (i > 0) hooks.onSwitch("Switched to ${c.second} (${c.first.name}) because ${queue[i - 1].second} $why.")
             try {
-                val r = Llm.stream(c.first, c.second, system, msgs, tools, { emitted = true; onText(it) }, if (i == queue.lastIndex) 3 else 0, hooks.onWait, effort, hooks.onUsage, { Quota.tokens(c.first, it.prompt + it.completion); hooks.onTokens(c.first, c.second, it) }, think, hooks.onThinking, hooks.onThinkSig, hooks.terminal)
+                // the model is told its own name, also when Auto mode picked it or it took over from a provider that failed
+                val r = Llm.stream(c.first, c.second, ModelIdentity.swap(system, c.first.name, c.second), msgs, tools, { emitted = true; onText(it) }, if (i == queue.lastIndex) 3 else 0, hooks.onWait, effort, hooks.onUsage, { Quota.tokens(c.first, it.prompt + it.completion); hooks.onTokens(c.first, c.second, it) }, think, hooks.onThinking, hooks.onThinkSig, hooks.terminal)
                 Cooldowns.succeeded(key)
                 return r
             } catch (e: LlmError) {

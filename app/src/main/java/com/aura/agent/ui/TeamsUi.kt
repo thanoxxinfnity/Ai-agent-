@@ -77,7 +77,7 @@ fun TeamSheet(vm: MainVM, onDismiss: () -> Unit) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.88f).padding(horizontal = 16.dp).testTag("team-sheet")) {
             val e = editing
             if (e != null) {
-                TeamEditor(vm, e, isNew, onBack = { editing = null }, onSaved = { t ->
+                TeamEditor(vm, e, isNew, teams, onBack = { editing = null }, onSaved = { t ->
                     vm.extras.saveTeam(t)
                     if (isNew) vm.extras.setActiveTeam(t.id)
                     editing = null
@@ -93,7 +93,7 @@ fun TeamSheet(vm: MainVM, onDismiss: () -> Unit) {
                 }
                 item(key = "auto") {
                     val auto = remember(providers) { Teams.autoTeam(vm.store) }
-                    TeamChoice(R.drawable.ic_sparkle, "Auto team", "The AI forms its own team from your strongest models and leads it. It may add a specialist when a task needs one.", active == Teams.AUTO, "team-auto",
+                    TeamChoice(R.drawable.ic_sparkle, "Auto team", "The AI forms its own team from your strongest models, picks the best model for each part of the work and leads it. Name a model in the chat and it uses that one.", active == Teams.AUTO, "team-auto",
                         members = listOf("Lead" to "the chat's model") + auto.members.map { it.name to Teams.modelLabel(it, vm.store) }) { vm.extras.setActiveTeam(Teams.AUTO); onDismiss() }
                 }
                 item(key = "mine-h") {
@@ -160,13 +160,18 @@ private fun memberModel(m: TeamMember, vm: MainVM): String {
  * the lead decides which members the work needs and what each one does.
  */
 @Composable
-private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, onBack: () -> Unit, onSaved: (AiTeam) -> Unit, onDelete: () -> Unit) {
+private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, teams: List<AiTeam>, onBack: () -> Unit, onSaved: (AiTeam) -> Unit, onDelete: () -> Unit) {
     var draft by remember(start.id) { mutableStateOf(start) }
     var picking by remember { mutableStateOf(false) }
     var pickingLead by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    // the member being renamed and the name typed so far
+    var renaming by remember { mutableStateOf<String?>(null) }
+    var newName by remember { mutableStateOf("") }
     val nameLen = draft.name.trim().length
-    val ok = nameLen in 1..Teams.NAME_MAX && draft.members.isNotEmpty()
+    // every team has a name of its own; an empty name is only pointed out once something was typed
+    val nameIssue = Teams.nameProblem(draft.name, draft.id, teams)
+    val ok = nameIssue == null && draft.members.isNotEmpty() && renaming == null
     if (picking) {
         MemberPicker(vm, draft.members, onBack = { picking = false }) { picks ->
             draft = draft.copy(members = draft.members + Teams.membersFrom(picks, draft.members)); picking = false
@@ -190,6 +195,7 @@ private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, on
                 Field("Team name", draft.name, { draft = draft.copy(name = it.take(Teams.NAME_MAX)) }, placeholder = "My team", tag = "team-name")
                 Text("${draft.name.length}/${Teams.NAME_MAX}" + if (nameLen == 0) " · 1 to ${Teams.NAME_MAX} characters" else "",
                     color = A.dim, fontSize = 11.sp, modifier = Modifier.align(Alignment.End).padding(top = 4.dp, end = 4.dp).testTag("team-name-count"))
+                if (nameIssue != null && nameLen > 0) Text(nameIssue, color = A.danger, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp, start = 4.dp).testTag("team-name-taken"))
             }
         }
         // who leads: the chat's model unless the user picks one; it plans and hands out the work in every chat
@@ -216,7 +222,7 @@ private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, on
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.bubble).padding(12.dp).testTag("team-how"), verticalAlignment = Alignment.Top) {
                 AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 16.dp)
                 Spacer(Modifier.width(10.dp))
-                Text("In every chat the lead decides which members the work needs and what each one does, and leaves out the rest. Nothing about that is saved to the team: a new chat starts fresh.",
+                Text("In every chat the lead decides which members the work needs and what each one does, and leaves out the rest. Nothing about that is saved to the team: a new chat starts fresh. Tap a member to rename it.",
                     color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
             }
         }
@@ -235,12 +241,29 @@ private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, on
                     Text("${i + 1}", color = A.text, fontSize = 13.sp, fontWeight = FontWeight.Medium)
                 }
                 Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(m.name, color = A.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("member-name-$i"))
-                    val model = memberModel(m, vm)
-                    if (model.isNotBlank()) Text(model, color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (renaming == m.id) {
+                    // a new name for this member: its own among the members, 1 to 35 characters
+                    val issue = Teams.memberNameProblem(newName, m.id, draft.members)
+                    Column(Modifier.weight(1f)) {
+                        BasicTextField(newName, { newName = it.take(Teams.NAME_MAX) }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 14.sp),
+                            cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(A.surface)
+                                .padding(horizontal = 8.dp, vertical = 6.dp).testTag("member-rename-field"))
+                        Text(issue ?: Teams.modelLabel(m, vm.store).let { Teams.shortName(it) }, color = if (issue != null) A.danger else A.dim, fontSize = 11.sp,
+                            maxLines = 2, modifier = Modifier.padding(top = 2.dp).testTag("member-rename-note"))
+                    }
+                    IconBtn(R.drawable.ic_check, {
+                        if (issue == null) { draft = draft.copy(members = draft.members.map { if (it.id == m.id) it.copy(name = newName.trim()) else it }); renaming = null }
+                    }, tint = if (issue == null) A.accent else A.border, size = 36.dp, modifier = Modifier.testTag("member-rename-save"))
+                    IconBtn(R.drawable.ic_close, { renaming = null }, tint = A.dim, size = 36.dp, modifier = Modifier.testTag("member-rename-cancel"))
+                } else {
+                    Column(Modifier.weight(1f).clickable { renaming = m.id; newName = m.name }) {
+                        Text(m.name, color = A.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("member-name-$i"))
+                        val model = memberModel(m, vm)
+                        if (model.isNotBlank()) Text(model, color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    IconBtn(R.drawable.ic_edit, { renaming = m.id; newName = m.name }, tint = A.dim, size = 36.dp, modifier = Modifier.testTag("member-rename-$i"))
+                    IconBtn(R.drawable.ic_close, { draft = draft.copy(members = draft.members.filterNot { it.id == m.id }) }, tint = A.dim, size = 36.dp, modifier = Modifier.testTag("member-remove-$i"))
                 }
-                IconBtn(R.drawable.ic_close, { draft = draft.copy(members = draft.members.filterNot { it.id == m.id }) }, tint = A.dim, size = 36.dp, modifier = Modifier.testTag("member-remove-$i"))
             }
         }
         item(key = "add") {

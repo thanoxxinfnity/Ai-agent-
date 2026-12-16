@@ -52,8 +52,14 @@ object Teams {
     const val WRITER_TIMEOUT_MS = 480_000L
     const val TOOL = "team_assign"
 
-    /** One piece of work for one member: the role the lead gives it for this task, and whether it may change things (the user's own teams). */
-    class Assignment(val member: String, val task: String, val role: String = "", val canChange: Boolean = false)
+    /**
+     * One piece of work for one member: the role the lead gives it for this task, whether it may change things (the user's own teams),
+     * and in the Auto team the model it runs on for this task (empty = the member's usual one).
+     */
+    class Assignment(val member: String, val task: String, val role: String = "", val canChange: Boolean = false, val model: String = "")
+
+    /** how many of the user's models the Auto team's lead is shown to choose from */
+    const val MODEL_CHOICES = 15
 
     /** The team in use, or null while the AI works alone. A team the user emptied counts as no team. */
     fun active(app: App): AiTeam? = resolve(app.extras.activeTeam.value, app.extras.teams.value, app.store)
@@ -95,6 +101,29 @@ object Teams {
         ))
     }
 
+    private fun squash(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+
+    /**
+     * One of the user's usable models by the name the lead (or the user) gave: the exact id, its short name, or the same letters and
+     * digits ("GPT 6.3 Ultra" is gpt-6.3-ultra); else the strongest model whose name holds it. Null when nothing matches.
+     */
+    fun findModel(store: Store, name: String): Pair<Provider, String>? {
+        val want = name.trim().removeSuffix(")").substringBefore(" (").trim()
+        if (want.isBlank()) return null
+        val r = ranked(store)
+        r.firstOrNull { it.second.equals(want, true) }?.let { return it }
+        r.firstOrNull { shortName(it.second).equals(want, true) }?.let { return it }
+        val w = squash(want)
+        if (w.isEmpty()) return null
+        r.firstOrNull { squash(shortName(it.second)) == w }?.let { return it }
+        return r.firstOrNull { squash(it.second).contains(w) }
+    }
+
+    /** The models the Auto team's lead may put members on, strongest first, as the lead sees them. */
+    fun modelChoices(store: Store): String = ranked(store).take(MODEL_CHOICES).joinToString("\n") { (p, m) ->
+        "- ${shortName(m)} (${p.name}" + (if (m in p.free) ", free" else "") + ")"
+    }
+
     /** The model a member runs on: its own while that is still usable, else null (the lead's model). */
     fun modelOf(m: TeamMember, store: Store): Pair<Provider, String>? {
         if (m.providerId.isBlank() || m.model.isBlank()) return null
@@ -103,6 +132,29 @@ object Teams {
     }
 
     fun modelLabel(m: TeamMember, store: Store): String = modelOf(m, store)?.second ?: "the lead's model"
+
+    /** Why [name] can't be a team's name: empty, too long, or already another team's (or the Auto team's); null when it can. */
+    fun nameProblem(name: String, id: String, teams: List<AiTeam>): String? {
+        val n = name.trim()
+        return when {
+            n.isEmpty() -> "Give the team a name (1 to $NAME_MAX characters)."
+            n.length > NAME_MAX -> "A team name can have up to $NAME_MAX characters."
+            n.equals("Auto team", true) || n.equals("Auto", true) -> "\"$n\" is the name of the built-in team. Pick another name."
+            teams.any { it.id != id && it.name.trim().equals(n, true) } -> "You already have a team named \"$n\". Pick another name."
+            else -> null
+        }
+    }
+
+    /** Why [name] can't be this member's name: empty, too long, or another member's; null when it can. */
+    fun memberNameProblem(name: String, id: String, members: List<TeamMember>): String? {
+        val n = name.trim()
+        return when {
+            n.isEmpty() -> "Give the member a name."
+            n.length > NAME_MAX -> "A member name can have up to $NAME_MAX characters."
+            members.any { it.id != id && it.name.trim().equals(n, true) } -> "Another member is already called \"$n\"."
+            else -> null
+        }
+    }
 
     /** A model's own short name, without the provider's path: "accounts/x/models/glm-4p6" is "glm-4p6". */
     fun shortName(model: String): String = model.trim().trimEnd('/').substringAfterLast('/').ifBlank { model.trim() }
@@ -184,7 +236,14 @@ object Teams {
         append("the repository or folder, the file paths and what to report back. Everyone on the team knows the whole roster. ")
         append("Check what members report before you rely on it, have important changes checked by another member when the work is big, ")
         append("and give the user one final answer that says briefly who did what. If $TOOL fails, do that part yourself.")
-        if (team.id == AUTO) append(" This is the Auto team, formed from the strongest models available: you may also add a specialist for one task by giving a new member name and a role in the assignment; a specialist reads and researches only.")
+        if (team.id == AUTO) {
+            append(" This is the Auto team, formed from the strongest models available: you may also add a specialist for one task by giving a new member name and a role in the assignment; a specialist reads and researches only.")
+            append("\n\nYou choose the models in the Auto team. For each assignment you may put the member on any of the user's models below by naming it in \"model\": ")
+            append("the strongest for building, debugging and hard reasoning, a quick one for simple look-ups. When the user asks for a model for a member or for ")
+            append("the work (\"use GPT for the Builder\"), use exactly that model and say so. Without \"model\" a member keeps the model listed beside it. ")
+            append("Your own model (the lead's) is the one the user picked for the chat or the team; you cannot change it, but you can give the hard part to a member on a stronger model.\n")
+            append("THE USER'S MODELS (strongest first):\n").append(modelChoices(store))
+        }
     }
 
     /**
@@ -226,6 +285,7 @@ object Teams {
                             putJsonObject("task") { put("type", "string"); put("description", "Everything the member needs: goal, repository or folder, files, what to report") }
                             putJsonObject("role") { put("type", "string"); put("description", "The member's role for this task (you decide the roles); in the Auto team, only for a new specialist") }
                             putJsonObject("can_change") { put("type", "boolean"); put("description", "true only when this member must edit files or run commands for its part (they take turns); else it reads and researches. Not used in the Auto team") }
+                            putJsonObject("model") { put("type", "string"); put("description", "Auto team only: the model this member runs on for this task, a name from THE USER'S MODELS (the one the user asked for, if they named one). Leave out to keep the member's model") }
                         }
                         putJsonArray("required") { add("member"); add("task") }
                     }
@@ -243,7 +303,7 @@ object Teams {
         val o = e as? JsonObject ?: return@mapNotNull null
         fun s(k: String) = (o[k] as? JsonPrimitive)?.contentOrNull.orEmpty().trim()
         if (s("member").isBlank() || s("task").isBlank()) null
-        else Assignment(s("member"), s("task"), s("role"), (o["can_change"] as? JsonPrimitive)?.booleanOrNull == true)
+        else Assignment(s("member"), s("task"), s("role"), (o["can_change"] as? JsonPrimitive)?.booleanOrNull == true, s("model"))
     }
 
     /** The member an assignment names; in the Auto team a new name becomes a read-only specialist on the next strongest model. */
@@ -305,6 +365,11 @@ object Teams {
         }
         if (team.id == AUTO) {
             put("auto", true)
+            putJsonArray("models") {
+                for ((p, m) in ranked(store).take(MODEL_CHOICES)) Llm.windowSpec(p, m)?.let { spec ->
+                    add(buildJsonObject { put("name", shortName(m)); put("id", m); put("spec", spec) })
+                }
+            }
             // the lead may add a specialist for one task: the sandbox fills in the name and the role
             put("specialist", memberPrompt(team, TeamMember("", "{name}", "{role}", "A specialist the lead added for one task."), store, repo, writes = false) + note)
         }
@@ -321,10 +386,19 @@ class TeamWork(private val app: App) {
     suspend fun run(team: AiTeam, list: List<Teams.Assignment>, parent: ToolCtx): String = coroutineScope {
         val todo = list.take(Teams.MAX_ASSIGNMENTS)
         val extra = ArrayList<TeamMember>()
-        val members = todo.map { Teams.memberFor(team, it, app.store, extra) }
+        // in the Auto team the lead may put a member on another of the user's models for this task
+        val missing = HashMap<Int, String>()
+        val members = todo.mapIndexed { i, a ->
+            val m = Teams.memberFor(team, a, app.store, extra)
+            if (m == null || team.id != Teams.AUTO || a.model.isBlank()) m
+            else Teams.findModel(app.store, a.model)?.let { (p, model) -> m.copy(providerId = p.id, model = model) } ?: m.also { missing[i] = a.model }
+        }
         // in the user's own teams a member works in the role the lead gave for this task, and changes things only when the lead says so
         fun given(i: Int) = members[i]?.takeIf { Teams.leadDecides(team) }?.let { todo[i].role }.orEmpty()
-        val who = todo.mapIndexed { i, a -> members[i]?.let { m -> m.name + (given(i).takeIf { it.isNotBlank() }?.let { " as ${it.take(60)}" } ?: "") + " (" + Teams.modelLabel(m, app.store) + ")" } ?: a.member }
+        val who = todo.mapIndexed { i, a ->
+            members[i]?.let { m -> m.name + (given(i).takeIf { it.isNotBlank() }?.let { " as ${it.take(60)}" } ?: "") + " (" + Teams.modelLabel(m, app.store) +
+                (missing[i]?.let { "; no model named \"${it.take(40)}\", so it kept its own" } ?: "") + ")" } ?: a.member
+        }
         val gate = Semaphore(maxParallel)
         val writer = Mutex()
         val results = todo.mapIndexed { i, a ->

@@ -1,6 +1,7 @@
 # AI teams on the sandbox, end to end against a fake model: the lead hands work to an Auto team (a Builder on its own model that
 # writes a file, a Reviewer whose own model refuses so the lead's model takes over and who cannot write, and a specialist the lead
-# adds by name). Prints one JSON line. Usage: python3 window_team_check.py <dir with exec_server.py>
+# adds by name and puts on another of the user's models; a model name the team does not have is reported).
+# Prints one JSON line. Usage: python3 window_team_check.py <dir with exec_server.py>
 import json, os, socket, subprocess, sys, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -8,7 +9,7 @@ def free_port():
     s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close(); return p
 
 PORT = free_port()
-seen = {"lead_tools": [], "reviewer_tools": [], "paths": [], "builder_models": [], "busy_hits": 0, "specialist_system": "", "helper_system": ""}
+seen = {"lead_tools": [], "reviewer_tools": [], "paths": [], "builder_models": [], "busy_hits": 0, "specialist_system": "", "specialist_path": "", "helper_system": ""}
 lock = threading.Lock()
 
 class H(BaseHTTPRequestHandler):
@@ -51,14 +52,14 @@ class H(BaseHTTPRequestHandler):
             with lock: seen["helper_system"] = system
             send({"content": "Helper report: tested hello.txt"}, "stop"); return done()
         if system.startswith("You are Security expert"):
-            with lock: seen["specialist_system"] = system[:300]
+            with lock: seen["specialist_system"] = system[:300]; seen["specialist_path"] = self.path; seen["specialist_model"] = b["model"]
             send({"content": "Specialist report: no holes found"}, "stop"); return done()
         with lock: seen["lead_tools"] = names
         if not tools_done:
             call("team_assign", {"assignments": [
                 {"member": "Builder", "task": "write hello.txt in the work folder"},
-                {"member": "Reviewer", "task": "check hello.txt"},
-                {"member": "Security expert", "role": "security reviewer", "task": "look for security holes"},
+                {"member": "Reviewer", "task": "check hello.txt", "model": "Imaginary 9"},
+                {"member": "Security expert", "role": "security reviewer", "task": "look for security holes", "model": "BIG MODEL"},
                 {"member": "Nobody", "task": "this member does not exist"},
                 {"member": "Helper", "role": "Tester", "task": "test hello.txt"},
                 {"member": "Maker", "role": "Coder", "task": "write maker.txt", "can_change": True},
@@ -76,6 +77,9 @@ def call(method, path, body=None):
     with urllib.request.urlopen(r, timeout=30) as x: return json.loads(x.read())
 roster = "- Builder: writes code [model: big-model; can change files and run commands]\n- Reviewer: checks work [model: other-model; reads and researches only]"
 team = {"name": "Auto team", "auto": True,
+        # the user's models the lead may put a member on (the Auto team only)
+        "models": [{"name": "big-model", "id": "accounts/x/models/big-model",
+                    "spec": {"url": "http://127.0.0.1:%d/member/v1/chat/completions" % PORT, "model": "accounts/x/models/big-model", "headers": {"Authorization": "Bearer sk-MEMBERKEY123456"}}}],
         "specialist": "You are {name}, a member of the AI team \"Auto team\". Your role: {role}. The whole team:\n" + roster,
         "members": [
             {"name": "Builder", "role": "Developer", "can_change": True, "model": "big-model", "system": "You are Builder, a member of the AI team. The whole team:\n" + roster,

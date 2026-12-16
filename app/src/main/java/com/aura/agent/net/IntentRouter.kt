@@ -29,7 +29,7 @@ object IntentRouter {
     // matched against whole parts of the id ("gemini-2.5-pro" has "pro", not "mini" from "gemini")
     private val strong = mapOf(
         "opus" to 10, "fable" to 10, "o3" to 9, "o1" to 8, "r1" to 8, "reasoning" to 8, "reasoner" to 8, "thinking" to 8, "405b" to 8, "480b" to 8, "235b" to 7, "sonnet" to 8,
-        "pro" to 7, "k2" to 7, "v3" to 6, "70b" to 6, "72b" to 6, "large" to 6, "coder" to 6, "max" to 5, "qwen3" to 5,
+        "ultra" to 9, "pro" to 7, "k2" to 7, "v3" to 6, "70b" to 6, "72b" to 6, "large" to 6, "coder" to 6, "max" to 5, "qwen3" to 5,
     )
     private val fast = mapOf("nano" to 9, "lite" to 8, "flash" to 7, "haiku" to 7, "mini" to 7, "small" to 7, "instant" to 8, "tiny" to 9, "8b" to 7, "7b" to 7, "3b" to 8, "1b" to 9, "turbo" to 4)
 

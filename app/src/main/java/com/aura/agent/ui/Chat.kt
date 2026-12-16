@@ -209,8 +209,10 @@ fun ChatHost(vm: MainVM) {
     // keyed on the store values so the chip updates as soon as a provider or model changes
     val current = remember(providers, activeProvider, activeModel) { vm.store.current() }
     val hasModel = remember(providers, activeProvider, activeModel, auto) { current != null || (auto && vm.store.candidates().isNotEmpty()) }
+    // a team with its own lead model answers on that model, so the chip names it
+    val teamLead = remember(providers, activeTeam, myTeams) { com.aura.agent.agent.Teams.leadOf(com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store), vm.store) }
     // only the model's own name: no provider, no "org/" path before it
-    val modelLabel = if (auto) "Auto" else current?.second?.let { shortModelName(it) } ?: "Choose model"
+    val modelLabel = teamLead?.second?.let { shortModelName(it) } ?: if (auto) "Auto" else current?.second?.let { shortModelName(it) } ?: "Choose model"
 
     BackHandler0(drawer.isOpen) { scope.launch { drawer.close() } }
 

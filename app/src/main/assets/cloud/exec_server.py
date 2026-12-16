@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "30"
+VERSION = "31"
 
 import base64, hashlib, hmac, json, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -3186,7 +3186,9 @@ TEAM_TOOL = _fn("team_assign", "Hand parts of the work to members of your AI tea
                     "task": {"type": "string", "description": "Everything the member needs: goal, folder, files, what to report"},
                     "role": {"type": "string", "description": "The member's role for this task (you decide the roles); in the Auto team, only for a new specialist"},
                     "can_change": {"type": "boolean", "description": "true only when this member must edit files or run commands for its part (they take turns); "
-                                   "else it reads and researches. Not used in the Auto team"}}, "required": ["member", "task"]}}},
+                                   "else it reads and researches. Not used in the Auto team"},
+                    "model": {"type": "string", "description": "Auto team only: the model this member runs on for this task, a name from THE USER'S MODELS "
+                              "(the one the user asked for, if they named one). Leave out to keep the member's model"}}, "required": ["member", "task"]}}},
                 ["assignments"])
 
 SKILL_TOOL = _fn("use_skill", "Load the full instructions of one of the skills listed in the system prompt.", {"name": {"type": "string"}}, ["name"])
@@ -3343,8 +3345,42 @@ def _team_clean(t):
                     "system": str(m["system"])[:12000], "spec": spec, "model": str(m.get("model") or "")[:80], "flex": bool(m.get("flex"))})
     if not out:
         return None
+    models = []   # the Auto team: the user's models the lead may put a member on, strongest first
+    for x in (t.get("models") or [])[:20]:
+        spec = x.get("spec") if isinstance(x, dict) and isinstance(x.get("spec"), dict) else None
+        if spec and str(spec.get("url", "")).startswith(("http://", "https://")) and spec.get("model") and str(x.get("name") or "").strip():
+            models.append({"name": str(x["name"]).strip()[:80], "id": str(x.get("id") or x["name"])[:200], "spec": spec})
     return {"name": str(t.get("name") or "Team")[:40], "members": out, "auto": bool(t.get("auto")),
-            "specialist": str(t.get("specialist") or "")[:12000]}
+            "specialist": str(t.get("specialist") or "")[:12000], "models": models}
+
+
+def _squash(s):
+    return "".join(ch for ch in str(s).lower() if ch.isalnum())
+
+
+def _team_model(team, name):
+    """One of the models the Auto team may use, by the name the lead gave: the exact name or id, the same letters and digits
+    ("GPT 6.3 Ultra" is gpt-6.3-ultra), else the strongest one whose name holds it."""
+    want = str(name or "").strip()
+    if want.endswith(")") and " (" in want:
+        want = want[:want.index(" (")].strip()
+    models = team.get("models") or []
+    if not want or not models:
+        return None
+    low = want.lower()
+    for m in models:
+        if m["name"].lower() == low or m["id"].lower() == low:
+            return m
+    w = _squash(want)
+    if not w:
+        return None
+    for m in models:
+        if _squash(m["name"]) == w:
+            return m
+    for m in models:
+        if w in _squash(m["id"]):
+            return m
+    return None
 
 
 def _team_member(team, name, role, extra):
@@ -3428,6 +3464,17 @@ def _team_assign(task, a):
     todo = items[:TEAM_MAX]
     extra = []
     members = [_team_member(team, str(x["member"]).strip(), str(x.get("role") or "").strip(), extra) for x in todo]
+    missing = {}
+    if team.get("auto"):   # the lead may put a member on another of the user's models for this task
+        for i, x in enumerate(todo):
+            want = str(x.get("model") or "").strip()
+            if not members[i] or not want:
+                continue
+            pick = _team_model(team, want)
+            if pick:
+                members[i] = dict(members[i], spec=pick["spec"], model=pick["name"])
+            else:
+                missing[i] = want
     results = [None] * len(todo)
     gate = threading.Semaphore(TEAM_PARALLEL)
     writer = threading.Lock()
@@ -3469,7 +3516,8 @@ def _team_assign(task, a):
          (", %d not started (the limit is %d per call)" % (len(items) - len(todo), TEAM_MAX) if len(items) > len(todo) else "") + "."]
     for i, x in enumerate(todo):
         m = members[i]
-        who = ("%s%s (%s)" % (m["name"], (" as " + given(i)[:60]) if given(i) else "", m.get("model") or "the lead's model")) if m else str(x["member"])
+        who = ("%s%s (%s%s)" % (m["name"], (" as " + given(i)[:60]) if given(i) else "", m.get("model") or "the lead's model",
+                                 ("; no model named \"%s\", so it kept its own" % missing[i][:40]) if i in missing else "")) if m else str(x["member"])
         ok, text = results[i] or (False, "(no answer)")
         b.append("\n### %s: %s%s\n%s" % (who, " ".join(str(x["task"]).split())[:80], "" if ok else " (failed)", text.strip()))
     failed = [members[i]["name"] if members[i] else str(todo[i]["member"]) for i in range(len(todo)) if not (results[i] and results[i][0])]

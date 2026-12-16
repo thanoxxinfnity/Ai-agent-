@@ -151,7 +151,12 @@ class Extras(ctx: Context) {
      * (1 to 35 characters) and its members on their models: no roles are kept. A member left without a name is called "Member 2" and so on.
      */
     @Synchronized fun saveTeam(t: AiTeam) {
-        val clean = tidy(t)
+        // a team's name is its own: a second "Coders" becomes "Coders (2)" (the editor says so before it gets here)
+        val others = _teams.value.filter { it.id != t.id }.map { it.name.trim().lowercase() }.toSet() + setOf("auto team", "auto")
+        val first = tidy(t)
+        var name = first.name; var n = 2
+        while (name.lowercase() in others) name = first.name.take(com.aura.agent.agent.Teams.NAME_MAX - 4).trim() + " (${n++})"
+        val clean = first.copy(name = name)
         _teams.value = if (_teams.value.any { it.id == t.id }) _teams.value.map { if (it.id == t.id) clean else it } else (_teams.value + clean).takeLast(20)
         saveTeams()
     }
