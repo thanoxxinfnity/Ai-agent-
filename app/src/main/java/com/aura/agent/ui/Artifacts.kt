@@ -130,11 +130,12 @@ private fun CodeView(code: String, lang: String) {
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun ArtifactWebView(body: String, svg: Boolean) {
-    val html = if (svg) "<!DOCTYPE html><html><body style=\"margin:0;display:flex;justify-content:center;background:#fff\">$body</body></html>" else body
+internal fun ArtifactWebView(body: String, svg: Boolean, tag: String = "artifact-preview") {
+    val html = if (svg) "<!DOCTYPE html><html><head><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><style>svg{max-width:100%;height:auto}</style></head>" +
+        "<body style=\"margin:0;display:flex;justify-content:center;background:#fff\">$body</body></html>" else body
     var view by remember { mutableStateOf<WebView?>(null) }
     AndroidView(
-        modifier = Modifier.fillMaxSize().testTag("artifact-preview"),
+        modifier = Modifier.fillMaxSize().testTag(tag),
         factory = { ctx ->
             WebView(ctx).apply {
                 settings.javaScriptEnabled = true

@@ -133,7 +133,7 @@ object ToolsFiles {
         val kind = Previewable.kind(dest.name, mime, bytes.copyOf(minOf(bytes.size, 8192)))
         ctx.produced += Attachment(dest.name, mime, dest.length(), dest.absolutePath, if (kind == "image") "image" else "file")
         return "Gave the user ${dest.name} (${Attachments0.human(dest.length())}) in the chat. " +
-            (if (kind != null) "They can preview it ($kind), download it or share it." else "It cannot be previewed in the app, but they can download or share it.")
+            (if (kind != null) "They can preview it ($kind), download it or share it." else "It cannot be previewed in the app, but they can download or share it, or open it with another app.")
     }
 
     /** a file on the sandbox or codespace goes straight to the app's folder, without holding it all in memory (an APK can be large) */

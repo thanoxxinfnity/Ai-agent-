@@ -553,6 +553,9 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
 
     fun pinRepo(full: String) { viewModelScope.launch(Dispatchers.IO) { memoryRepo.pinRepo(full) } }
 
+    /** the file in another app the user picks; the result is shown in the preview when it fails */
+    fun openWith(f: java.io.File): String = com.aura.agent.agent.AndroidActions.openWith(a, f)
+
     fun shareFile(att: Attachment) {
         if (att.remoteOnly) { shareLink(att); return }
         val f = java.io.File(att.path)
@@ -613,6 +616,8 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     /** text to put in the message box, for example "Edit report.md: " */
     val prefill = MutableStateFlow<String?>(null)
     fun openPreview(att: Attachment) {
+        // a kept-elsewhere file the app cannot show is not downloaded just to say so
+        if (att.remoteOnly && com.aura.agent.data.Previewable.kind(att.name, att.mime) == null) { previewEdit.value = false; previewFile.value = att; return }
         if (att.remoteOnly) { viewModelScope.launch { fetchRemote(att)?.let { previewEdit.value = false; previewFile.value = it } }; return }
         previewEdit.value = false; previewFile.value = att
     }

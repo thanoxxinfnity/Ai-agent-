@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>3D preview</title>
+<style>
+  :root { --bg: #1a1a1a; --fg: #e8e6e3; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: var(--bg); color: var(--fg); font: 13px/1.4 system-ui, sans-serif; }
+  canvas { display: block; touch-action: none; }
+  #info { position: fixed; top: 10px; left: 12px; right: 12px; opacity: .75; font-size: 12px; pointer-events: none; }
+  .msg { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; text-align: center; padding: 32px; pointer-events: none; opacity: .8; }
+  .msg:empty { display: none; }
+  .msg.error { opacity: 1; }
+  #bar { position: fixed; left: 0; right: 0; bottom: 12px; display: flex; gap: 8px; justify-content: center; flex-wrap: wrap; padding: 0 12px; }
+  #bar button { background: color-mix(in srgb, var(--fg) 12%, transparent); color: var(--fg); border: 1px solid color-mix(in srgb, var(--fg) 25%, transparent);
+    border-radius: 999px; padding: 7px 13px; font: inherit; }
+  #bar button.on { background: color-mix(in srgb, var(--fg) 30%, transparent); }
+  #hint { position: fixed; top: 30px; left: 12px; right: 12px; font-size: 11px; opacity: .5; pointer-events: none; transition: opacity .4s; }
+</style>
+</head>
+<body>
+<div id="info"></div>
+<div id="msg" class="msg">Loading the model…</div>
+<div id="hint">Drag to turn · pinch to zoom · two fingers to move · double-tap to reset</div>
+<div id="bar" style="display:none">
+  <button id="reset">Reset view</button>
+  <button id="spin">Spin</button>
+  <button id="wire">Wireframe</button>
+  <button id="grid" class="on">Grid</button>
+  <button id="anim" style="display:none">Animation</button>
+</div>
+<script src="viewer.js"></script>
+</body>
+</html>

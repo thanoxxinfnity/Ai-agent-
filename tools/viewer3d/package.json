@@ -1,0 +1,11 @@
+{
+  "name": "aura-viewer3d",
+  "private": true,
+  "description": "The 3D model viewer Aura shows files in (three.js, bundled into app/src/main/assets/viewer3d)",
+  "license": "MIT",
+  "scripts": { "build": "sh build.sh" },
+  "devDependencies": {
+    "esbuild": "0.24.0",
+    "three": "0.170.0"
+  }
+}

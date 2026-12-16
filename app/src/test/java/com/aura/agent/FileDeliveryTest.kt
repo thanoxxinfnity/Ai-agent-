@@ -13,26 +13,64 @@ import java.io.File
 import java.util.Base64
 
 class PreviewableTest {
-    private fun k(name: String, mime: String = "application/octet-stream", sample: ByteArray = ByteArray(0)) = Previewable.kind(name, mime, sample)
+    private fun k(name: String, mime: String = "application/octet-stream", sample: ByteArray = ByteArray(0), sdk: Int = 34) = Previewable.kind(name, mime, sample, sdk)
 
     @Test fun supported_types_are_previewed() {
-        assertEquals("image", k("a.png", "image/png")); assertEquals("image", k("b.JPG", "image/jpeg")); assertEquals("image", k("c.webp", "image/webp")); assertEquals("image", k("d.gif"))
+        assertEquals("image", k("a.png", "image/png")); assertEquals("image", k("b.JPG", "image/jpeg")); assertEquals("image", k("c.webp", "image/webp")); assertEquals("image", k("d.gif")); assertEquals("image", k("fav.ico"))
         assertEquals("pdf", k("r.pdf", "application/pdf")); assertEquals("pdf", k("x.PDF"))
-        assertEquals("video", k("clip.mp4", "video/mp4")); assertEquals("video", k("a.WEBM")); assertEquals("video", k("b.3gp")); assertEquals("audio", k("song.mp3", "audio/mpeg")); assertEquals("audio", k("v.m4a")); assertEquals("audio", k("x.wav")); assertEquals("audio", k("n.opus"))
+        assertEquals("video", k("clip.mp4", "video/mp4")); assertEquals("video", k("a.WEBM")); assertEquals("video", k("b.3gp")); assertEquals("video", k("phone.mov"))
+        assertEquals("audio", k("song.mp3", "audio/mpeg")); assertEquals("audio", k("v.m4a")); assertEquals("audio", k("x.wav")); assertEquals("audio", k("n.opus")); assertEquals("audio", k("tune.mid"))
         assertEquals("markdown", k("README.md", "text/markdown")); assertEquals("markdown", k("notes.markdown"))
-        for (n in listOf("a.txt", "Main.kt", "app.py", "data.json", "t.csv", "page.html", "style.css", "build.gradle", "conf.yaml", "x.log", "icon.svg", "Dockerfile", "Makefile", "run.sh", ".gitignore")) assertEquals(n, "text", k(n))
+        for (n in listOf("a.txt", "Main.kt", "app.py", "data.json", "t.csv", "style.css", "build.gradle", "conf.yaml", "x.log", "Dockerfile", "Makefile", "run.sh", ".gitignore",
+            "player.gd", "level.tscn", "theme.tres", "water.gdshader", "cube.mtl", "light.glsl", "schema.graphql")) assertEquals(n, "text", k(n))
         assertEquals("text", k("data", "application/json")); assertEquals("text", k("notes", "text/plain"))
+        assertEquals("html", k("page.html")); assertEquals("html", k("x", "text/html")); assertEquals("svg", k("icon.svg")); assertEquals("svg", k("x", "image/svg+xml"))
     }
 
-    @Test fun unsupported_types_are_not_previewed() {
-        for (n in listOf("app.apk", "bundle.zip", "doc.docx", "sheet.xlsx", "slides.pptx", "lib.so", "photo.heic", "a.tar.gz", "tool.jar", "x.aab", "blob.bin")) assertNull(n, k(n))
-        assertNull(k("pic.heic", "image/heic")); assertNull(k("doc.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
+    @Test fun three_d_models_archives_apps_office_files_and_fonts_are_previewed() {
+        for (n in listOf("ship.glb", "scene.gltf", "avatar.vrm", "chair.obj", "part.stl", "rig.fbx", "scan.ply", "room.dae", "print.3mf", "old.3ds", "toy.usdz", "world.wrl", "voxels.vox", "points.pcd", "cloud.xyz", "layer.gcode"))
+            assertEquals(n, "model", k(n))
+        assertEquals("model", k("x", "model/gltf-binary"))
+        assertEquals("apk", k("app.apk", "application/vnd.android.package-archive"))
+        for (n in listOf("bundle.zip", "tool.jar", "x.aab", "a.tar.gz", "b.tgz", "c.tar", "book.epub", "comic.cbz")) assertEquals(n, "archive", k(n))
+        for (n in listOf("doc.docx", "sheet.xlsx", "slides.pptx", "a.odt", "b.ods", "c.odp")) assertEquals(n, "document", k(n))
+        assertEquals("document", k("doc.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"))
+        assertEquals("font", k("Inter.ttf")); assertEquals("font", k("x.otf")); assertEquals("font", k("x", "font/ttf"))
+    }
+
+    @Test fun phone_pictures_are_previewed_where_android_reads_them() {
+        assertEquals("image", k("photo.heic", sdk = 34)); assertEquals("image", k("pic", "image/heic", sdk = 28)); assertNull(k("photo.heic", sdk = 26))
+        assertEquals("image", k("new.avif", sdk = 31)); assertNull(k("new.avif", sdk = 30))
+    }
+
+    @Test fun a_ts_file_is_typescript_unless_its_bytes_say_video() {
+        assertEquals("text", k("app.ts", "video/mp2t", "export const a = 1\n".toByteArray()))
+        assertEquals("text", k("app.ts"))
+        assertEquals("video", k("clip.ts", "video/mp2t", ByteArray(188) { if (it == 0) 0x47 else 0 }))
+    }
+
+    @Test fun unsupported_types_are_not_previewed_and_say_what_to_do() {
+        for (n in listOf("lib.so", "blob.bin", "a.rar", "b.7z", "c.gz", "scene.blend", "art.psd", "setup.exe", "disk.iso")) assertNull(n, k(n))
+        assertTrue(Previewable.hint("scene.blend").contains("GLB")); assertTrue(Previewable.hint("a.rar").contains("unpack")); assertTrue(Previewable.hint("setup.exe").contains("computer"))
+        assertTrue(Previewable.hint("thing.weird").contains("another app"))
+    }
+
+    @Test fun every_file_gets_a_plain_label() {
+        assertEquals("3D model (glTF)", Previewable.label("ship.glb")); assertEquals("3D model (FBX)", Previewable.label("rig.fbx")); assertEquals("Blender file", Previewable.label("a.blend"))
+        assertEquals("Android app (APK)", Previewable.label("app.apk")); assertEquals("RAR archive", Previewable.label("a.rar")); assertEquals("TAR.GZ archive", Previewable.label("a.tar.gz"))
+        assertEquals("Word document (DOCX)", Previewable.label("doc.docx")); assertEquals("Spreadsheet (XLSX)", Previewable.label("s.xlsx")); assertEquals("Video (MP4)", Previewable.label("c.mp4", "video/mp4"))
+        assertEquals("Markdown", Previewable.label("n.md")); assertEquals("WEIRD file", Previewable.label("thing.weird"))
+    }
+
+    @Test fun only_text_like_kinds_are_edited() {
+        for (e in listOf("text", "markdown", "html", "svg")) assertTrue(e, Previewable.editable(e))
+        for (e in listOf("model", "image", "pdf", "archive", "apk", "document", "font", null)) assertFalse("$e", Previewable.editable(e))
     }
 
     @Test fun an_unknown_extension_is_decided_by_its_content() {
         assertEquals("text", k("notes", sample = "just words\nand more".toByteArray())); assertNull(k("notes", sample = byteArrayOf(1, 0, 2, 3)))
         assertEquals("text", k("hindi", sample = "नमस्ते दुनिया".toByteArray()))
-        assertNull(k("something.weird", sample = "words".toByteArray()))
+        assertEquals("text", k("something.weird", sample = "words".toByteArray())); assertNull(k("something.weird"))
     }
 }
 
@@ -56,9 +94,13 @@ class SendFileToolTest {
     @Test fun binary_files_of_any_type_are_given_without_a_preview() {
         val c = ctx()
         val bytes = byteArrayOf(80, 75, 3, 4, 0, 1, 2, 3)
-        val out = run("""{"name":"app-debug.apk","content_base64":"${Base64.getEncoder().encodeToString(bytes)}"}""", c)
-        assertTrue(out, out.contains("cannot be previewed") && out.contains("download or share"))
-        val a = c.produced.single(); assertEquals("application/vnd.android.package-archive", a.mime); assertArrayEquals(bytes, File(a.path).readBytes())
+        val out = run("""{"name":"photos.rar","content_base64":"${Base64.getEncoder().encodeToString(bytes)}"}""", c)
+        assertTrue(out, out.contains("cannot be previewed") && out.contains("download or share") && out.contains("another app"))
+        assertArrayEquals(bytes, File(c.produced.single().path).readBytes())
+        // an APK is shown as the app and what is inside it
+        val c2 = ctx()
+        val apk = run("""{"name":"app-debug.apk","content_base64":"${Base64.getEncoder().encodeToString(bytes)}"}""", c2)
+        assertTrue(apk, apk.contains("preview it (apk)")); assertEquals("application/vnd.android.package-archive", c2.produced.single().mime)
     }
 
     @Test fun images_are_marked_as_images_and_names_stay_unique_and_safe() {
@@ -130,7 +172,7 @@ class FileCardUiTest : UiBase() {
         assertTrue(text("Download"))
         rule.onNodeWithTag("file-save").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle()   // closes the menu
         rule.onNodeWithTag("file-preview").performClick(); rule.waitForIdle()
-        assertTrue("dialog", text("preview: text")); assertTrue("content", text("println"))
+        assertTrue("dialog", text("KT file")); assertTrue("content", text("println"))
         rule.onNodeWithTag("file-preview-close").performClick(); rule.waitForIdle()
         assertTrue("closed", rule.onAllNodesWithTag("file-preview-dialog").fetchSemanticsNodes().isEmpty())
         // json is pretty printed
@@ -140,14 +182,16 @@ class FileCardUiTest : UiBase() {
         // markdown is rendered
         seed("t3", file("notes.md", "# Big heading\n\nSome words".toByteArray()), "text/markdown", "file")
         rule.onNodeWithTag("file-preview").performClick(); rule.waitForIdle()
-        assertTrue("md dialog", text("preview: markdown")); assertTrue("md body", text("Some words")); rule.onNodeWithTag("file-preview-close").performClick(); rule.waitForIdle()
+        assertTrue("md dialog", text("Markdown")); assertTrue("md body", text("Some words")); rule.onNodeWithTag("file-preview-close").performClick(); rule.waitForIdle()
         // long text is cut with a note
         seed("t4", file("big.log", ("x".repeat(79) + "\n").repeat(Previewable.MAX_TEXT / 80 + 100).toByteArray()), "text/plain", "file")
         rule.onNodeWithTag("file-preview").performClick(); rule.waitForIdle()
         assertTrue(text("Preview cut at")); rule.onNodeWithTag("file-preview-close").performClick(); rule.waitForIdle()
-        // an apk cannot be previewed but can be downloaded and shared
+        // a damaged apk still opens the preview, which says plainly that it can't be shown and why
         seed("t5", file("app.apk", byteArrayOf(80, 75, 3, 4, 1, 2)), "application/vnd.android.package-archive", "file")
-        assertTrue(text("app.apk")); assertTrue("no preview button for an unsupported type", rule.onAllNodesWithTag("file-preview").fetchSemanticsNodes().isEmpty())
+        assertTrue(text("app.apk")); rule.onNodeWithTag("file-preview").performClick(); rule.waitForIdle()
+        assertTrue("the panel", text("This file can't be previewed")); assertTrue("what it is", text("Android app (APK)")); assertTrue("why", text("could not be read"))
+        rule.onNodeWithTag("file-open-with").assertExists(); rule.onNodeWithTag("file-preview-close").performClick(); rule.waitForIdle()
         rule.onNodeWithTag("file-menu").assertExists()
         rule.onNodeWithTag("file-menu").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle()
         rule.onNodeWithTag("file-save").assertExists(); rule.onNodeWithTag("file-share").assertExists()
@@ -208,9 +252,9 @@ class FileMediaUiTest : UiBase() {
         }
         fun tap(tag: String) { rule.onNodeWithTag(tag).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle() }
         seed("v1", "clip.mp4", "video/mp4", ByteArray(64) { it.toByte() })
-        tap("file-preview"); assertTrue(text("preview: video")); rule.onNodeWithTag("file-preview-video").assertExists(); tap("file-preview-close")
+        tap("file-preview"); assertTrue(text("Video (MP4)")); rule.onNodeWithTag("file-preview-video").assertExists(); tap("file-preview-close")
         seed("a1", "tune.mp3", "audio/mpeg", ByteArray(64) { 1 })
-        tap("file-preview"); assertTrue(text("preview: audio")); assertTrue("an unreadable audio file is explained instead of crashing", text("could not be played") || rule.onAllNodesWithTag("audio-toggle").fetchSemanticsNodes().isNotEmpty())
+        tap("file-preview"); assertTrue(text("Audio (MP3)")); assertTrue("an unreadable audio file is explained instead of crashing", text("could not be played") || rule.onAllNodesWithTag("audio-toggle").fetchSemanticsNodes().isNotEmpty())
         tap("file-preview-close")
         // video and audio cannot be edited
         tap("file-menu"); assertTrue(rule.onAllNodesWithTag("file-edit").fetchSemanticsNodes().isEmpty())

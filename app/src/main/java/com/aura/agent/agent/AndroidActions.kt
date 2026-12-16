@@ -41,6 +41,9 @@ object AndroidActions {
         "png" to "image/png", "jpg" to "image/jpeg", "jpeg" to "image/jpeg", "webp" to "image/webp", "gif" to "image/gif", "svg" to "image/svg+xml",
         "pdf" to "application/pdf", "apk" to "application/vnd.android.package-archive", "zip" to "application/zip", "json" to "application/json",
         "txt" to "text/plain", "md" to "text/markdown", "html" to "text/html", "csv" to "text/csv", "mp4" to "video/mp4", "mp3" to "audio/mpeg", "webm" to "video/webm", "3gp" to "video/3gpp", "mkv" to "video/x-matroska", "m4a" to "audio/mp4", "wav" to "audio/wav", "ogg" to "audio/ogg", "flac" to "audio/flac", "opus" to "audio/ogg", "aac" to "audio/aac",
+        "glb" to "model/gltf-binary", "gltf" to "model/gltf+json", "obj" to "model/obj", "stl" to "model/stl", "3mf" to "model/3mf", "usdz" to "model/vnd.usdz+zip",
+        "docx" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document", "xlsx" to "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "pptx" to "application/vnd.openxmlformats-officedocument.presentationml.presentation", "epub" to "application/epub+zip", "ttf" to "font/ttf", "otf" to "font/otf",
     )
 
     fun mimeOf(f: File): String {
@@ -68,6 +71,17 @@ object AndroidActions {
         val chooser = Intent.createChooser(send, "Share ${f.name}").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         chooser.clipData = android.content.ClipData.newRawUri(f.name, uri)
         return "Share sheet for ${f.name}: " + launch(app, chooser, "Share ${f.name}", "Tap to choose an app")
+    }
+
+    /** Opens the file in another app the user picks (a 3D viewer, an office app, a file manager...). Unknown types offer every app that opens files. */
+    fun openWith(app: App, f: File): String {
+        if (!isAllowed(app, f)) return "ERROR: that file cannot be opened."
+        val uri: Uri = FileProvider.getUriForFile(app, "${app.packageName}.files", f)
+        val type = mimeOf(f).takeIf { it != "application/octet-stream" } ?: "*/*"
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, type).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        val chooser = Intent.createChooser(view, "Open ${f.name} with").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        chooser.clipData = android.content.ClipData.newRawUri(f.name, uri)
+        return "Open ${f.name}: " + launch(app, chooser, "Open ${f.name}", "Tap to choose an app")
     }
 
     fun openUrl(app: App, url: String): String {

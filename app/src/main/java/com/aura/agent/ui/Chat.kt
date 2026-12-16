@@ -193,7 +193,7 @@ fun ChatHost(vm: MainVM) {
     val attachMsg by vm.attachMsg.collectAsState()
     val previewing by vm.previewFile.collectAsState()
     val previewEdit by vm.previewEdit.collectAsState()
-    previewing?.let { p -> FilePreviewDialog(p, startEdit = previewEdit, onDownload = { vm.saveFileToPhone(p) }, onShare = { vm.shareFile(p) }, onAsk = { vm.askAboutFile(p) }, onDismiss = { vm.closePreview() }, onEdited = { vm.onPreviewEdited(it) }) }
+    previewing?.let { p -> FilePreviewDialog(p, startEdit = previewEdit, onDownload = { vm.saveFileToPhone(p) }, onShare = { vm.shareFile(p) }, onAsk = { vm.askAboutFile(p) }, onDismiss = { vm.closePreview() }, onEdited = { vm.onPreviewEdited(it) }, onOpenWith = { vm.openWith(it) }) }
     val pendingRepo by vm.pendingRepo.collectAsState()
     val pendingExtra by vm.pendingExtra.collectAsState()
     val pinnedRepo by vm.store.pinnedRepo.collectAsState()
@@ -1353,11 +1353,9 @@ internal fun FileCard(f: Attachment, onShare: (Attachment) -> Unit, onSave: (Att
     }
     if (f.url != null) Text(com.aura.agent.agent.FileStores.keptIn(f), color = A.dim.copy(alpha = 0.8f), fontSize = 11.sp, lineHeight = 15.sp, maxLines = 2,
         overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp, start = 22.dp).testTag("file-where"))
-    val canPreview = remember(f.path, f.url) {
-        if (remote) f.ref != "page" && com.aura.agent.data.Previewable.kind(f.name, f.mime) != null
-        else com.aura.agent.data.Previewable.kind(f.name, f.mime, runCatching { java.io.File(f.path).inputStream().use { ins -> ByteArray(4096).let { b -> b.copyOf(maxOf(ins.read(b), 0)) } } }.getOrDefault(ByteArray(0))) != null
-    }
-    val canEdit = remember(f.path) { !remote && com.aura.agent.data.Previewable.kind(f.name, f.mime).let { it == "text" || it == "markdown" } && f.size <= com.aura.agent.data.Previewable.MAX_TEXT }
+    // every file opens in the preview; one the app can't show says so there, with what to do instead. A published page has its link.
+    val canPreview = !(remote && f.ref == "page")
+    val canEdit = remember(f.path) { !remote && com.aura.agent.data.Previewable.editable(com.aura.agent.data.Previewable.kind(f.name, f.mime)) && f.size <= com.aura.agent.data.Previewable.MAX_TEXT }
     val busy = links?.fetching?.value != null && links.fetching.value == f.url
     var fileMenu by remember(f.path, f.url) { mutableStateOf(false) }
     Row(Modifier.padding(top = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
