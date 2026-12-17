@@ -630,6 +630,10 @@ class Extras(ctx: Context) {
     /** keep listening through pauses until the mic is tapped again (default on); off = stop at the first pause */
     val dictationContinuous: StateFlow<Boolean> = _dContinuous.asStateFlow()
     fun setDictationContinuous(on: Boolean) { _dContinuous.value = on; prefs.edit().putBoolean("dictationContinuous", on).apply() }
+    private val _dSymbols = MutableStateFlow(prefs.getBoolean("dictationSymbols", true))
+    /** a symbol said by name ("plus", "comma", "at the rate", "new line") is typed as the symbol (default on); off = the words stay words */
+    val dictationSymbols: StateFlow<Boolean> = _dSymbols.asStateFlow()
+    fun setDictationSymbols(on: Boolean) { _dSymbols.value = on; prefs.edit().putBoolean("dictationSymbols", on).apply() }
 
     // ---- where files from the sandbox are kept (Settings > Files Aura sends); keys stay here, encrypted ----
     private val _fileStore = MutableStateFlow(runCatching { AppJson.decodeFromString<FileStoreConfig>(prefs.getString("fileStore", null) ?: "{}") }.getOrDefault(FileStoreConfig()).let { if (it.kind in FileStoreConfig.KINDS) it else it.copy(kind = "phone") })

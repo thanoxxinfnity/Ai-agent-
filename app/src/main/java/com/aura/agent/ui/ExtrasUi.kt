@@ -638,6 +638,7 @@ fun DictationSection(vm: MainVM) {
     val engine by vm.extras.dictationEngine.collectAsState()
     val lang by vm.extras.dictationLang.collectAsState()
     val continuous by vm.extras.dictationContinuous.collectAsState()
+    val symbols by vm.extras.dictationSymbols.collectAsState()
     val appLang by vm.extras.language.collectAsState()
     @Composable fun Chip(label: String, on: Boolean, tag: String, onClick: () -> Unit) {
         Text(label, color = if (on) A.onAccent else A.text, fontSize = 13.sp, fontWeight = FontWeight.Medium,
@@ -661,7 +662,7 @@ fun DictationSection(vm: MainVM) {
         Chip("Auto: " + (if (autoHindi) "Hindi + English" else "English (India)"), lang == "auto", "dictation-lang-auto") { vm.extras.setDictationLang("auto") }
         com.aura.agent.agent.SpeechLanguages.ALL.forEach { (code, label) -> Chip(label, lang == code, "dictation-lang-$code") { vm.extras.setDictationLang(code) } }
     }
-    if (vm.dictation.hindiOrEnglish()) Text("Hindi is written in pure Hindi (Devanagari) letters, English words in it too; English is written in English.",
+    if (vm.dictation.hindiOrEnglish()) Text("Hindi is written in pure Hindi (Devanagari) letters, English words in it too. What you say in English is written in English letters, even when the speech service heard it in Hindi letters.",
         color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(start = 2.dp, top = 0.dp, bottom = 10.dp).testTag("dictation-script-note"))
     CardRow {
         Column(Modifier.weight(1f)) {
@@ -669,6 +670,13 @@ fun DictationSection(vm: MainVM) {
             Text("Speak as long as you like, with pauses: it keeps listening until you tap the mic or Send (or a minute of silence). Off: it stops at your first pause. It never sends on its own.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
         }
         AuraSwitch(continuous, "dictation-continuous") { vm.extras.setDictationContinuous(it) }
+    }
+    CardRow {
+        Column(Modifier.weight(1f)) {
+            Text("Type symbols by name", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text("Say a symbol's name and the symbol is typed, in English or Hindi: plus +, minus -, equals =, comma , full stop . question mark ? at the rate @, dot . slash / underscore _ hashtag #, colon :, open and close bracket ( ), new line. Off: the names stay words.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        AuraSwitch(symbols, "dictation-symbols") { vm.extras.setDictationSymbols(it) }
     }
     CardRow {
         Column(Modifier.weight(1f)) {
