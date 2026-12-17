@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "32"
+VERSION = "33"
 
 import base64, hashlib, hmac, json, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -417,10 +417,11 @@ AGENTS = {}
 AGENTS_LOCK = threading.Lock()
 AGENT_TTL_SEC = 6 * 3600
 AGENT_MAX_STEPS = 60
-# Code Forge (the app's strongest coding mode): no step limit, the work decides how long it takes; Stop still ends it at once
+# CoreCode (the app's strongest coding mode; called "forge" by phones from before): no step limit, the work decides how long it
+# takes, but hard brakes stop every loop (see CoreGuard); Stop still ends it at once
 FORGE_MAX_STEPS = 100000
 FORGE_MAX_REVIEWS = 2
-FORGE_REVIEW = ("[Code Forge review] Before your final answer, review every change you made in this task as a strict senior reviewer: "
+FORGE_REVIEW = ("[CoreCode review] Before your final answer, review every change you made in this task as a strict senior reviewer: "
                 "re-read each changed file or the diff, check the logic, edge cases, error handling and every caller, and make sure it builds "
                 "and the tests pass. If you find a bug, fix it and check again. If everything is right, give the final answer and say how you checked it.")
 AGENT_WORK = os.path.join(HOME, "aura-work")
@@ -436,7 +437,8 @@ AGENT_TOOLS = [
     _fn("bash", "Run a shell command on this machine (a fresh bash each time, starting in the work folder). Returns the output and the exit code. "
         "For anything that keeps running or takes long (a dev server, a watcher, a long build or download) set background true: it returns a job "
         "id at once and the job goes on; read it with job_output (which can wait for a line such as 'ready'), stop it with job_stop.",
-        {"command": {"type": "string"}, "timeout_seconds": {"type": "integer"}, "background": {"type": "boolean"}}, ["command"]),
+        {"command": {"type": "string"}, "timeout_seconds": {"type": "integer"}, "background": {"type": "boolean"},
+         "check": {"type": "boolean", "description": "true when this command is the project's build, compile, lint or test run"}}, ["command"]),
     _fn("read_file", "Read a text file from this machine.", {"path": {"type": "string"}}, ["path"]),
     _fn("write_file", "Write (replace) a text file on this machine; folders are created as needed.",
         {"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]),
@@ -3223,6 +3225,8 @@ def _task_tools(task):
         tools.append(SKILL_TOOL)
     if task.get("team"):
         tools.append(TEAM_TOOL)
+    if task.get("cc") is not None:
+        tools += [RESTORE_TOOL, LESSON_TOOL]
     return tools
 
 
@@ -3947,7 +3951,579 @@ def _drain_watches(task, msgs):
     return True
 
 
+# ---- CoreCode: maximum precision, zero traps. Every file edit keeps a backup of the version before it; every build, compile, lint
+# or test run ("a check") is read from its real log. Hard brakes stop every loop: at most CORE_SAME tries on one error and
+# CORE_FAILS failed checks in a whole task; the same error twice in a row means the approach must change; every command has a hard
+# timeout. A change that makes the checks worse (working code breaks, or more errors) is rolled back to the last checked version at
+# once. Once a limit is reached nothing more is changed and the AI must give an honest report; if it keeps calling tools it is ended
+# with a report made from the facts. The Company's tickets use the same guard, one per ticket.
+CORE_SAME = 3
+CORE_FAILS = 5
+CORE_STREAK = 2
+CORE_CMD_TIMEOUT = 300
+CORE_CMD_MAX = 900
+CORE_BACKUP_MAX = 2 << 20
+CORE_VERSIONS = 10
+CORE_RERUNS = 3
+CORE_AFTER_STOP = 3
+CORE_DIR = os.path.join(HOME, ".aura", "corecode")
+CORE_CHANGERS = ("write_file", "edit_file")
+CORE_READERS = ("read_file", "list_dir", "search_files", "web_search", "research", "fetch_url", "use_skill", "task_list",
+                "task_create", "task_update", "job_output", "job_list", "job_stop", "restore_file", "lesson_save")
+_CORE_CHECK = re.compile(
+    r"(gradlew?\b[^|;&]*\b(assemble|build|test|check|compile|lint|bundle)\w*|\b(npm|yarn|pnpm|bun)\s+(run\s+)?(build|test|lint|typecheck|check)\b"
+    r"|\bnpx\s+(tsc|jest|vitest|eslint|mocha|playwright\s+test)\b|(^|[\s;&|(])tsc\b|\bpytest\b|\bpython3?\s+-m\s+(pytest|unittest|py_compile|compileall|mypy)\b"
+    r"|\bmypy\b|\bruff\s+check\b|\bflake8\b|\bcargo\s+(build|test|check|clippy)\b|\bgo\s+(build|test|vet)\b|(^|[\s;&|(])make\b|\bmvn\b"
+    r"|\bflutter\s+(build|test|analyze)\b|\bdart\s+(analyze|test)\b|\bdotnet\s+(build|test)\b|\bkotlinc\b|\bjavac\b|\b(gcc|g\+\+|clang|clang\+\+)\s"
+    r"|\bcmake\s+--build\b|\bctest\b|\bswift\s+(build|test)\b|\bgodot\b[^|;&]*(--check-only|--export|--quit|--script)|\bnode\s+--check\b"
+    r"|\bphp\s+-l\b|\bdeno\s+(check|test|lint)\b|\bxcodebuild\b|\bunity\b[^|;&]*-batchmode)", re.I)
+_CORE_MUTATES = re.compile(
+    r"\bsed\s+(-[a-zA-Z]*\s+)*-i|\bperl\s+-[a-zA-Z]*i|\btee\b|(^|[\s;&|(])(mv|cp|rm|touch|patch|truncate|unzip|install)\s"
+    r"|\bgit\s+(apply|checkout|restore|stash|reset|merge|pull|rebase|am|cherry-pick)\b|\btar\s+-?[a-zA-Z]*x|>\s*[^\s&|>]")
+_CORE_ERR = re.compile(
+    r"(\b\w*error\b|\berrors\b|\bfailed\b|\bfailure\b|\w*exception\b|traceback|\bfatal\b|cannot find symbol|unresolved reference|is not defined"
+    r"|undefined reference|segmentation fault|core dumped|panicked|out of memory|outofmemory|nullpointer|null pointer|^e: |^\s*e: )", re.I)
+_CORE_NOT_ERR = re.compile(r"\b(0|no)\s+(errors?|failures?|failed)\b|\b(errors?|failures?|failed):?\s*0\b|-error-|error_reporting|on_error|errorlevel", re.I)
+
+
+def _core_lines(out):
+    """The error lines of a check's log, without the noise ("0 errors", the [exit N] line)."""
+    lines = []
+    for ln in (out or "").splitlines():
+        t = ln.strip()
+        if not t or t.startswith("[exit ") or _CORE_NOT_ERR.search(t) or not _CORE_ERR.search(t):
+            continue
+        lines.append(t[:300])
+    return lines
+
+
+def _core_norm(line):
+    """One error line made comparable: paths cut to the file name, numbers (lines, columns, addresses) and case dropped."""
+    t = re.sub(r"(file://)?(/[^\s:'\"()]+/)+", "", line)
+    t = re.sub(r"0x[0-9a-fA-F]+|\d+", "#", t)
+    return " ".join(t.lower().split())[:160]
+
+
+def _core_mutates(cmd):
+    c = re.sub(r"\d*>\s*/dev/null|\d*>&\d|&>\s*/dev/null", " ", cmd or "")
+    return bool(_CORE_MUTATES.search(c))
+
+
+# ---- LESSONS.md: what fixed which error, kept small. It is never sent whole: a light word index (cached per file) picks the one to
+# three lines that match the error or the file an agent works on right now. A bug that is already there is not added again: its
+# count goes up and the old fix is given back. Past LESSONS_MAX lines, similar old lines are merged and the least used dropped, so the
+# file stays light. One lesson per line:  - err: <error> | file: <file> | fix: <what fixed it> | seen: <n>
+LESSONS_FILE = "LESSONS.md"
+LESSONS_MAX = 60
+LESSONS_KEEP = 45
+LESSONS_HEAD = "# Lessons\nWhat fixed which error in this project, one line each. Aura keeps it short: it merges similar lines and sends an agent only the lines that match its error or file.\n"
+_LESSONS_CACHE = {}
+_LESSONS_LOCK = threading.Lock()
+_LESSON_STOP = set("the and for with from this that not was were are can cannot could did does has have had but its into than then when what which "
+                   "while use used using file line error errors failed failure warning".split())
+_LESSON_LINE = re.compile(r"^-\s*err:\s*(.*?)\s*\|\s*file:\s*(.*?)\s*\|\s*fix:\s*(.*?)\s*\|\s*seen:\s*(\d+)\s*(?:\|\s*by:\s*(\w+))?\s*$")
+_SRC_FILE = re.compile(r"([A-Za-z0-9_.-]+\.(?:kts?|java|py|js|mjs|cjs|ts|tsx|jsx|go|rs|c|cc|cpp|h|hpp|gd|cs|swift|dart|rb|php|gradle|xml|json|toml|ya?ml|html|css|vue|svelte|tscn|tres|shader|glsl))\b")
+_PROJECT_MARKS = (".git", "settings.gradle", "settings.gradle.kts", "build.gradle", "build.gradle.kts", "package.json", "pyproject.toml",
+                  "setup.py", "Cargo.toml", "go.mod", "project.godot", "pubspec.yaml", "CMakeLists.txt", "Makefile", "CONTEXT.md", LESSONS_FILE)
+
+
+def _lesson_words(text):
+    """The words that say what an error is: no file names (the same bug in another file reads the same), no filler words."""
+    return set(w for w in re.findall(r"[a-z][a-z0-9_]{2,}", _core_norm(_SRC_FILE.sub(" ", text or ""))) if w not in _LESSON_STOP)
+
+
+def _jaccard(a, b):
+    return len(a & b) / float(len(a | b)) if a and b else 0.0
+
+
+_QUOTED = re.compile(r"[\'\"`]([^\'\"`\s]{1,60})[\'\"`]")
+
+
+def _other_names(a, b):
+    """True when two errors name different things in quotes (name 'golf' vs name 'alpha'): they are not the same bug."""
+    qa, qb = set(_QUOTED.findall(a or "")), set(_QUOTED.findall(b or ""))
+    return bool(qa and qb and not (qa & qb))
+
+
+def _project_root(path):
+    """The project a file belongs to: the nearest folder above it with a .git, a build file or a CONTEXT.md; else the work folder."""
+    d = os.path.dirname(os.path.abspath(os.path.expanduser(path or AGENT_WORK))) if path and not os.path.isdir(path) else os.path.abspath(os.path.expanduser(path or AGENT_WORK))
+    stop = {os.path.abspath(HOME), "/"}
+    while d and d not in stop:
+        if any(os.path.exists(os.path.join(d, m)) for m in _PROJECT_MARKS):
+            return d
+        if os.path.abspath(d) == os.path.abspath(AGENT_WORK):
+            break
+        d = os.path.dirname(d)
+    return AGENT_WORK
+
+
+def _lessons_read(path):
+    """(head lines, lessons) of a LESSONS.md, from the cache while the file is unchanged."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return [], []
+    with _LESSONS_LOCK:
+        hit = _LESSONS_CACHE.get(path)
+        if hit and hit[0] == (st.st_mtime_ns, st.st_size):
+            return list(hit[1]), [dict(r) for r in hit[2]]
+    head, recs = [], []
+    with open(path, "r", errors="replace") as f:
+        for ln in f.read().splitlines():
+            m = _LESSON_LINE.match(ln.strip())
+            if m:
+                recs.append({"err": m.group(1)[:200], "file": m.group(2)[:120], "fix": m.group(3)[:300], "n": int(m.group(4)), "by": m.group(5) or "ai",
+                             "w": _lesson_words(m.group(1))})
+            elif not recs:
+                head.append(ln)   # the user's own lines at the top stay
+    with _LESSONS_LOCK:
+        _LESSONS_CACHE[path] = ((st.st_mtime_ns, st.st_size), list(head), [dict(r) for r in recs])
+    return head, recs
+
+
+def _lesson_line(r):
+    clean = lambda s, n: " ".join(str(s).replace("|", "/").split())[:n]
+    return "- err: %s | file: %s | fix: %s | seen: %d%s" % (clean(r["err"], 200), clean(r["file"] or "-", 120), clean(r["fix"], 300), r["n"],
+                                                           " | by: auto" if r.get("by") == "auto" else "")
+
+
+def _lessons_write(path, head, recs):
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+    body = ("\n".join(head).rstrip() + "\n\n" if any(x.strip() for x in head) else LESSONS_HEAD + "\n") + "\n".join(_lesson_line(r) for r in recs) + "\n"
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        f.write(body)
+    os.replace(tmp, path)
+    # what was just written is the cache now: two writes within one tick of the file clock (same time, same size) must not read stale lines
+    try:
+        st = os.stat(path)
+        with _LESSONS_LOCK:
+            _LESSONS_CACHE[path] = ((st.st_mtime_ns, st.st_size), list(head), [dict(r, w=r.get("w") or _lesson_words(r["err"])) for r in recs])
+    except OSError:
+        pass
+
+
+def _lessons_compact(recs, keep=LESSONS_KEEP):
+    """Similar lines merged (the same kind of error in the same file, or fixed the same way), then only the most used kept."""
+    out = []
+    for r in sorted(recs, key=lambda x: -x["n"]):
+        for o in out:
+            same_file = r["file"] == o["file"] or r["file"] in ("", "-") or o["file"] in ("", "-")
+            if _jaccard(r["w"], o["w"]) >= 0.6 and not _other_names(r["err"], o["err"]) and (same_file or _jaccard(_lesson_words(r["fix"]), _lesson_words(o["fix"])) >= 0.6):
+                o["n"] += r["n"]
+                if r["file"] not in ("", "-") and r["file"] not in o["file"].split(", ") and len(o["file"]) < 80:
+                    o["file"] = (o["file"] + ", " + r["file"]) if o["file"] not in ("", "-") else r["file"]
+                break
+        else:
+            out.append(dict(r))
+    return out[:keep]
+
+
+def lessons_find(path, error="", files=(), limit=3):
+    """At most [limit] lessons that match this error (or, with no error, these files), best first. Lines, ready to show."""
+    _head, recs = _lessons_read(path)
+    if not recs:
+        return []
+    names = set(os.path.basename(f) for f in files if f) | set(_SRC_FILE.findall(error or ""))
+    q = _lesson_words(error)
+    key = _core_norm(error) if error else ""
+    scored = []
+    for r in recs:
+        rf = set(x.strip() for x in r["file"].split(","))
+        file_hit = bool(names & rf)
+        if error:
+            exact = key and _core_norm(r["err"]) == key
+            overlap = len(q & r["w"])
+            if not exact and overlap < 2 and not (file_hit and overlap >= 1):
+                continue
+            score = (2.0 if exact else 0.0) + _jaccard(q, r["w"]) + (0.5 if file_hit else 0.0)
+            if score < 0.3:
+                continue
+        elif file_hit:
+            score = r["n"]
+        else:
+            continue
+        scored.append((score, r["n"], r))
+    scored.sort(key=lambda x: (-x[0], -x[1]))
+    if error and scored:   # only the close matches: a weaker line next to a strong one is left out
+        scored = [x for x in scored if x[0] >= scored[0][0] * 0.8]
+    return ["- %s -> fix: %s" % (r["err"][:160], r["fix"][:240]) for _s, _n, r in scored[:limit]]
+
+
+def lessons_add(path, error, fix, file="", by="ai"):
+    """Saves a lesson unless the same bug is already there: then its count goes up and its old fix is returned (an AI's own words
+    replace an automatic line). Returns (added, old fix or None)."""
+    # kept short: folders and line:column numbers are dropped from the error, so the same bug reads the same everywhere
+    error = re.sub(r"(file://)?(/[^\s:'\"()]+/)+", "", str(error or ""))
+    error = re.sub(r"(\.[A-Za-z]{1,6}):\d+(:\d+)?", r"\1", error)
+    error, fix = " ".join(error.split())[:200], " ".join(str(fix or "").split())[:300]
+    if not error or not fix:
+        return False, None
+    file = os.path.basename(str(file or "").strip()) or (_SRC_FILE.findall(error) or [""])[0]
+    head, recs = _lessons_read(path)
+    key, w = _core_norm(error), _lesson_words(error)
+    for r in recs:
+        near = (_jaccard(w, r["w"]) >= 0.7 or (min(len(w), len(r["w"])) >= 2 and (w <= r["w"] or r["w"] <= w))) and not _other_names(error, r["err"])
+        same_fix = _jaccard(_lesson_words(fix), _lesson_words(r["fix"])) >= 0.5
+        same = _core_norm(r["err"]) == key or (len(w) >= 2 and w == r["w"])   # the same words: the same bug, in whatever file
+        if same or (near and (not file or r["file"] in ("", "-") or file in r["file"] or same_fix)):
+            old = r["fix"]
+            r["n"] += 1
+            have = [x.strip() for x in r["file"].split(",") if x.strip() not in ("", "-")]
+            if file and file not in have and len(have) < 3:   # the same bug in another file: that file is listed too
+                r["file"] = ", ".join(have + [file])
+            if by == "ai" and r.get("by") == "auto":
+                r["fix"], r["by"] = fix, "ai"
+            _lessons_write(path, head, recs)
+            return False, old
+    recs.append({"err": error, "file": file or "-", "fix": fix, "n": 1, "by": by, "w": w})
+    if len(recs) > LESSONS_MAX:
+        recs = _lessons_compact(recs)
+    _lessons_write(path, head, recs)
+    return True, None
+
+
+LESSON_TOOL = _fn("lesson_save", "Save one short lesson to the project's LESSONS.md after you fixed a real bug: the error (its key words) and what fixed it. "
+                  "A bug that is already saved is not added twice; you get its old fix back.",
+                  {"error": {"type": "string"}, "fix": {"type": "string"}, "file": {"type": "string"}}, ["error", "fix"])
+
+
+class CoreGuard(object):
+    """The CoreCode brakes for one task (or one Company ticket). Thread-safe: team members of a task share it."""
+
+    def __init__(self, key, same=CORE_SAME, fails=CORE_FAILS):
+        self.dir = os.path.join(CORE_DIR, re.sub(r"[^A-Za-z0-9_.-]", "_", str(key))[:80])
+        self.max_same, self.max_fails = same, fails
+        self.lock = threading.RLock()
+        self.n = 0
+        self.stacks = {}      # path -> [(exists, backup file or None when the file was too big), ...] oldest first
+        self.since = {}       # path -> the version it had at the last check point (first change after the check)
+        self.changed = []     # every file this task changed, in order
+        self.last = None      # the last check that counted: {"ok", "errors", "fp", "first", "log", "cmd"}
+        self.fails = 0
+        self.per = {}
+        self.same = 0
+        self.dirty = False    # something may have changed since the last check
+        self.reruns = 0
+        self.tried = []
+        self.stopped = None   # why nothing more may change
+        self.refused = 0
+        self.nudges = 0
+        self.change_n = 0     # changes so far; a second "not checked yet" note only comes after new changes
+        self.nudged_at = -1
+        self.checks = 0
+        self.passed_last = False  # a check passed after the last change
+        self.rollbacks = 0
+        self.fail_log = ""    # the real log of the last failed check
+        self.root = None      # the project this task works in: where its LESSONS.md is
+        self.edits = []       # what was changed since the last check, in short (an automatic lesson when it fixed an error)
+        self.lessons_shown = set()
+
+    # -- backups
+    def _save(self, path):
+        """Keeps the file's current version (or that it did not exist). Returns the entry."""
+        exists = os.path.isfile(path)
+        ref = None
+        if exists and os.path.getsize(path) <= CORE_BACKUP_MAX:
+            os.makedirs(self.dir, exist_ok=True)
+            self.n += 1
+            ref = os.path.join(self.dir, "%d.bak" % self.n)
+            shutil.copyfile(path, ref)
+        return (exists, ref)
+
+    def _put(self, path, entry):
+        if entry[0] and entry[1] is None:
+            return "%s is too big for a backup copy (over %d MB); it can't be put back" % (os.path.basename(path), CORE_BACKUP_MAX >> 20)
+        try:
+            if not entry[0]:
+                if os.path.isfile(path):
+                    os.remove(path)
+                return None
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            shutil.copyfile(entry[1], path)
+            return None
+        except OSError as e:
+            return "%s could not be put back: %s" % (path, e)
+
+    def backup(self, path):
+        with self.lock:
+            entry = self._save(path)
+            st = self.stacks.setdefault(path, [])
+            st.append(entry)
+            if len(st) > CORE_VERSIONS:
+                del st[1]   # the first version (before the task) always stays
+            first_since = path not in self.since
+            if first_since:
+                self.since[path] = entry
+            return entry, first_since
+
+    def forget(self, path, entry, first_since):
+        """An edit that failed changed nothing: its backup goes away again."""
+        with self.lock:
+            st = self.stacks.get(path) or []
+            if st and st[-1] is entry:
+                st.pop()
+            if first_since and self.since.get(path) is entry:
+                del self.since[path]
+
+    def restore(self, a):
+        path = os.path.abspath(os.path.expanduser(str(a.get("path") or "")))
+        to = str(a.get("to") or "previous").lower()
+        with self.lock:
+            st = self.stacks.get(path)
+            if not st:
+                return "ERROR: there is no backup of %s in this task (only files changed with write_file or edit_file have one)." % path, True
+            entry = st[0] if to in ("start", "first", "original") else st[-1]
+            why = self._put(path, entry)
+            if why:
+                return "ERROR: " + why, True
+            if to in ("start", "first", "original"):
+                del st[1:]
+            elif len(st) > 1:
+                st.pop()
+            self.dirty = True
+            self.change_n += 1
+            self.passed_last = False
+            return "Restored %s to %s." % (path, "how it was before this task" if to in ("start", "first", "original") else "its version before the last change") + \
+                ("" if entry[0] else " (it did not exist then, so it was removed)"), False
+
+    def rollback(self):
+        """Puts every file changed since the last check back to its version at that check. Returns (files, problems)."""
+        with self.lock:
+            files, bad = [], []
+            for path, entry in list(self.since.items()):
+                why = self._put(path, entry)
+                (bad if why else files).append(why or path)
+            self.since = {}
+            self.rollbacks += 1
+            return files, bad
+
+    # -- lessons
+    def lessons_path(self, hint=None):
+        with self.lock:
+            if self.root is None and hint:
+                self.root = _project_root(hint)
+            return os.path.join(self.root or _project_root(hint or AGENT_WORK), LESSONS_FILE)
+
+    def lessons_for_file(self, path):
+        """The lessons about a file, the first time this task touches it (1 to 3 lines; nothing when there are none)."""
+        name = os.path.basename(path)
+        with self.lock:
+            if name in self.lessons_shown:
+                return ""
+            self.lessons_shown.add(name)
+        try:
+            hits = lessons_find(self.lessons_path(path), files=[name])
+        except Exception:
+            return ""
+        return ("\n\nLessons about %s from before (LESSONS.md):\n%s" % (name, "\n".join(hits))) if hits else ""
+
+    # -- checks
+    def on_check(self, cmd, out, failed):
+        """Reads one check's real log and returns the note added to its output."""
+        m = re.match(r"\s*cd\s+([^\s;&|]+)", cmd or "")
+        if m and self.root is None:
+            self.lessons_path(os.path.join(os.path.abspath(os.path.expanduser(m.group(1).strip("'\""))), "."))
+        with self.lock:
+            self.checks += 1
+            timed_out = "[timed out after" in (out or "")
+            lines = _core_lines(out)
+            if failed and not lines:
+                lines = [("timed out: " + cmd[:120]) if timed_out else (next((l.strip() for l in reversed((out or "").splitlines()) if l.strip() and not l.startswith("[exit ")), "it failed with no message"))[:300]]
+            if not failed:
+                fixed = self.last if self.last is not None and not self.last["ok"] else None
+                edits, self.edits = self.edits, []
+                self.last = {"ok": True, "errors": 0, "fp": "", "first": "", "log": "", "cmd": cmd[:200]}
+                self.since, self.dirty, self.same, self.reruns, self.passed_last = {}, False, 0, 0, True
+                note = "[CoreCode] Check passed. This is now the last good version: if a later change breaks it, the files go back to it."
+                if fixed and edits:
+                    # the changes since the failed check fixed its error: kept as a lesson (an existing one is not added again)
+                    try:
+                        added, _old = lessons_add(self.lessons_path(self.changed[0] if self.changed else None), fixed["first"], "; ".join(edits),
+                                                  file=edits[0].split(":")[0].split(",")[0].strip(), by="auto")
+                        note += " Saved what fixed \"%s\" to LESSONS.md." % fixed["first"][:80] if added else ""
+                    except Exception:
+                        pass
+                return note
+            errors = len(set(_core_norm(l) for l in lines)) or 1
+            fp = _core_norm(lines[0])
+            first = lines[0][:220]
+            log = tail(out or "")[-1500:]
+            self.passed_last = False
+            if not self.dirty and self.last is not None and not self.last["ok"] and self.last["fp"] == fp:
+                self.reruns += 1
+                if self.reruns < CORE_RERUNS:
+                    return ("[CoreCode] Same failure as the last check, and nothing changed since, so this run does not count as a try. "
+                            "First error: %s. Fix the part it points to before you run the check again." % first)
+            self.reruns = 0
+            last = self.last
+            worse = bool(last is not None and self.since and (last["ok"] or errors > last["errors"]))
+            self.fails += 1
+            self.per[fp] = self.per.get(fp, 0) + 1
+            self.same = self.same + 1 if last is not None and not last["ok"] and last["fp"] == fp else 1
+            touched = list(self.since.keys())
+            self.edits = []
+            self.tried.append({"error": first, "files": [os.path.basename(x) for x in touched][:8], "rolled_back": worse})
+            self.fail_log = log
+            notes = []
+            if worse:
+                why = "it passed before and now fails" if last["ok"] else "errors went from %d to %d" % (last["errors"], errors)
+                files, bad = self.rollback()
+                self.dirty = True
+                notes.append("[CoreCode] Rolled back: your last changes made it worse (%s). These files are back to the last checked version: %s.%s "
+                             "Do not make that change again; find a different fix." % (why, ", ".join(os.path.basename(x) for x in files) or "(none)",
+                                                                                        (" Not restored: " + "; ".join(bad) + ".") if bad else ""))
+            else:
+                self.last = {"ok": False, "errors": errors, "fp": fp, "first": first, "log": log, "cmd": cmd[:200]}
+                self.since, self.dirty = {}, False
+                notes.append("[CoreCode] Check failed (%d error line%s). First error: %s\nFix only the part this error points to, then run the check again."
+                             % (errors, "" if errors == 1 else "s", first))
+            if self.per[fp] >= self.max_same:
+                self.stopped = "the same error failed %d times (the limit for one error)" % self.per[fp]
+            elif self.fails >= self.max_fails:
+                self.stopped = "%d checks failed in this task (the limit)" % self.fails
+            try:
+                hits = lessons_find(self.lessons_path(touched[0] if touched else (self.changed[0] if self.changed else None)), first,
+                                    [os.path.basename(x) for x in touched])
+            except Exception:
+                hits = []
+            if hits and not self.stopped:
+                notes.append("Lessons from before that match this error (LESSONS.md; use the old fix if it fits):\n" + "\n".join(hits))
+            if self.stopped:
+                notes.append(self.stop_note(log))
+            else:
+                if self.same >= CORE_STREAK:
+                    notes.append("The same error came back after your fix (%d times in a row). Do not repeat that approach: change it (another "
+                                 "way to do it, a simpler design, a different API) or stop this step and report it." % self.same)
+                notes.append("Tries: %d of %d failed checks in this task; this error %d of %d." % (self.fails, self.max_fails, self.per[fp], self.max_same))
+            return "\n".join(notes)
+
+    def stop_note(self, log):
+        return ("[CoreCode] STOP: %s. Do not change anything more: no more edits, commands or checks. Write your final answer now as an "
+                "honest report: what works and what does not, the real error (below), the files involved, what you tried and what should be "
+                "done next. Never say the work is done.\n%s" % (self.stopped, self.facts(log)))
+
+    def facts(self, log=None):
+        with self.lock:
+            log = log if log is not None else self.fail_log
+            b = []
+            if log:
+                b.append("Real error log (last lines):\n" + log.strip()[-1500:])
+            if self.changed:
+                b.append("Files changed: " + ", ".join(self.changed[:30]) + (" and %d more" % (len(self.changed) - 30) if len(self.changed) > 30 else ""))
+            if self.tried:
+                b.append("Tried:\n" + "\n".join("- check %d failed: %s%s%s" % (i + 1, t["error"][:160], (" (after changing %s)" % ", ".join(t["files"])) if t["files"] else "",
+                                                                                     " - rolled back" if t["rolled_back"] else "") for i, t in enumerate(self.tried[-8:])))
+            return "\n".join(b)
+
+    def report(self):
+        """The honest report made from the facts, when the AI kept calling tools after the stop."""
+        return ("**Stopped by CoreCode: %s.** The work is not finished and is not verified.\n\n%s\n\nNext: look at the first error above in the "
+                "files listed, fix its cause, and run the build or tests again." % (self.stopped or "a limit was reached", self.facts()))
+
+    def end_due(self):
+        """True when the AI may not finish yet: it changed code and no check passed after that (asked twice at most, and again only
+        after new changes: an honest "not verified" is an answer)."""
+        with self.lock:
+            return not (self.stopped or not self.changed or self.passed_last or self.nudges >= 2 or self.nudged_at == self.change_n)
+
+    def review_ok(self):
+        """The self-review comes only after a check passed (or when the project has no checks at all), never over a failed one."""
+        with self.lock:
+            return not self.stopped and (self.passed_last or self.checks == 0)
+
+    def end_note(self):
+        """Asked when the AI says it is finished: it may not call unchecked changes done. None when it may finish."""
+        with self.lock:
+            if not self.end_due():
+                return None
+            self.nudges += 1
+            self.nudged_at = self.change_n
+            if self.last is not None and not self.last["ok"] and not self.dirty:
+                return ("[CoreCode] The last check failed and is not fixed: %s\nDo not say the work is done. Fix it and run the check again, or, "
+                        "if you cannot, give the honest report (the real error, the files, what you tried, what to do next)." % self.last["first"])
+            return ("[CoreCode] You changed code but no real build or test passed after your last change. Run the project's real build or "
+                    "tests now (they have a hard timeout), read the real log and fix what fails. If this project truly has no build or tests, "
+                    "say so plainly and call the work not verified; never call it done.")
+
+    # -- every tool call of a CoreCode task goes through here
+    def run(self, name, args_json, task, raw):
+        try:
+            a = json.loads(args_json or "{}")
+        except ValueError:
+            a = {}
+        if not isinstance(a, dict):
+            a = {}
+        if name == "restore_file":
+            return self.restore(a)
+        if name == "lesson_save":
+            p = self.lessons_path(self.changed[0] if self.changed else None)
+            added, old = lessons_add(p, a.get("error"), a.get("fix"), a.get("file") or "")
+            if added:
+                return "Saved to %s." % p, False
+            return ("This bug is already in LESSONS.md, so it was not added again. Its fix: %s" % old) if old else \
+                "ERROR: give both the error and the fix.", old is None
+        if self.stopped and name not in CORE_READERS:
+            self.refused += 1
+            return ("STOPPED by CoreCode (%s): nothing more may change. Write the honest report now as your final answer, without calling "
+                    "tools." % self.stopped), True
+        if name in CORE_CHANGERS and a.get("path"):
+            path = os.path.abspath(os.path.expanduser(str(a["path"])))
+            entry, first = self.backup(path)
+            out, err = raw(name, args_json, task)
+            if err:
+                self.forget(path, entry, first)
+                return out, err
+            short = lambda x: " ".join(str(x or "").split())[:60]
+            with self.lock:
+                if path not in self.changed:
+                    self.changed.append(path)
+                self.dirty = True
+                self.change_n += 1
+                self.passed_last = False
+                self.edits.append("%s: '%s' -> '%s'" % (os.path.basename(path), short(a.get("old_text")), short(a.get("new_text")))
+                                  if name == "edit_file" else "%s: rewritten" % os.path.basename(path))
+                del self.edits[:-6]
+            if entry[0] and entry[1] is None:
+                out += "\n(No backup copy: the file is over %d MB.)" % (CORE_BACKUP_MAX >> 20)
+            return out + self.lessons_for_file(path), err
+        if name == "read_file" and a.get("path"):
+            out, err = raw(name, args_json, task)
+            return (out if err else out + self.lessons_for_file(os.path.abspath(os.path.expanduser(str(a["path"]))))), err
+        if name == "bash" and not a.get("background"):
+            cmd = str(a.get("command") or "")
+            t = a.get("timeout_seconds")
+            try:
+                t = int(t) if t else CORE_CMD_TIMEOUT
+            except (TypeError, ValueError):
+                t = CORE_CMD_TIMEOUT
+            a["timeout_seconds"] = max(5, min(t, CORE_CMD_MAX))   # every command has a hard timeout
+            if _core_mutates(cmd):
+                with self.lock:
+                    self.dirty = True
+                    self.change_n += 1
+                    self.passed_last = False
+            out, err = raw(name, json.dumps(a), task)
+            if a.get("check") is True or _CORE_CHECK.search(cmd):
+                out = out + "\n\n" + self.on_check(cmd, out, err)
+            return out, err
+        return raw(name, args_json, task)
+
+
+RESTORE_TOOL = _fn("restore_file", "CoreCode: put a file back to its version before your last change to it (to: \"previous\", the default) or to how it "
+                   "was before this task (to: \"start\"). Only files changed with write_file or edit_file have backups.",
+                   {"path": {"type": "string"}, "to": {"type": "string", "enum": ["previous", "start"]}}, ["path"])
+
+
 def _agent_tool(name, args_json, task):
+    cc = task.get("cc")
+    if cc is None:
+        return _agent_tool_raw(name, args_json, task)
+    return cc.run(name, args_json, task, _agent_tool_raw)
+
+
+def _agent_tool_raw(name, args_json, task):
     try:
         a = json.loads(args_json or "{}")
         if not isinstance(a, dict):
@@ -4215,7 +4791,9 @@ def _work_summary(task, msgs, tools_used):
 
 def _forge_review_due(task):
     """Code Forge: files changed that no review has seen yet (a second review only when the first one led to more changes)."""
-    return bool(task.get("forge")) and task.get("changes", 0) > task.get("reviewed", 0) and task.get("reviews", 0) < FORGE_MAX_REVIEWS
+    cc = task.get("cc")
+    return bool(task.get("forge")) and (cc is None or cc.review_ok()) and task.get("changes", 0) > task.get("reviewed", 0) \
+        and task.get("reviews", 0) < FORGE_MAX_REVIEWS
 
 
 def _agent_run(tid):
@@ -4260,7 +4838,9 @@ def _agent_run(tid):
                 if not cut and task.get("carry"):
                     text, task["carry"] = task["carry"] + text, ""
                 reasoning = m.get("reasoning_content") or ""
-                if (text.strip() or reasoning.strip()) and not cut and not quiet:
+                # CoreCode: an answer that calls unchecked changes done is not shown; the AI is sent to check first
+                premature = not calls and not cut and not quiet and task.get("cc") is not None and task["cc"].end_due() and not task.get("inbox")
+                if (text.strip() or reasoning.strip()) and not cut and not quiet and not premature:
                     # the model's own reasoning (sent apart from the answer by some providers) goes with the text it belongs to
                     ev = {"t": "text", "d": text}
                     if reasoning.strip():
@@ -4283,6 +4863,13 @@ def _agent_run(tid):
                         task["go_ons"] = task.get("go_ons", 0) + 1
                         msgs.append({"role": "user", "content": GO_ON_NOTE})
                         task["next_live"] = "Going on with the task"
+                        continue
+                    cc = task.get("cc")
+                    note = cc.end_note() if cc is not None and not quiet else None
+                    if note:
+                        # CoreCode: changed code is never called done before a real check passed after the last change
+                        msgs.append({"role": "user", "content": note})
+                        task["next_live"] = "Checking its work"
                         continue
                     if not quiet and _forge_review_due(task):
                         # Code Forge: it changed files and says it is done; first it reviews its own changes
@@ -4323,6 +4910,12 @@ def _agent_run(tid):
                     msgs.append({"role": "tool", "tool_call_id": cid, "content": out})
                     if task["cancel"]:
                         raise Cancelled()
+                cc = task.get("cc")
+                if cc is not None and cc.stopped and cc.refused >= CORE_AFTER_STOP:
+                    # CoreCode: a limit was reached and the AI kept calling tools: the task ends with the honest report from the facts
+                    _agent_event(task, {"t": "text", "d": cc.report()})
+                    finished = True
+                    break
                 task["next_live"] = "Looking at the result" if len(calls) == 1 else "Looking at the results"
             if not finished:
                 _agent_event(task, {"t": "error", "d": "Stopped after %d steps without finishing. Send \"continue\" to go on." % limit})
@@ -4392,6 +4985,9 @@ def _agent_run(tid):
             task["mcp"] = None
             task["mcp_names"] = None
             task["image"] = None
+            cc = task.get("cc")
+            if cc is not None:   # the backups only serve this task
+                shutil.rmtree(cc.dir, ignore_errors=True)
             task["done"] = True
             task["live"] = ""
             task["finished_at"] = time.time()
@@ -4423,7 +5019,9 @@ def _agent_start(data):
                        "phone_tools": [t for t in (data.get("phone_tools") or []) if isinstance(t, dict) and isinstance(t.get("function"), dict)
                                        and str(t["function"].get("name") or "").startswith(("studio_", "mcp__"))][:200],
                        "studio": _studio_clean_cfg(data.get("studio")), "mcp": _mcp_clean(data.get("mcp")), "image": _image_clean(data.get("image")),
-                       "forge": bool(data.get("forge"))}
+                       "forge": bool(data.get("corecode") or data.get("forge"))}
+        if AGENTS[tid]["forge"]:
+            AGENTS[tid]["cc"] = CoreGuard(tid)
     threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()
     return tid
 

@@ -30,10 +30,12 @@ class RunState {
     @Volatile var pushDenied = false
     val snapshotted = java.util.Collections.synchronizedSet(HashSet<String>())
 
-    /** changes made in this run, and how many of them the last Code Forge review saw */
+    /** changes made in this run, and how many of them the last CoreCode review saw */
     @Volatile var changes = 0
     @Volatile var reviewedChanges = 0
     @Volatile var reviews = 0
+    /** CoreCode's brakes for this run (backups, checks, limits, rollback); null while CoreCode is off */
+    @Volatile var core: CoreGuard? = null
 
     fun markModified() { modified = true; verified = false; changes++ }
 }

@@ -65,7 +65,7 @@ class TarAndFilterTest {
     @Test fun every_mode_has_its_own_name_not_the_ones_used_elsewhere() {
         val labels = ThinkMode.PICKER.map { it.label.lowercase() }
         assertEquals(listOf("off", "medium", "high", "ultra"), labels)
-        assertEquals("Code Forge has its own switch", "Code Forge", ThinkMode.FORGE.label)
+        assertEquals("CoreCode has its own switch", "CoreCode", ThinkMode.CORE.label)
                 assertEquals(ThinkMode.HIGH, ThinkMode.fromId(null)); assertEquals(ThinkMode.MEDIUM, ThinkMode.fromId("steady")); assertEquals(ThinkMode.OFF, ThinkMode.fromId("swift")); assertEquals(ThinkMode.ULTRA, ThinkMode.fromId("titan"))
         val sorted = ThinkMode.entries.sortedBy { it.steps }
         assertEquals("modes get stricter in persistence", sorted, ThinkMode.entries.toList())

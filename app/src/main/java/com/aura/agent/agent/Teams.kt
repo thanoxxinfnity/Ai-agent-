@@ -454,7 +454,7 @@ class TeamWork(private val app: App) {
             msgs += LlmMsg("assistant", last, calls)
             for (c in calls) {
                 parent.onStatus("${m.name}: " + Tools.label(c.name))
-                msgs += LlmMsg("tool", Tools.execute(ctx, c.name, c.args).take(3500), toolCallId = c.id, toolName = c.name)
+                msgs += LlmMsg("tool", CoreCode.execute(ctx, c.name, c.args).take(3500), toolCallId = c.id, toolName = c.name)
             }
         }
         return ("${m.name} ran out of steps. Last notes: " + ThinkSplit.whole(last).first.trim()).take(2500)

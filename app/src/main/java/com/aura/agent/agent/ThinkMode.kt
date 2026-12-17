@@ -1,7 +1,7 @@
 package com.aura.agent.agent
 
 /**
- * How much the model thinks before it answers: Off, Medium, High or Ultra (and Code Forge, switched on apart from these). The level sets the provider's own thinking setting where the
+ * How much the model thinks before it answers: Off, Medium, High or Ultra (and CoreCode, switched on apart from these). The level sets the provider's own thinking setting where the
  * provider has one (reasoning effort, a thinking budget), tells the model how to approach the work, and sets how many fix attempts for
  * builds and checks it gets. How many steps a task may take is no longer a choice: every level has a generous limit that only stops runaway loops.
  */
@@ -40,13 +40,14 @@ enum class ThinkMode(
         "Thinking: ultra. Think as deeply as the task needs. Start with a plan, reason step by step, use delegate for investigation, verify every result and review your own work. When something fails, try a different approach each time until the task is truly done or you are certain it is blocked.",
     ),
     /**
-     * Code Forge, the strongest way to write code: the deepest thinking, no step limit (the work decides how long it takes), many more
-     * fix attempts, a strict engineering method and a review of its own changes before it finishes. Not an effort level the user picks
-     * in the row: it is switched on in the model sheet and used while the model in use can do it ([CodeForge]).
+     * CoreCode, the most precise way to write code: the deepest thinking, no step limit (the work decides how long it takes) but hard
+     * brakes against loops ([CoreGuard]: 3 tries per error, 5 failed checks per task), a strict engineering method, rollback of changes
+     * that break things, and an honest report. Not an effort level the user picks in the row: it is switched on in the model sheet and
+     * used while the model in use can do it ([CoreCode]). Saved as "corecode"; "forge" is its old name.
      */
-    FORGE(
-        "forge", "Code Forge", "The most powerful mode for code. No step limit: it plans, builds, tests and reviews its own work until the code works.", "high", 32_000, Int.MAX_VALUE, 40, 30, true,
-        "Thinking: ultra. Think as deeply as the task needs, reason step by step, verify every result and review your own work.\n\n" + CodeForge.PROMPT,
+    CORE(
+        "corecode", "CoreCode", "Maximum precision for code. It plans for edge cases, proves every change with the real build and tests, rolls back changes that break things, never loops and reports honestly.", "high", 32_000, Int.MAX_VALUE, CoreGuard.FAILS, 30, true,
+        "Thinking: ultra. Think as deeply as the task needs, reason step by step, verify every result and review your own work.\n\n" + CoreCode.PROMPT,
     );
 
     /** whether this level asks the model to reason at all */
@@ -56,7 +57,7 @@ enum class ThinkMode(
         /** the default for new installs */
         val DEFAULT = HIGH
 
-        /** the levels the user picks from in the effort row; Code Forge has its own switch */
+        /** the levels the user picks from in the effort row; CoreCode has its own switch */
         val PICKER = listOf(OFF, MEDIUM, HIGH, ULTRA)
 
         /** Saved choices from before (swift, steady, deep, sage, titan) map to the nearest level. */
@@ -64,7 +65,7 @@ enum class ThinkMode(
             "off", "swift" -> OFF
             "medium", "steady" -> MEDIUM
             "high", "deep" -> HIGH
-            "ultra", "sage", "titan", "forge" -> ULTRA
+            "ultra", "sage", "titan", "forge", "corecode" -> ULTRA
             else -> if (id == null) DEFAULT else DEFAULT
         }
 

@@ -140,8 +140,9 @@ class AgentRunner(private val app: App) {
         val outDir = java.io.File(app.filesDir, "cloud_out")
         val activeRepo = dao.chat(chatId)?.repo.orEmpty()
         val extraRepos = dao.chat(chatId)?.allRepos().orEmpty().filter { it != activeRepo }
-        // Code Forge while it is on and the model can do it: no step limit, the deepest thinking and a review before the end
-        val mode = CodeForge.mode(app)
+        // CoreCode while it is on and the model can do it: no step limit but hard brakes, backups, rollback, lessons and a review before the end
+        val mode = CoreCode.mode(app)
+        state.core = if (mode == ThinkMode.CORE) CoreGuard(CoreCode.lessonsFile(app, Handoff.keyFor(app, activeRepo, chatId))) else null
         val plan = app.extras.planOn(chatId)
         fun mk(emit: (String) -> Unit): ToolCtx {
             val ref = arrayOfNulls<ToolCtx>(1)
@@ -167,6 +168,12 @@ class AgentRunner(private val app: App) {
                 val pending = pendingCalls(history)
                 if (pending.isNotEmpty()) {
                     for (c in pending) execTool(chatId, c, ::mk, stepNo)
+                    val core = state.core
+                    if (core != null && core.stopped != null && core.refused >= CoreGuard.AFTER_STOP) {
+                        // CoreCode: a limit was reached and the AI kept calling tools: the run ends with the honest report from the facts
+                        dao.upsertMessage(MessageEntity(Ids.id(), chatId, "assistant", core.report(), Ids.now()))
+                        return finish(chatId, null)
+                    }
                     continue
                 }
                 // everything started has finished: a message the user typed meanwhile is read now, in the same run; in the middle of
@@ -202,15 +209,22 @@ class AgentRunner(private val app: App) {
                         status.value = "Going on with the task"
                         continue
                     }
-                    if (needsVerify(state, mode) && cloud.isOpen && !app.extras.planOn(chatId)) {   // only when a codespace is already running: starting one just to check GitHub edits takes minutes
+                    val endNote = if (app.extras.planOn(chatId) || queue[chatId].orEmpty().isNotEmpty()) null else state.core?.endNote()
+                    if (endNote != null) {
+                        // CoreCode: changed code is never called done before a real check passed after the last change
+                        dao.upsertMessage(MessageEntity(Ids.id(), chatId, "note", endNote, Ids.now()))
+                        status.value = "Checking its work"
+                        continue
+                    }
+                    if (state.core == null && needsVerify(state, mode) && cloud.isOpen && !app.extras.planOn(chatId)) {   // only when a codespace is already running: starting one just to check GitHub edits takes minutes
                         state.nudges++
                         dao.upsertMessage(MessageEntity(Ids.id(), chatId, "note", NUDGE, Ids.now()))
                         continue
                     }
                     if (needsReview(state, mode) && !app.extras.planOn(chatId) && queue[chatId].orEmpty().isEmpty()) {
-                        // Code Forge: it changed code and says it is done; first it reviews its own changes
+                        // CoreCode: it changed code, a check passed and it says it is done; first it reviews its own changes
                         state.reviews++; state.reviewedChanges = state.changes
-                        dao.upsertMessage(MessageEntity(Ids.id(), chatId, "note", CodeForge.REVIEW, Ids.now()))
+                        dao.upsertMessage(MessageEntity(Ids.id(), chatId, "note", CoreCode.REVIEW, Ids.now()))
                         status.value = "Reviewing its own changes"
                         continue
                     }
@@ -247,8 +261,9 @@ class AgentRunner(private val app: App) {
         finish(chatId, failed)
     }
 
-    /** Code Forge: changes no review has seen yet (a second review only when the first one led to more changes) */
-    internal fun needsReview(s: RunState, mode: ThinkMode) = mode == ThinkMode.FORGE && s.changes > s.reviewedChanges && s.reviews < CodeForge.MAX_REVIEWS
+    /** CoreCode: changes no review has seen yet (a second review only when the first one led to more changes), never over a failed check */
+    internal fun needsReview(s: RunState, mode: ThinkMode) = mode == ThinkMode.CORE && s.changes > s.reviewedChanges && s.reviews < CoreCode.MAX_REVIEWS &&
+        s.core?.reviewOk() != false
 
     private fun needsVerify(s: RunState, mode: ThinkMode) =
         mode.autoVerify && s.modified && !s.verified && s.nudges < 2 && s.verifyFailures < mode.verify && store.codespacePat.value.isNotBlank()
@@ -449,11 +464,11 @@ class AgentRunner(private val app: App) {
                 // the same read-only call a moment ago: reuse its answer instead of asking the network again
                 val key = chatId + "|" + sig; val now = System.currentTimeMillis()
                 val hit = recentReads[key]?.takeIf { now - it.first < READ_REUSE_MS && !it.second.startsWith("ERROR") }
-                if (hit != null) hit.second else Tools.execute(toolCtx, c.name, c.args).also {
+                if (hit != null) hit.second else CoreCode.execute(toolCtx, c.name, c.args).also {
                     recentReads[key] = now to it
                     if (recentReads.size > 200) recentReads.entries.removeIf { e -> now - e.value.first > READ_REUSE_MS }
                 }
-            } else { recentReads.clear(); Tools.execute(toolCtx, c.name, c.args) }   // anything that may change state forgets the reused reads
+            } else { recentReads.clear(); CoreCode.execute(toolCtx, c.name, c.args) }   // anything that may change state forgets the reused reads
         } catch (e: CancellationException) {
             withContext(NonCancellable) {
                 dao.upsertMessage(placeholder.copy(content = "Stopped by the user before this finished.", isError = true))
@@ -502,7 +517,7 @@ class AgentRunner(private val app: App) {
         var tStart = 0L; var tEnd = 0L; var lastThinkEmit = 0L
         val streamed = try {
             LlmRouter.stream(
-                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), CodeForge.mode(app), memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId), Teams.active(app)), llm, Tools.defs + app.mcp.defs() + Teams.defs(app) + app.studio.defs(),
+                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), CoreCode.mode(app), memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId), Teams.active(app)), llm, Tools.defs + app.mcp.defs() + Teams.defs(app) + app.studio.defs() + CoreCode.defs(app),
                 LlmRouter.Hooks(
                     onSwitch = { msg -> dao.upsertMessage(MessageEntity(Ids.id(), chatId, "switch", msg, placeholder.createdAt - 1)) },
                     onWait = { sec -> status.value = "Rate limited, retrying in ${sec}s" },
@@ -520,7 +535,7 @@ class AgentRunner(private val app: App) {
                         runCatching { app.extras.addUsage(chatId, t.prompt, t.completion, p.prices[model], t.estimated, free = model in p.free) }
                     },
                 ),
-                effort = CodeForge.mode(app).effort, think = CodeForge.mode(app),
+                effort = CoreCode.mode(app).effort, think = CoreCode.mode(app),
                 lead = Teams.leadModel(app),
             ) { chunk ->
                 if (tStart > 0L && tEnd == 0L) { tEnd = System.currentTimeMillis(); liveThink.update { it + (id to ThinkLive(tsb.toString(), tStart)) } }
@@ -533,7 +548,7 @@ class AgentRunner(private val app: App) {
             throw e
         }
         // a model without tool support wrote the call as text ({"tool":"read_lines",...}): run it as a real call instead of stopping on the JSON
-        val known = (Tools.defs.map { it.name } + app.mcp.defs().map { it.name } + Teams.defs(app).map { it.name } + app.studio.defs().map { it.name }).toSet()
+        val known = (Tools.defs.map { it.name } + app.mcp.defs().map { it.name } + Teams.defs(app).map { it.name } + app.studio.defs().map { it.name } + CoreCode.defs(app).map { it.name }).toSet()
         val recovered = if (streamed.isEmpty()) Persist.textCalls(sb.toString(), known) else null
         val calls = recovered ?: streamed
         // a closing think tag with no opening one (the reasoning began in an earlier step) moves what came before it into the reasoning
@@ -581,8 +596,8 @@ class AgentRunner(private val app: App) {
         val memory = memoryBlock(chatId)
         val notes = projectNotes(repos)
         val session = sessionNotes(chatId)
-        val full = systemPrompt(repos, CodeForge.mode(app), memory, app.extras.longAnswers.value, notes + session, app.extras.planOn(chatId), Teams.active(app))
-        val tools = (Tools.defs + app.mcp.defs() + Teams.defs(app) + app.studio.defs()).sumOf { it.name.length + it.description.length + it.params.toString().length }
+        val full = systemPrompt(repos, CoreCode.mode(app), memory, app.extras.longAnswers.value, notes + session, app.extras.planOn(chatId), Teams.active(app))
+        val tools = (Tools.defs + app.mcp.defs() + Teams.defs(app) + app.studio.defs() + CoreCode.defs(app)).sumOf { it.name.length + it.description.length + it.params.toString().length }
         val live = dao.messagesOnce(chatId).filter { !it.compacted && it.role != "switch" }
         fun t(n: Int) = Tokens.estimate(n)
         val extra = memory.length + notes.length + session.length
@@ -682,8 +697,9 @@ class AgentRunner(private val app: App) {
     }
 
     /** Window mode: the same instructions Aura always has, plus which tools exist when the sandbox itself runs the task. */
-    fun windowPrompt(github: Boolean = false, team: com.aura.agent.data.AiTeam? = null, tasks: String = ""): String = systemPrompt(team = team, mode = if (CodeForge.on(store, team)) ThinkMode.FORGE else ThinkMode.DEFAULT) + (if (tasks.isNotBlank()) "\n\n" + tasks else "") + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
+    fun windowPrompt(github: Boolean = false, team: com.aura.agent.data.AiTeam? = null, tasks: String = ""): String = systemPrompt(team = team, mode = if (CoreCode.on(store, team)) ThinkMode.CORE else ThinkMode.DEFAULT) + (if (tasks.isNotBlank()) "\n\n" + tasks else "") + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
         "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check, watch, watch_stop, send_file, use_skill, task_create, task_update, task_list, browser_open, browser_handoff" + (if (team != null) ", ${Teams.TOOL}" else "") +
+        (if (CoreCode.on(store, team)) ", restore_file, lesson_save" else "") +
         (if (github) ", plus github_list_runs, github_wait_run, github_run_logs, github_latest_release, github_run_workflow and github_api" else "") + ". " +
         "For current facts, news, prices or versions call research (free live search across the web, news, Wikipedia and developer sites that also reads the best pages). " +
         "Anything that keeps running or takes long (a dev server, a watcher, a long build) goes to bash with background true; then job_output reads it and can wait for a line like 'ready', and job_stop ends it. " +

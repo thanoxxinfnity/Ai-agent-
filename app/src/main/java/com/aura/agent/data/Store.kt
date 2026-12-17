@@ -124,14 +124,17 @@ class Store(ctx: Context) {
     private val _thinkMode = MutableStateFlow(com.aura.agent.agent.ThinkMode.fromId(s("thinkMode")))
     val thinkMode = _thinkMode.asStateFlow()
     fun setThinkMode(m: com.aura.agent.agent.ThinkMode) {
-        if (m == com.aura.agent.agent.ThinkMode.FORGE) { setCodeForge(true); return }   // Code Forge is its own switch, not a level
+        if (m == com.aura.agent.agent.ThinkMode.CORE) { setCoreCode(true); return }   // CoreCode is its own switch, not a level
         _thinkMode.value = m; prefs.edit().putString("thinkMode", m.id).apply()
     }
 
-    /** Code Forge switched on (it works while the model in use is one of the top ones: agent.CodeForge) */
-    private val _codeForge = MutableStateFlow(prefs.getBoolean("codeForge", false))
-    val codeForge = _codeForge.asStateFlow()
-    fun setCodeForge(on: Boolean) { _codeForge.value = on; prefs.edit().putBoolean("codeForge", on).apply() }
+    /**
+     * CoreCode switched on (it works while the model in use is one of the strongest: agent.CoreCode). It was called Code Forge: a choice
+     * saved under that name ("codeForge") still counts, and is moved to the new name the first time it changes.
+     */
+    private val _coreCode = MutableStateFlow(if (prefs.contains("coreCode")) prefs.getBoolean("coreCode", false) else prefs.getBoolean("codeForge", false))
+    val coreCode = _coreCode.asStateFlow()
+    fun setCoreCode(on: Boolean) { _coreCode.value = on; prefs.edit().putBoolean("coreCode", on).remove("codeForge").apply() }
 
     private val _vercelToken = MutableStateFlow(s("vercelToken"))
     val vercelToken = _vercelToken.asStateFlow()

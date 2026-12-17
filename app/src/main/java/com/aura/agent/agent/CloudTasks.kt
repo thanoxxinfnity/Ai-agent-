@@ -96,7 +96,7 @@ class CloudTasks(private val app: App) {
             "You can use the web with the tools research, web_search and fetch_url when they are offered: for current facts, news, prices or versions call research, which searches many free sources and reads the best pages for you. Without tool support: to search, reply with ONLY one JSON line {\"tool\":\"web_search\",\"query\":\"short English keywords\"}; to read a web page or GitHub link, reply with ONLY {\"tool\":\"browse_page\",\"url\":\"https://...\"}. " +
             "The result comes back as the next message; then continue, and answer in plain text when you have enough. Never claim you cannot open links before trying this. " +
             "Write complete, working code with no placeholders or TODOs. Put code, a document or a web page longer than 12 lines inside <artifact title=\"short title\" type=\"code|html|markdown|svg\" language=\"...\">...</artifact> and keep the explanation outside it." +
-            CodeForge.mode(app).let { m -> if (m.thinks) " " + m.prompt + " " + ThinkMode.TAG_PROMPT else " " + m.prompt }
+            CoreCode.mode(app).let { m -> if (m.thinks) " " + m.prompt + " " + ThinkMode.TAG_PROMPT else " " + m.prompt }
         // the search and browser addresses come from the three Settings fields, nothing is built in
         val own = isOwnSandbox()
         val keys = if (own) SandboxKeys.of(app) else emptyList()

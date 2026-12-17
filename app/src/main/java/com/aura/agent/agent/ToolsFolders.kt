@@ -112,7 +112,7 @@ object ToolsFolders {
                     val existed = fs.stat(path) != null
                     if (existed && ctx.store.guardrails.value && !ctx.approve("Replace a file in ${folder.name}", path)) return "DENIED: the user did not approve replacing $path."
                     fs.write(path, content.toByteArray())
-                    ctx.state.changes++   // a change Code Forge reviews before the end
+                    ctx.state.changes++   // a change CoreCode reviews before the end
                     "${if (existed) "Replaced" else "Created"} $path in ${folder.name} (${size(content.length.toLong())})."
                 }
                 "folder_edit" -> {
