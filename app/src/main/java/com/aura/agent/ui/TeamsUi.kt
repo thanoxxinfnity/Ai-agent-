@@ -94,7 +94,7 @@ fun TeamSheet(vm: MainVM, onDismiss: () -> Unit) {
             Text("Team", color = A.text, fontFamily = FontFamily.Serif, fontSize = 24.sp, modifier = Modifier.padding(top = 6.dp))
             Text("For big tasks the AI leads a team of AIs: it plans, picks only the members the task needs, gives each one its part, checks the work and answers you.",
                 color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
-            LazyColumn(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            LazyColumn(Modifier.weight(1f).testTag("team-list"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 item(key = "off") {
                     TeamChoice(R.drawable.ic_chip, "Work alone", "One AI does everything. Best for questions and small tasks.", active == "", "team-off") { vm.extras.setActiveTeam(""); onDismiss() }
                 }
@@ -105,9 +105,10 @@ fun TeamSheet(vm: MainVM, onDismiss: () -> Unit) {
                 }
                 item(key = "company") {
                     // a CEO and four departments: for big projects, with tickets, real checks, rollback and a saved board
-                    TeamChoice(R.drawable.ic_layers, com.aura.agent.agent.Company.NAME, "A CEO and four departments, each with a head and workers on their own models. For big projects: the CEO writes tickets, every ticket must pass its real build or test, and the board is saved.",
+                    TeamChoice(R.drawable.ic_layers, com.aura.agent.agent.Company.NAME, "For big projects: a CEO and four departments of AIs. Every ticket must pass its real build or test, and the board is saved.",
                         active == com.aura.agent.agent.Company.ID, "team-company",
-                        members = listOf("CEO" to com.aura.agent.agent.Company.ceoLabel(company, vm.store)) + com.aura.agent.agent.Company.DEPTS.map { (d, n) -> n to "head and ${com.aura.agent.agent.Company.workers(company, d).size} workers" },
+                        members = listOf("CEO" to com.aura.agent.agent.Company.ceoLabel(company, vm.store),
+                            "4 departments" to "4 heads, ${company.seats.count { !it.head }} workers"),
                         onEdit = { companyEdit = true }) { vm.extras.setActiveTeam(com.aura.agent.agent.Company.ID); onDismiss() }
                 }
                 item(key = "mine-h") {

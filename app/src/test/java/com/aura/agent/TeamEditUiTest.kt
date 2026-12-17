@@ -84,6 +84,7 @@ class TeamEditUiTest : UiBase() {
         ex.saveTeam(com.aura.agent.data.AiTeam("t-c", "Coders", members = listOf(com.aura.agent.data.TeamMember("1", "Builder"), com.aura.agent.data.TeamMember("2", "Tester"))))
         teamRow()
         rule.onNodeWithTag("team-row").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("team-list").performScrollToNode(hasTestTag("team-Coders")); rule.waitForIdle()
         rule.onNodeWithTag("team-Coders-edit", useUnmergedTree = true).performClick(); rule.waitForIdle()
         assertTrue("its own name is fine", rule.onAllNodesWithTag("team-name-taken", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         rule.onNodeWithTag("team-name").performTextClearance()
@@ -125,6 +126,7 @@ class TeamEditUiTest : UiBase() {
         assertEquals("App coders", t.name)
         assertEquals(listOf("Builder", "Checker"), t.members.map { it.name })
         // while the team works the chip shows the lead's model: that is the model answering
+        rule.onNodeWithTag("team-list").performScrollToNode(hasTestTag("team-App coders")); rule.waitForIdle()
         rule.onNodeWithTag("team-App coders").performClick(); rule.waitForIdle()
         assertEquals("t-c", ex.activeTeam.value)
         rule.onNodeWithTag("model-chip").assertTextContains("small-mini", substring = true)

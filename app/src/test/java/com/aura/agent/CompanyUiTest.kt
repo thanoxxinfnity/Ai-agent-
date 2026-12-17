@@ -51,8 +51,8 @@ class CompanyUiTest : UiBase() {
         rule.onNodeWithTag("model-chip").performClick(); rule.waitForIdle()
         rule.onNodeWithTag("model-list").performScrollToNode(hasTestTag("team-row")); rule.waitForIdle()
         click("team-row")
-        assertTrue(text("A CEO and four departments, each with a head and workers on their own models."))
-        assertTrue("the members: the CEO and each department", text("the chat's model") && text("Game & 3D") && text("head and 3 workers"))
+        assertTrue(text("For big projects: a CEO and four departments of AIs."))
+        assertTrue("the CEO and the departments", text("the chat's model") && text("4 heads, 12 workers"))
         // the editor
         click("team-company-edit")
         assertTrue(text("The CEO splits a big job into tickets."))

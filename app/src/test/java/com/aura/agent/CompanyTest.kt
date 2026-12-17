@@ -363,6 +363,59 @@ class CompanyTest {
         } finally { tearDown(); server.shutdown(); sandbox.stop(); home.deleteRecursively() }
     }
 
+    @Test fun in_window_mode_the_sandbox_runs_the_company_the_phone_set_up_and_the_card_follows_it() {
+        Assume.assumeTrue(usable())
+        val home = Files.createTempDirectory("company-window").toFile()
+        val proj = File(home, "calc").absolutePath
+        val sandbox = Sandbox(home).also { it.start() }
+        val seats = CopyOnWriteArrayList<String>()
+        val ceoBodies = CopyOnWriteArrayList<String>()
+        val server = MockWebServer()
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(r: RecordedRequest): MockResponse {
+                val body = r.body.readUtf8()
+                val q = Req(body)
+                if (!q.hasTools) return sse("Company work")
+                if (q.sys.contains("YOUR COMPANY")) {
+                    ceoBodies += body
+                    return if (q.tools == 0) call("company_run", buildJsonObject {
+                        put("project", proj); put("start", true)
+                        put("tickets", buildJsonArray { add(buildJsonObject { put("id", "T1"); put("title", "Calculator"); put("dept", "app"); put("task", "Write calc.py with add(a, b).")
+                            putJsonArray("files") { add("calc.py") }; put("check", "python3 -c \"import calc; assert calc.add(2, 3) == 5\"") }) })
+                    }) else sse("Done: T1 passed its check.")
+                }
+                seats += "${q.ticket}|${q.seat}|${q.model}|${r.path}"
+                return if (q.tools == 0) call("write_file", buildJsonObject { put("path", "$proj/calc.py"); put("content", "def add(a, b):\n    return a + b\n") })
+                else report("wrote add()")
+            }
+        }
+        server.start()
+        try {
+            // the user picked and locked a model for the first App & Web worker: the sandbox calls that one
+            val d = Company.defaultSetup()
+            setUp(server, sandbox, d.copy(planFirst = false, seats = d.seats.map { if (it.id == "app-w1") it.copy(providerId = "co", model = "big-pro", locked = true) else it }))
+            app.extras.setWindowMode(true)
+            app.window.online = { true }; app.window.schedule = {}; app.window.followMs = 100
+            val chat = Ids.id()
+            runBlocking {
+                app.db.dao().upsertChat(ChatEntity(chat, "Company", Ids.now(), Ids.now(), titled = true))
+                app.db.dao().upsertMessage(MessageEntity(Ids.id(), chat, "user", "Build the calculator with the company", Ids.now()))
+                app.window.submit(chat)
+                val end = System.currentTimeMillis() + 90_000
+                while (app.window.pending(chat) != null && System.currentTimeMillis() < end) { app.window.poll(chat); Thread.sleep(100) }
+            }
+            assertTrue("the CEO had the company's tools on the sandbox", Regex("\"name\":\\s*\"company_run\"").containsMatchIn(ceoBodies.first()))
+            assertEquals("def add(a, b):\n    return a + b\n", File(proj, "calc.py").readText())
+            assertEquals(seats.toString(), listOf("T1|App & Web Worker 1|big-pro|/co/v1/chat/completions"), seats.distinct())
+            val live = Company.live.value[chat]
+            assertNotNull("the card followed the sandbox's run", live)
+            assertEquals(listOf("done", "1", "1"), listOf(live!!.state, live.done.toString(), live.total.toString()))
+            assertEquals("App & Web Worker 1", live.tickets.single().by)
+            val msgs = runBlocking { app.db.dao().messagesOnce(chat) }
+            assertEquals("Done: T1 passed its check.", msgs.last { it.role == "assistant" }.content.trim())
+        } finally { tearDown(); server.shutdown(); sandbox.stop(); home.deleteRecursively() }
+    }
+
     @Test fun a_run_stops_at_its_call_limit_or_a_pause_and_goes_on_when_resumed() {
         Assume.assumeTrue(usable())
         val home = Files.createTempDirectory("company-limit").toFile()
