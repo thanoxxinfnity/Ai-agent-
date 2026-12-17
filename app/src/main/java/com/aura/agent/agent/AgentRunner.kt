@@ -517,7 +517,7 @@ class AgentRunner(private val app: App) {
         var tStart = 0L; var tEnd = 0L; var lastThinkEmit = 0L
         val streamed = try {
             LlmRouter.stream(
-                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), CoreCode.mode(app), memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId), Teams.active(app)), llm, Tools.defs + app.mcp.defs() + Teams.defs(app) + app.studio.defs() + CoreCode.defs(app),
+                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), CoreCode.mode(app), memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId), Teams.active(app)), llm, Tools.defs + app.mcp.defs() + Teams.defs(app) + Company.defs(app) + app.studio.defs() + CoreCode.defs(app),
                 LlmRouter.Hooks(
                     onSwitch = { msg -> dao.upsertMessage(MessageEntity(Ids.id(), chatId, "switch", msg, placeholder.createdAt - 1)) },
                     onWait = { sec -> status.value = "Rate limited, retrying in ${sec}s" },
@@ -536,7 +536,7 @@ class AgentRunner(private val app: App) {
                     },
                 ),
                 effort = CoreCode.mode(app).effort, think = CoreCode.mode(app),
-                lead = Teams.leadModel(app),
+                lead = Teams.leadModel(app) ?: Company.ceoModel(app),
             ) { chunk ->
                 if (tStart > 0L && tEnd == 0L) { tEnd = System.currentTimeMillis(); liveThink.update { it + (id to ThinkLive(tsb.toString(), tStart)) } }
                 sb.append(chunk)
@@ -548,7 +548,7 @@ class AgentRunner(private val app: App) {
             throw e
         }
         // a model without tool support wrote the call as text ({"tool":"read_lines",...}): run it as a real call instead of stopping on the JSON
-        val known = (Tools.defs.map { it.name } + app.mcp.defs().map { it.name } + Teams.defs(app).map { it.name } + app.studio.defs().map { it.name } + CoreCode.defs(app).map { it.name }).toSet()
+        val known = (Tools.defs.map { it.name } + app.mcp.defs().map { it.name } + Teams.defs(app).map { it.name } + Company.defs(app).map { it.name } + app.studio.defs().map { it.name } + CoreCode.defs(app).map { it.name }).toSet()
         val recovered = if (streamed.isEmpty()) Persist.textCalls(sb.toString(), known) else null
         val calls = recovered ?: streamed
         // a closing think tag with no opening one (the reasoning began in an earlier step) moves what came before it into the reasoning
@@ -597,7 +597,7 @@ class AgentRunner(private val app: App) {
         val notes = projectNotes(repos)
         val session = sessionNotes(chatId)
         val full = systemPrompt(repos, CoreCode.mode(app), memory, app.extras.longAnswers.value, notes + session, app.extras.planOn(chatId), Teams.active(app))
-        val tools = (Tools.defs + app.mcp.defs() + Teams.defs(app) + app.studio.defs() + CoreCode.defs(app)).sumOf { it.name.length + it.description.length + it.params.toString().length }
+        val tools = (Tools.defs + app.mcp.defs() + Teams.defs(app) + Company.defs(app) + app.studio.defs() + CoreCode.defs(app)).sumOf { it.name.length + it.description.length + it.params.toString().length }
         val live = dao.messagesOnce(chatId).filter { !it.compacted && it.role != "switch" }
         fun t(n: Int) = Tokens.estimate(n)
         val extra = memory.length + notes.length + session.length
@@ -698,7 +698,7 @@ class AgentRunner(private val app: App) {
 
     /** Window mode: the same instructions Aura always has, plus which tools exist when the sandbox itself runs the task. */
     fun windowPrompt(github: Boolean = false, team: com.aura.agent.data.AiTeam? = null, tasks: String = ""): String = systemPrompt(team = team, mode = if (CoreCode.on(store, team)) ThinkMode.CORE else ThinkMode.DEFAULT) + (if (tasks.isNotBlank()) "\n\n" + tasks else "") + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
-        "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check, watch, watch_stop, send_file, use_skill, task_create, task_update, task_list, browser_open, browser_handoff" + (if (team != null) ", ${Teams.TOOL}" else "") +
+        "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check, watch, watch_stop, send_file, use_skill, task_create, task_update, task_list, browser_open, browser_handoff" + (if (team != null) ", ${Teams.TOOL}" else "") + (if (Company.on(app)) ", ${Company.RUN}, ${Company.STATUS}" else "") +
         (if (CoreCode.on(store, team)) ", restore_file, lesson_save" else "") +
         (if (github) ", plus github_list_runs, github_wait_run, github_run_logs, github_latest_release, github_run_workflow and github_api" else "") + ". " +
         "For current facts, news, prices or versions call research (free live search across the web, news, Wikipedia and developer sites that also reads the best pages). " +
@@ -718,9 +718,14 @@ class AgentRunner(private val app: App) {
         val repo = repos.firstOrNull().orEmpty()
         val others = repos.drop(1)
         // the model that answers: the team lead's own model while that team is in use, else the chat's (the router corrects it for Auto mode and backups)
-        val answering = Teams.leadOf(team, store) ?: store.current()
+        val company = if (Company.on(app)) app.extras.company.value else null
+        val answering = Teams.leadOf(team, store) ?: company?.let { Company.ceoOf(it, store) } ?: store.current()
         val base = SYSTEM + identityLine(answering?.second.orEmpty(), answering?.first?.name.orEmpty()) + "\n\nThe user's selected app language is ${com.aura.agent.ui.AppLocale.aiName(app.extras.language.value)}; reply in that language unless the user writes in another one (Hinglish stays Hinglish)." + (if (long) "\n\n" + LONG_ANSWERS else "") + (com.aura.agent.data.ReplyStyles.of(app.extras.replyStyle.value)?.let { "\n\n" + it.prompt } ?: "") + (if (mode.prompt.isNotBlank()) "\n\n" + mode.prompt else "") + (if (memory.isNotBlank()) "\n\n" + memory else "") + (if (notes.isNotBlank()) "\n\n" + notes else "") + (if (plan) "\n\n" + PLAN_MODE else "") + ToolsVault.promptBlock(app.extras.vault.value).let { if (it.isBlank()) "" else "\n\n" + it } + (if (app.extras.hasSandbox()) SandboxKeys.promptNote(SandboxKeys.of(app)).let { if (it.isBlank()) "" else "\n\nOn the sandbox (the cloud_* tools): " + it } else "") + (if (repo.isNotBlank()) "\n\nActive repository for this chat: $repo. Repo tools use it by default and the codespace opens it automatically. Other repositories can be cloned with cloud_clone." + (if (others.isNotEmpty()) "\nAlso attached to this chat: ${others.joinToString(", ")}. The user connected them on purpose: pass repo to a tool to work in one of them (for example repo=\"${others.first()}\"), and use cloud_clone to bring one into the codespace." else "") else "\n\nNo repository is attached to this chat. If the user wants code written, ask in their language where it should go: a GitHub repository (an existing one or a new one with github_create_repo) or their phone (the phone workspace). Do not push anything to GitHub unless they choose it.")
-        val withTeam = if (team != null) base + "\n\n" + Teams.leadPrompt(team, store) else base
+        val withTeam = when {
+            team != null -> base + "\n\n" + Teams.leadPrompt(team, store)
+            company != null -> base + "\n\n" + Company.leadPrompt(company, store)
+            else -> base
+        }
         if (skills.isEmpty()) return withTeam
         return withTeam + "\n\nAvailable skills (call use_skill with the name to load the full instructions when the task matches):\n" +
             skills.joinToString("\n") { "- ${it.name}: ${it.description}" }

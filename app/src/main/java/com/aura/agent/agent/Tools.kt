@@ -145,7 +145,7 @@ object Tools {
 
     /** the tools that only look: they still work while the user has not approved a plan */
     val PLAN_ALLOWED: Set<String> by lazy {
-        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + LocalTools.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "search_memory", "delegate", "delegate_collect", Teams.TOOL, "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list", "list_panels", "read_panel", "suggest_actions")
+        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + LocalTools.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "search_memory", "delegate", "delegate_collect", Teams.TOOL, Company.RUN, Company.STATUS, "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list", "list_panels", "read_panel", "suggest_actions")
     }
 
     suspend fun execute(ctx: ToolCtx, name: String, argsJson: String): String {
@@ -177,6 +177,8 @@ object Tools {
             if (v.action == "ask" && (ctx.readOnly || !ctx.approve("Your rule asks first: $name", "$why\n" + argsJson.take(500)))) return "DENIED: the user did not approve this call ($why). Do not retry it."
         }
         if (name == Teams.TOOL) return if (ctx.readOnly) "ERROR: team members cannot assign work; report back to the lead instead." else Teams.run(ctx, a)
+        if (name == Company.RUN) return if (ctx.readOnly) "ERROR: only the CEO runs the company." else Company.run(ctx, a)
+        if (name == Company.STATUS) return Company.status(ctx, a)
         if (name in ToolsPro.NAMES) return ToolsPro.run(ctx, name, a)
         if (name in ToolsVercel.NAMES) return ToolsVercel.run(ctx, name, a)
         if (name in ToolsMemory.NAMES) return ToolsMemory.run(ctx, name, a)
@@ -526,6 +528,8 @@ object Tools {
         "read_lines" -> "Reading lines"
         "delegate" -> "Research sub-agents"
         Teams.TOOL -> "Team at work"
+        Company.RUN -> "The company is at work"
+        Company.STATUS -> "Checking the company board"
         "delegate_collect" -> "Collecting research"
         "use_skill" -> "Loading skill"
         "create_skill" -> "Saving skill"

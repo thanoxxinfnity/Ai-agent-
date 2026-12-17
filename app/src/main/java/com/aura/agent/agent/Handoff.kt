@@ -23,11 +23,17 @@ object Handoff {
         "attachment_to_repo", "github_delete_file", "github_commit_files", "generate_image", "push_folder_to_repo", "cloud_upload", "vercel_deploy",
     )
 
+    private val COMPANY_DONE = Regex("^- \\S+ \\[[^\\]]+] .*?: done by .*?\\. Files: (.+?)(?:\\. Check passed: .*|\\. .*|\\.?)$")
+
     private fun flat(s: String, max: Int) = s.replace(Regex("\\s+"), " ").trim().let { if (it.length > max) it.take(max - 1) + "..." else it }
 
     /** the files this run touched, read from the tool calls it made */
     fun changedFiles(msgs: List<MessageEntity>): List<String> {
         val out = LinkedHashSet<String>()
+        for (m in msgs) if (m.role == "tool" && !m.isError && m.toolName == Company.RUN) {
+            // the Company's report names the files of each ticket that passed its check
+            for (line in m.content.lines()) COMPANY_DONE.find(line)?.let { r -> r.groupValues[1].split(", ").map { it.trim() }.filter { it.isNotBlank() }.forEach { out += it } }
+        }
         for (m in msgs) if (m.role == "tool" && !m.isError && m.toolName in CHANGERS) {
             val o = runCatching { AppJsonLenient.parseToJsonElement(m.toolArgs.orEmpty()) as? JsonObject }.getOrNull() ?: continue
             val p = (o["path"] as? JsonPrimitive)?.contentOrNull ?: (o["save_to_repo_path"] as? JsonPrimitive)?.contentOrNull ?: (o["project"] as? JsonPrimitive)?.contentOrNull

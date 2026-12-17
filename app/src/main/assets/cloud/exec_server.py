@@ -815,6 +815,11 @@ def _activity(name, a):
     if name == "team_assign":
         n = len(a.get("assignments") or [])
         return "Team at work: %d assignment%s" % (n, "" if n == 1 else "s")
+    if name == "company_run":
+        n = len(a.get("tickets") or [])
+        return ("Planning %d ticket%s" % (n, "" if n == 1 else "s")) if n and not (a.get("start") or a.get("resume")) else "The company is at work"
+    if name == "company_status":
+        return "Checking the company board"
     if name == "github_wait_run":
         return "Waiting for the build"
     if name == "github_run_logs":
@@ -2658,6 +2663,8 @@ def _llm_call(spec, system, messages, task=None, tools=True):
             break
         except Exception as e:
             last = "could not reach the provider from this machine: %s" % e
+        if task is not None and task.get("fail_fast") and attempt >= 1:
+            break   # a company seat: the next model in its chain takes over instead of waiting here
         if waiting:
             if busy_until is None:
                 busy_until = time.time() + BUSY_FOR * RETRY_SCALE
@@ -3225,6 +3232,8 @@ def _task_tools(task):
         tools.append(SKILL_TOOL)
     if task.get("team"):
         tools.append(TEAM_TOOL)
+    if task.get("company"):
+        tools += COMPANY_TOOLS
     if task.get("cc") is not None:
         tools += [RESTORE_TOOL, LESSON_TOOL]
     return tools
@@ -3286,6 +3295,10 @@ def _extra_tool(name, a, task):
         return _task_tool(task, name, a)
     if name == "team_assign":
         return _team_assign(task, a)
+    if name == "company_run":
+        return _company_run(task, a)
+    if name == "company_status":
+        return _company_status(task, a)
     if name == "watch":
         return _watch_start(task, a)
     if name == "watch_stop":
@@ -3313,7 +3326,7 @@ TEAM_MAX = 6
 TEAM_STEPS = 14
 TEAM_PARALLEL = 3
 TEAM_READ_TOOLS = {"read_file", "list_dir", "search_files", "web_search", "research", "fetch_url", "use_skill"}
-TEAM_NEVER = {"team_assign", "schedule_check", "watch", "watch_stop", "send_file", "task_create", "task_update", "browser_open", "browser_handoff"}
+TEAM_NEVER = {"team_assign", "company_run", "company_status", "schedule_check", "watch", "watch_stop", "send_file", "task_create", "task_update", "browser_open", "browser_handoff"}
 
 
 class _MemberTask(dict):
@@ -4516,6 +4529,772 @@ RESTORE_TOOL = _fn("restore_file", "CoreCode: put a file back to its version bef
                    {"path": {"type": "string"}, "to": {"type": "string", "enum": ["previous", "start"]}}, ["path"])
 
 
+# ---------- Company: the lead is the CEO; four departments, each a head and 3-6 workers, run tickets from a board on disk ----------
+# The CEO splits a goal into tickets (one department, the only files it may change, the real command that proves it works, what it
+# waits for). The board lives in the project's .aura-company folder, so a closed app, a lost network or a timeout only pauses it:
+# company_run {"resume": true} goes on where it stopped. Rules kept by code, not by prompts: one ticket at a time per file, a worker
+# reports a short JSON to its head, a ticket passes only when its real check passes, 2 worker attempts then the head takes over (3 to 5
+# in all), only the real error log goes back, every edit is backed up and a failed ticket is rolled back (its failed version kept),
+# nothing is deleted and no dangerous command runs without the user, a busy or failing model hands over to the next one, a hard limit
+# of model calls, a pause button, and only the seats with a ticket run (the rest use no memory).
+COMPANY_DEPTS = {"app": "App & Web", "game": "Game & 3D", "ai": "AI & Backend", "qa": "QA & Testing"}
+COMPANY_DIR = ".aura-company"
+COMPANY_MAX_TICKETS = 40
+COMPANY_WORKER_TRIES = 2
+COMPANY_STEPS = 16
+COMPANY_CHECK_TIMEOUT = 300
+COMPANY_CTX_MAX = 60000
+COMPANY_TOOL_NAMES = {"bash", "read_file", "write_file", "edit_file", "list_dir", "search_files", "web_search", "research", "fetch_url",
+                      "use_skill", "restore_file", "lesson_save"}
+COMPANY_READ_NAMES = {"bash", "read_file", "list_dir", "search_files", "web_search", "research", "fetch_url", "use_skill"}
+_COMPANY_DANGER = re.compile(
+    r"(^|[\s;&|(])(sudo|su|rm|rmdir|unlink|shred|mkfs\S*|dd|shutdown|reboot|halt|poweroff|chown|kill|killall|pkill|crontab)(\s|$)"
+    r"|\bgit\s+(push|clean|reset\s+--hard|checkout\s+--|branch\s+-[dD]|rebase|filter-branch|stash\s+(drop|clear))\b"
+    r"|\bfind\b[^|;&]*\s-delete\b|\bchmod\s+-R\b|\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z)?sh\b|>\s*/dev/sd|:\(\)\s*\{"
+    r"|\b(npm|yarn|pnpm)\s+publish\b|\bdocker\s+(rm|rmi|system\s+prune)\b|\bos\.remove\(|\bshutil\.rmtree\(|\bunlinkSync\(|\brmSync\(", re.I)
+COMPANY_TOOLS = [
+    _fn("company_run", "Run your company: the departments' heads and workers do the tickets you write, each on its own model, with a real check "
+        "for every ticket that changes files. The board is saved in the project, so a stopped run resumes where it stopped. Without \"start\" (and "
+        "while the user wants to see plans first) it saves the plan and returns it as a dry run; nothing runs.",
+        {"project": {"type": "string", "description": "The project folder (made if missing); its CONTEXT.md is read by every agent. Default: the work folder"},
+         "goal": {"type": "string", "description": "The goal of this run, in one or two sentences"},
+         "tickets": {"type": "array", "description": "Up to %d tickets; a ticket with an id already on the board replaces it unless it is done" % COMPANY_MAX_TICKETS,
+                     "items": {"type": "object", "properties": {
+                         "id": {"type": "string", "description": "Short id: T1, T2..."},
+                         "title": {"type": "string"},
+                         "dept": {"type": "string", "description": "app (App & Web), game (Game & 3D), ai (AI & Backend) or qa (QA & Testing)"},
+                         "task": {"type": "string", "description": "Everything the worker needs: what to build or fix, the details, what done means"},
+                         "files": {"type": "array", "items": {"type": "string"}, "description": "The only files it may change, relative to the project (a folder ends with /). None: it only reads"},
+                         "check": {"type": "string", "description": "The real command that proves it works (build, compile, tests, lint), run in the project folder. Required with files"},
+                         "depends_on": {"type": "array", "items": {"type": "string"}, "description": "Ticket ids that must be done first"},
+                         "worker": {"type": "string", "description": "Optional: a worker of that department by name"},
+                         "model": {"type": "string", "description": "Optional: one of the user's models for this ticket's seats (unlocked seats only)"}},
+                         "required": ["id", "title", "dept", "task"]}},
+         "start": {"type": "boolean", "description": "true: run the saved plan (after the user approved it)"},
+         "resume": {"type": "boolean", "description": "true: go on with the board where it stopped"},
+         "dry_run": {"type": "boolean", "description": "true: only check and save the plan"}}, []),
+    _fn("company_status", "The company board of a project: every ticket, who has it, its state, attempts and the model calls used.",
+        {"project": {"type": "string"}}, []),
+]
+COMPANY_LOCK = threading.Lock()
+
+
+class _CompanyHalt(Exception):
+    """The run stops dispatching: the user paused it, or the model-call limit was reached."""
+
+
+def _shq(s):
+    return "'" + str(s).replace("'", "'\\''") + "'"
+
+
+def _company_dept(x):
+    s = re.sub(r"[^a-z0-9]", "", str(x or "").lower())
+    if s in COMPANY_DEPTS:
+        return s
+    for k, words in (("app", ("app", "web", "frontend", "android", "mobile", "ui")), ("game", ("game", "3d", "godot", "blender", "unity")),
+                     ("ai", ("ai", "backend", "server", "api", "data", "ml")), ("qa", ("qa", "test", "testing", "quality"))):
+        if any(w in s for w in words):
+            return k
+    return None
+
+
+def _company_clean(c):
+    """The company the app sent: its seats (each with a model the sandbox can call, or none: then the head's or the CEO's), the limits."""
+    if not isinstance(c, dict):
+        return None
+    seats = []
+    for s in (c.get("seats") or [])[:40]:
+        if not isinstance(s, dict) or _company_dept(s.get("dept")) is None or not str(s.get("name") or "").strip():
+            continue
+        spec = s.get("spec") if isinstance(s.get("spec"), dict) else None
+        if spec and (not str(spec.get("url", "")).startswith(("http://", "https://")) or not spec.get("model")):
+            spec = None
+        seats.append({"id": str(s.get("id") or s["name"])[:40], "dept": _company_dept(s["dept"]), "head": bool(s.get("head")),
+                      "name": " ".join(str(s["name"]).split())[:40], "role": " ".join(str(s.get("role") or "").split())[:120], "spec": spec,
+                      "model": str(s.get("model") or "")[:80], "locked": bool(s.get("locked"))})
+    if not seats:
+        return None
+    models = []
+    for x in (c.get("models") or [])[:20]:
+        spec = x.get("spec") if isinstance(x, dict) and isinstance(x.get("spec"), dict) else None
+        if spec and str(spec.get("url", "")).startswith(("http://", "https://")) and spec.get("model") and str(x.get("name") or "").strip():
+            models.append({"name": str(x["name"]).strip()[:80], "id": str(x.get("id") or x["name"])[:200], "spec": spec})
+
+    def num(k, d, lo, hi):
+        try:
+            return max(lo, min(int(c.get(k) or d), hi))
+        except (TypeError, ValueError):
+            return d
+    return {"seats": seats, "models": models, "attempts": num("attempts", 4, 3, 5), "budget": num("budget", 300, 10, 5000),
+            "parallel": num("parallel", 3, 1, 4), "plan_first": c.get("plan_first") is not False}
+
+
+def _company_project(a):
+    p = os.path.expanduser(str(a.get("project") or "").strip() or AGENT_WORK)
+    if not os.path.isabs(p):
+        p = os.path.join(AGENT_WORK, p)
+    p = os.path.abspath(p)
+    os.makedirs(os.path.join(p, COMPANY_DIR), exist_ok=True)
+    return p
+
+
+def _company_rel(project, f):
+    """A ticket's file as a path inside the project ("src/a.py", a folder "src/"), or None when it points outside."""
+    f = str(f or "").strip().replace("\\", "/")
+    if not f:
+        return None
+    folder = f.endswith("/")
+    full = os.path.abspath(f if os.path.isabs(f) else os.path.join(project, f))
+    if full != project and not full.startswith(project + os.sep):
+        return None
+    rel = os.path.relpath(full, project).replace(os.sep, "/")
+    if rel == "." or rel.startswith(COMPANY_DIR):
+        return None
+    return rel + ("/" if folder else "")
+
+
+def _company_overlap(a, b):
+    """True when two tickets' files meet: the same file, or one inside the other's folder."""
+    for x in a:
+        for y in b:
+            if x == y or (x.endswith("/") and y.startswith(x)) or (y.endswith("/") and x.startswith(y)):
+                return True
+    return False
+
+
+def _company_tickets(raw, project, known=()):
+    """The CEO's tickets, checked. Returns (tickets, problems); with problems nothing is saved."""
+    out, problems = [], []
+    if not isinstance(raw, list):
+        return [], ["tickets must be a list"]
+    if len(raw) > COMPANY_MAX_TICKETS:
+        problems.append("at most %d tickets in one plan (%d given)" % (COMPANY_MAX_TICKETS, len(raw)))
+    for i, x in enumerate(raw[:COMPANY_MAX_TICKETS]):
+        if not isinstance(x, dict):
+            problems.append("ticket %d is not an object" % (i + 1))
+            continue
+        tid = re.sub(r"[^A-Za-z0-9_-]", "", str(x.get("id") or ""))[:12] or "T%d" % (i + 1)
+        dept = _company_dept(x.get("dept"))
+        title = " ".join(str(x.get("title") or "").split())[:120]
+        text = str(x.get("task") or "").strip()[:6000]
+        if dept is None:
+            problems.append("%s: dept must be app, game, ai or qa (not %r)" % (tid, str(x.get("dept") or "")[:30]))
+        if not title or not text:
+            problems.append("%s: title and task are required" % tid)
+        files, bad = [], []
+        for f in (x.get("files") or [])[:40] if isinstance(x.get("files"), list) else []:
+            r = _company_rel(project, f)
+            (files.append(r) if r else bad.append(str(f)[:80]))
+        if bad:
+            problems.append("%s: these files are outside the project: %s" % (tid, ", ".join(bad)))
+        check = " ".join(str(x.get("check") or "").split())[:500]
+        if files and not check:
+            problems.append("%s changes files, so it needs a check: the real build, compile, test or lint command that proves it works" % tid)
+        deps = [re.sub(r"[^A-Za-z0-9_-]", "", str(d))[:12] for d in (x.get("depends_on") or []) if str(d).strip()] \
+            if isinstance(x.get("depends_on"), list) else []
+        out.append({"id": tid, "title": title, "dept": dept or "app", "task": text, "files": list(dict.fromkeys(files)), "check": check,
+                    "deps": list(dict.fromkeys(d for d in deps if d and d != tid)), "worker": " ".join(str(x.get("worker") or "").split())[:40],
+                    "model": str(x.get("model") or "").strip()[:80], "status": "todo", "attempts": 0, "by": "", "result": "", "error": "",
+                    "log": "", "updated": 0})
+    ids = [t["id"] for t in out]
+    for d in sorted(set(x for x in ids if ids.count(x) > 1)):
+        problems.append("ticket id %s is used twice" % d)
+    have = set(ids) | set(known)
+    for t in out:
+        for d in t["deps"]:
+            if d not in have:
+                problems.append("%s waits for %s, which is not a ticket" % (t["id"], d))
+    # a ticket that waits for itself through others would never start
+    graph = {t["id"]: t["deps"] for t in out}
+    state = {}
+
+    def cyc(n, path):
+        if state.get(n) == 1:
+            return path[path.index(n):] + [n]
+        if state.get(n) == 2 or n not in graph:
+            return None
+        state[n] = 1
+        for d in graph[n]:
+            c = cyc(d, path + [n])
+            if c:
+                return c
+        state[n] = 2
+        return None
+    for n in graph:
+        c = cyc(n, [])
+        if c:
+            problems.append("these tickets wait for each other in a circle: " + " -> ".join(c))
+            break
+    return out, problems
+
+
+def _company_board_path(project):
+    return os.path.join(project, COMPANY_DIR, "board.json")
+
+
+def _company_load(project):
+    try:
+        with open(_company_board_path(project)) as f:
+            b = json.load(f)
+        return b if isinstance(b, dict) and isinstance(b.get("tickets"), list) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _company_save(board):
+    """Written whole and swapped in, so a crash never leaves half a board."""
+    path = _company_board_path(board["project"])
+    board["updated"] = int(time.time())
+    tmp = path + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(board, f, indent=1)
+    os.replace(tmp, path)
+
+
+def _company_audit(project, **kv):
+    """One short line per event: when, which ticket, which agent and model, what happened, which files."""
+    kv["at"] = int(time.time())
+    try:
+        with open(os.path.join(project, COMPANY_DIR, "audit.jsonl"), "a") as f:
+            f.write(json.dumps(kv)[:2000] + "\n")
+    except OSError:
+        pass
+
+
+def _company_seat(co, name):
+    low = str(name or "").strip().lower()
+    for s in co["seats"]:
+        if s["name"].lower() == low or s["id"].lower() == low:
+            return s
+    for s in co["seats"]:
+        if low and (low in s["name"].lower()):
+            return s
+    return None
+
+
+def _company_head(co, dept):
+    return next((s for s in co["seats"] if s["dept"] == dept and s["head"]), None)
+
+
+def _company_chain(task, co, board, t, seat):
+    """The models a seat's work runs on, in order: its own (or the one the CEO gave an unlocked seat), then its head's, then the CEO's."""
+    out = []
+    own = seat.get("spec") if seat else None
+    want = t.get("model") or (board.get("seat_models") or {}).get(seat["id"] if seat else "")
+    if seat and want and not seat["locked"]:
+        m = _team_model({"models": co["models"]}, want)
+        if m:
+            own = m["spec"]
+    head = _company_head(co, seat["dept"]) if seat else None
+    for spec in (own, head.get("spec") if head else None, task["spec"]):
+        if spec and not any(spec.get("url") == o.get("url") and spec.get("model") == o.get("model") for o in out):
+            out.append(spec)
+    return out
+
+
+def _company_ctx(project):
+    """CONTEXT.md of the project, for every agent (the start of it, when it is long)."""
+    try:
+        with open(os.path.join(project, "CONTEXT.md"), errors="replace") as f:
+            text = f.read(6001)
+        return text[:6000] + ("\n[... CONTEXT.md goes on; read_file it for the rest]" if len(text) > 6000 else "")
+    except OSError:
+        return ""
+
+
+def _company_prompt(co, seat, t, project, writes):
+    dept = COMPANY_DEPTS[seat["dept"]]
+    who = "the head of %s" % dept if seat["head"] else "a worker in %s" % dept
+    b = ["You are %s, %s in an AI software company. The CEO plans the work as tickets; you do ticket %s." % (seat["name"], who, t["id"])]
+    if seat.get("role"):
+        b.append("Your role: %s." % seat["role"])
+    b.append("The project folder is %s; run commands there (cd %s && ...). Every agent of the company follows its CONTEXT.md." % (project, _shq(project)))
+    ctx = _company_ctx(project)
+    b.append(("CONTEXT.md:\n" + ctx) if ctx else "The project has no CONTEXT.md yet.")
+    if writes:
+        b.append("You may change ONLY these files: %s. Other agents own the rest; if a fix needs another file, say so in your report. "
+                 "Change files only with write_file and edit_file (every edit is backed up). Write complete, real code: no placeholders, "
+                 "no dummy data, no TODOs." % ", ".join(t["files"]))
+        b.append("When you are done, the company runs this check for real: %s. It passes only when that command passes, so run it yourself "
+                 "first (with bash) and fix what fails." % t["check"])
+    else:
+        b.append("This ticket only reads and researches: you cannot change files.")
+    b.append("Deleting files, pushing, installing system software and other risky commands need the user's approval: do not run them; "
+             "say in your report what should be run and why.")
+    b.append('Do not chat. When you finish, answer ONLY with one line of JSON for your head: {"status": "done" or "failed", "result": '
+             '"what you did, in one or two sentences", "error": "the real error if it failed, else empty"}.')
+    return "\n\n".join(b)
+
+
+def _company_report(text):
+    """The agent's short JSON report; plain text counts as its result."""
+    s = _split_think(text or "")[0].strip()
+    for m in reversed(list(re.finditer(r"\{[^{}]*\}", s, re.S))):
+        try:
+            o = json.loads(m.group(0))
+        except ValueError:
+            continue
+        if isinstance(o, dict) and str(o.get("status") or "").lower() in ("done", "failed", "blocked"):
+            return {"status": str(o["status"]).lower(), "result": str(o.get("result") or "")[:800], "error": str(o.get("error") or "")[:1500]}
+    return {"status": "done" if s else "failed", "result": s[:800], "error": "" if s else "it returned nothing"}
+
+
+def _company_compact(msgs):
+    """Keeps one agent's conversation small: older tool output is cut first, the task and the last steps stay whole."""
+    size = sum(len(str(m.get("content") or "")) for m in msgs)
+    for m in msgs[1:-6]:
+        if size <= COMPANY_CTX_MAX:
+            break
+        c = str(m.get("content") or "")
+        if m.get("role") == "tool" and len(c) > 400:
+            m["content"] = c[:300] + "\n[older output trimmed to save memory]"
+            size -= len(c) - len(m["content"])
+
+
+def _company_gate(name, a, t, project):
+    """What an agent may not do in its ticket, or None when the call is fine."""
+    if name in ("write_file", "edit_file"):
+        if not t["files"]:
+            return "ERROR: ticket %s only reads; it cannot change files." % t["id"]
+        r = _company_rel(project, a.get("path"))
+        if r is None or not any(r == f or (f.endswith("/") and r.startswith(f)) for f in t["files"]):
+            return "ERROR: ticket %s may change only %s (another agent may own %s). Put the change you need in your report." % (
+                t["id"], ", ".join(t["files"]), a.get("path"))
+    if name == "bash":
+        cmd = str(a.get("command") or "")
+        if a.get("background"):
+            return "ERROR: background jobs are not for tickets; run the command and wait for it."
+        if _COMPANY_DANGER.search(cmd):
+            return ("BLOCKED: this command needs the user's approval (it deletes, pushes or changes the system). Do not run it another way; "
+                    "say in your report what should be run and why, and the CEO will ask the user.")
+        if not t["files"] and _core_mutates(cmd):
+            return "ERROR: ticket %s only reads; this command changes files." % t["id"]
+    return None
+
+
+class _SeatTask(dict):
+    """A seat's view of the CEO's task: its own tools, its ticket's guard and a fast hand-over when its model is busy; the rest (keys,
+    the work folder, Stop) is the CEO's task."""
+
+    def __init__(self, parent, name, tools, cc):
+        super().__init__(tools=tools, cc=cc, fail_fast=True)
+        self.parent, self.name = parent, name
+
+    def get(self, k, d=None):
+        if k == "cancel":
+            return self.parent.get(k, d)
+        return super().get(k, d) if k in self else self.parent.get(k, d)
+
+    def __getitem__(self, k):
+        if k == "cancel" or k not in self:
+            return self.parent[k]
+        return super().__getitem__(k)
+
+    def __setitem__(self, k, v):
+        if k == "live":
+            self.parent["live"] = ("%s: %s" % (self.name, v))[:90]
+            return
+        super().__setitem__(k, v)
+
+
+class _CompanyRun(object):
+    def __init__(self, task, co, board):
+        self.task, self.co, self.board = task, co, board
+        self.project = board["project"]
+        self.lock = threading.RLock()
+        self.cond = threading.Condition(self.lock)
+        self.running = {}   # ticket id -> (seat name, attempt)
+        self.halt = None
+
+    # -- live state for the app
+    def status(self):
+        with self.lock:
+            ts = self.board["tickets"]
+            return {"state": self.board["state"], "project": self.project, "goal": self.board.get("goal", "")[:200],
+                    "done": sum(1 for t in ts if t["status"] == "done"), "failed": sum(1 for t in ts if t["status"] in ("failed", "blocked")),
+                    "total": len(ts), "calls": self.board["calls"], "budget": self.board["budget"],
+                    "active": [{"ticket": k, "who": v[0], "dept": COMPANY_DEPTS[self.find(k)["dept"]], "attempt": v[1], "head": v[2]}
+                               for k, v in self.running.items()],
+                    "tickets": [{"id": t["id"], "title": t["title"], "dept": COMPANY_DEPTS[t["dept"]], "status": t["status"],
+                                 "by": t["by"], "attempts": t["attempts"]} for t in ts]}
+
+    def find(self, tid):
+        return next(t for t in self.board["tickets"] if t["id"] == tid)
+
+    def changed(self):
+        with self.lock:
+            _company_save(self.board)
+            _agent_event(self.task, {"t": "company", "d": self.status()})
+
+    def stop_reason(self):
+        if self.task["cancel"]:
+            raise Cancelled()
+        ctl = self.task.get("company_ctl")
+        if ctl == "pause":
+            return "paused"
+        if self.board["calls"] >= self.board["budget"]:
+            return "budget"
+        return None
+
+    # -- one model call, counted, on the seat's chain of models
+    def llm(self, chain, system, msgs, sub, t, seat):
+        last = None
+        for i, spec in enumerate(chain):
+            why = self.stop_reason()
+            if why:
+                raise _CompanyHalt(why)
+            with self.lock:
+                self.board["calls"] += 1
+            try:
+                return _llm_call(dict(spec), system, msgs, sub)
+            except RuntimeError as e:
+                last = e
+                if i + 1 < len(chain):
+                    _company_audit(self.project, ticket=t["id"], agent=seat["name"], model=spec.get("model"),
+                                   event="model failed, the next one takes over", error=str(e)[:200])
+        raise last or RuntimeError("no model answered")
+
+    # -- one attempt by one seat
+    def attempt(self, t, seat, n, error, guard):
+        writes = bool(t["files"])
+        names = COMPANY_TOOL_NAMES if writes else COMPANY_READ_NAMES
+        tools = [x for x in self.task["tools"] if x["function"]["name"] in names]
+        if writes:
+            tools += [x for x in (RESTORE_TOOL, LESSON_TOOL) if x["function"]["name"] not in {y["function"]["name"] for y in tools}]
+        allowed = {x["function"]["name"] for x in tools}
+        sub = _SeatTask(self.task, seat["name"], tools, guard if writes else None)
+        brief = "Ticket %s: %s\n\n%s" % (t["id"], t["title"], t["task"])
+        if writes:
+            brief += "\n\nFiles you may change: %s\nCheck: %s" % (", ".join(t["files"]), t["check"])
+        if n > 1:
+            brief += "\n\nAttempt %d of %d. The last attempt failed. The real error log:\n%s" % (n, self.board["attempts"], error[-3000:])
+        if seat["head"] and n > COMPANY_WORKER_TRIES:
+            brief += "\n\nThe worker could not get it to pass in %d attempts, so it is yours now, as the head: find the real cause." % COMPANY_WORKER_TRIES
+        system = _company_prompt(self.co, seat, t, self.project, writes)
+        msgs = [{"role": "user", "content": brief}]
+        chain = _company_chain(self.task, self.co, self.board, t, seat)
+        last = ""
+        for step in range(COMPANY_STEPS):
+            _company_compact(msgs)
+            resp = self.llm(chain, system, msgs, sub, t, seat)
+            msg = (resp.get("choices") or [{}])[0].get("message") or {}
+            last, calls = msg.get("content") or "", msg.get("tool_calls") or []
+            msgs.append(dict({"role": "assistant", "content": last}, **({"tool_calls": calls} if calls else {})))
+            if not calls:
+                return _company_report(last)
+            for c in calls:
+                fn = c.get("function") or {}
+                name = fn.get("name", "")
+                try:
+                    a = json.loads(fn.get("arguments") or "{}")
+                except ValueError:
+                    a = {}
+                a = a if isinstance(a, dict) else {}
+                out = ("ERROR: %s is not a tool for tickets." % name) if name not in allowed else _company_gate(name, a, t, self.project)
+                if out is None:
+                    sub["live"] = _activity(name, a)
+                    out, err = _agent_tool(name, fn.get("arguments"), sub)
+                    out = _hide(out, _task_secrets(self.task))
+                    if name in ("write_file", "edit_file") and not err:
+                        _company_audit(self.project, ticket=t["id"], agent=seat["name"], event=name, files=[_company_rel(self.project, a.get("path"))])
+                elif out.startswith("BLOCKED"):
+                    _company_audit(self.project, ticket=t["id"], agent=seat["name"], event="blocked a risky command", command=str(a.get("command"))[:200])
+                msgs.append({"role": "tool", "tool_call_id": c.get("id") or "s%d" % step, "content": out[:3500]})
+        return {"status": "failed", "result": "", "error": "ran out of steps. Last notes: " + _split_think(last)[0].strip()[:600]}
+
+    def check(self, t):
+        """The ticket's real check, in the project folder, with a hard timeout. Returns (passed, log)."""
+        out_path = os.path.join(self.project, COMPANY_DIR, "check-%s.log" % t["id"])
+        with open(out_path, "w") as out:
+            p = subprocess.Popen(t["check"], shell=True, executable="/bin/bash", cwd=self.project, stdout=out, stderr=subprocess.STDOUT,
+                                 env=_agent_env(self.task), start_new_session=True)
+            end = time.time() + COMPANY_CHECK_TIMEOUT
+            while p.poll() is None and time.time() < end and not self.task["cancel"]:
+                time.sleep(0.2)
+            timed_out = p.poll() is None
+            if timed_out or self.task["cancel"]:
+                _kill(p)
+                try:
+                    p.wait(5)
+                except subprocess.TimeoutExpired:
+                    pass
+        with open(out_path, errors="replace") as f:
+            log = f.read()[-6000:]
+        if timed_out:
+            log += "\n[timed out after %ds: the check was stopped]" % COMPANY_CHECK_TIMEOUT
+        if self.task["cancel"]:
+            raise Cancelled()
+        code = p.returncode if not timed_out else 124
+        return code == 0, (log.strip() + "\n[exit %s]" % code)[-4000:]
+
+    def keep_failed(self, t, guard):
+        """The failed version of each changed file is kept apart, then the ticket's files go back to how they were before it."""
+        dest = os.path.join(self.project, COMPANY_DIR, "failed", t["id"])
+        for path in list(guard.stacks):
+            if os.path.isfile(path):
+                rel = os.path.relpath(path, self.project)
+                if not rel.startswith(".."):
+                    os.makedirs(os.path.dirname(os.path.join(dest, rel)) or dest, exist_ok=True)
+                    shutil.copyfile(path, os.path.join(dest, rel))
+        self.roll_back(guard)
+
+    @staticmethod
+    def roll_back(guard):
+        for path in list(guard.stacks):
+            guard.restore({"path": path, "to": "start"})
+
+    # -- one ticket, start to end
+    def ticket(self, t, worker):
+        guard = CoreGuard("co-%s-%s" % (os.path.basename(self.project), t["id"]))
+        guard.root = self.project
+        head = _company_head(self.co, t["dept"]) or worker
+        error, report = "", {}
+        try:
+            for n in range(1, self.board["attempts"] + 1):
+                seat = worker if n <= COMPANY_WORKER_TRIES or head is None else head
+                with self.lock:
+                    t["attempts"], t["by"], t["status"] = n, seat["name"], "running"
+                    self.running[t["id"]] = (seat["name"], n, seat["head"])
+                if n == COMPANY_WORKER_TRIES + 1 and seat is head:
+                    _company_audit(self.project, ticket=t["id"], agent=head["name"], event="escalated to the head")
+                self.changed()
+                report = self.attempt(t, seat, n, error, guard)
+                if t["files"]:
+                    ok, log = self.check(t)
+                    note = guard.on_check(t["check"], log, not ok)
+                    # what CoreCode adds to a failure goes along: a rollback of a change that made it worse, the matching lessons
+                    keep = [l for l in note.splitlines() if l.startswith("[CoreCode] Rolled back")]
+                    if "Lessons from before" in note:
+                        keep.append(note[note.index("Lessons from before"):].split("\nThe same error")[0].split("\nTries:")[0])
+                    log = log + ("\n\n" + "\n".join(keep) if keep and not ok else "")
+                    _company_audit(self.project, ticket=t["id"], agent=seat["name"], event="check passed" if ok else "check failed", attempt=n)
+                    if ok:
+                        break
+                    error = log
+                    if guard.stopped:
+                        break
+                elif report["status"] == "done":
+                    ok = True
+                    break
+                else:
+                    ok, error = False, report.get("error") or report.get("result") or "it reported a failure"
+            else:
+                ok = False
+            with self.lock:
+                if ok:
+                    t["status"], t["result"], t["error"], t["log"] = "done", report.get("result", "")[:800], "", ""
+                else:
+                    t["status"], t["log"] = "failed", error[-1500:]
+                    lines = _core_lines(error)
+                    t["error"] = (lines[0] if lines else (report.get("error") or error.strip().splitlines()[-1:] or ["failed"])[0])[:300]
+            if not ok and t["files"]:
+                self.keep_failed(t, guard)
+            _company_audit(self.project, ticket=t["id"], agent=t["by"], event="done" if ok else "failed", files=t["files"])
+        except _CompanyHalt as h:
+            # stopped in the middle: its changes go back, and it waits on the board for the next run
+            self.roll_back(guard)
+            with self.lock:
+                t["status"], t["attempts"] = "todo", 0
+                self.halt = self.halt or str(h)
+        except Cancelled:
+            self.roll_back(guard)
+            with self.lock:
+                t["status"], t["attempts"] = "todo", 0
+                self.halt = "cancelled"
+        except Exception as e:
+            self.roll_back(guard)
+            with self.lock:
+                t["status"], t["error"] = "failed", ("%s could not finish: %s" % (t["by"] or "the worker", e))[:300]
+        finally:
+            shutil.rmtree(guard.dir, ignore_errors=True)
+            with self.cond:
+                t["updated"] = int(time.time())
+                self.running.pop(t["id"], None)
+                self.cond.notify_all()
+            self.changed()
+
+    # -- the scheduler
+    def pick(self, t, busy):
+        workers = [s for s in self.co["seats"] if s["dept"] == t["dept"] and not s["head"]]
+        if not workers:
+            h = _company_head(self.co, t["dept"])
+            return h if h and h["name"] not in busy else None
+        if t["worker"]:
+            s = _company_seat(self.co, t["worker"])
+            if s is not None and s["dept"] == t["dept"] and not s["head"]:
+                return s if s["name"] not in busy else None
+        free = [s for s in workers if s["name"] not in busy]
+        return free[0] if free else None
+
+    def run(self):
+        threads = []
+        with self.cond:
+            self.board["state"] = "running"
+            for t in self.board["tickets"]:
+                if t["status"] == "running":   # cut off by a restart: it starts again
+                    t["status"], t["attempts"] = "todo", 0
+        self.changed()
+        while True:
+            with self.cond:
+                why = self.halt or (self.stop_reason() if not self.task["cancel"] else "cancelled")
+                if why:
+                    self.halt = why
+                    if not self.running:
+                        break
+                    self.cond.wait(0.5)
+                    continue
+                status = {t["id"]: t["status"] for t in self.board["tickets"]}
+                for t in self.board["tickets"]:
+                    if t["status"] == "todo" and any(status.get(d) in ("failed", "blocked") for d in t["deps"]):
+                        t["status"], t["error"] = "blocked", "waits for %s, which failed" % ", ".join(d for d in t["deps"] if status.get(d) in ("failed", "blocked"))
+                        status[t["id"]] = "blocked"
+                started = False
+                for t in self.board["tickets"]:
+                    if len(self.running) >= self.co["parallel"]:
+                        break
+                    if t["status"] != "todo" or any(status.get(d) != "done" for d in t["deps"]):
+                        continue
+                    if any(_company_overlap(t["files"], self.find(k)["files"]) for k in self.running):
+                        continue   # another agent has one of its files: it waits
+                    seat = self.pick(t, {v[0] for v in self.running.values()})
+                    if seat is None:
+                        continue
+                    t["status"] = "running"
+                    self.running[t["id"]] = (seat["name"], 1, seat["head"])
+                    th = threading.Thread(target=self.ticket, args=(t, seat), daemon=True)
+                    threads.append(th)
+                    th.start()
+                    started = True
+                if not self.running and not started:
+                    break   # everything that can run has run
+                self.cond.wait(0.5)
+        for th in threads:
+            th.join(5)
+        with self.lock:
+            ts = self.board["tickets"]
+            left = [t for t in ts if t["status"] == "todo"]
+            if self.halt == "paused":
+                self.board["state"] = "paused"
+            elif self.halt in ("budget", "cancelled"):
+                self.board["state"] = "stopped"
+            else:
+                self.board["state"] = "done" if all(t["status"] == "done" for t in ts) else ("failed" if not left else "stopped")
+        self.changed()
+        if self.halt == "cancelled":
+            raise Cancelled()
+        return self.summary()
+
+    def summary(self):
+        b = self.board
+        ts = b["tickets"]
+        done = [t for t in ts if t["status"] == "done"]
+        lines = ["Company board: %d of %d tickets done%s. Model calls: %d of %d." % (
+            len(done), len(ts), "".join(", %d %s" % (n, w) for n, w in (
+                (sum(1 for t in ts if t["status"] == "failed"), "failed"), (sum(1 for t in ts if t["status"] == "blocked"), "blocked"),
+                (sum(1 for t in ts if t["status"] == "todo"), "waiting")) if n), b["calls"], b["budget"])]
+        if self.halt == "paused":
+            lines.append("PAUSED by the user. Tell them in one line; the work goes on when they tap Resume or ask you to resume "
+                         "(company_run with {\"resume\": true}). Do not start other work.")
+        elif self.halt == "budget":
+            lines.append("STOPPED: the limit of %d model calls for a run is used up. Tell the user what is done and what is left; "
+                         "company_run with {\"resume\": true} goes on (with a new limit) when they want." % b["budget"])
+        for t in ts:
+            dept = COMPANY_DEPTS[t["dept"]]
+            if t["status"] == "done":
+                lines.append("- %s [%s] %s: done by %s (attempt %d)%s%s. %s" % (t["id"], dept, t["title"], t["by"], t["attempts"],
+                             (". Files: " + ", ".join(t["files"])) if t["files"] else "", (". Check passed: " + t["check"]) if t["check"] else "",
+                             t["result"][:400]))
+            elif t["status"] == "failed":
+                lines.append("- %s [%s] %s: FAILED after %d attempt(s), last by %s. Real error: %s%s%s" % (
+                    t["id"], dept, t["title"], t["attempts"], t["by"] or "-", t["error"],
+                    ("\n  Log: " + t["log"][-700:].replace("\n", "\n  ")) if t["log"] else "",
+                    ("\n  Files %s were rolled back; the failed versions are in %s/failed/%s/." % (", ".join(t["files"]), COMPANY_DIR, t["id"]))
+                    if t["files"] else ""))
+            elif t["status"] == "blocked":
+                lines.append("- %s [%s] %s: not started, it %s." % (t["id"], dept, t["title"], t["error"]))
+            else:
+                lines.append("- %s [%s] %s: waiting." % (t["id"], dept, t["title"]))
+        lines.append("Board: %s (audit log: %s/audit.jsonl)." % (_company_board_path(self.project), COMPANY_DIR))
+        if any(t["status"] in ("failed", "blocked") for t in ts) and self.halt is None:
+            lines.append("Re-plan a failed ticket once at most (narrower, or another approach), with the real error above; never call it done.")
+        return "\n".join(lines)
+
+
+def _company_plan(board, co, note, foot=""):
+    rows = []
+    for t in board["tickets"]:
+        w = _company_seat(co, t["worker"]) if t["worker"] else None
+        rows.append("%s [%s] %s%s%s%s" % (t["id"], COMPANY_DEPTS[t["dept"]], t["title"],
+                    (" | files: " + ", ".join(t["files"])) if t["files"] else " | reads only",
+                    (" | check: " + t["check"]) if t["check"] else "", (" | after: " + ", ".join(t["deps"])) if t["deps"] else "") +
+                    ((" | worker: " + w["name"]) if w else "") + (" | %s" % t["status"] if t["status"] != "todo" else ""))
+    return note + "\n" + "\n".join(rows) + ("\n" + foot if foot else "")
+
+
+def _company_run(task, a):
+    co = task.get("company")
+    if not co:
+        return "ERROR: the Company is not selected. Do the work yourself.", True
+    project = _company_project(a)
+    with COMPANY_LOCK:
+        if project in (task.get("company_busy") or ()):
+            return "ERROR: the company is already running in %s." % project, True
+    board = _company_load(project)
+    if a.get("tickets"):
+        known = [t["id"] for t in board["tickets"]] if board else []
+        new, problems = _company_tickets(a["tickets"], project, known)
+        if problems:
+            return "ERROR: the plan was not saved. Fix these and call company_run again:\n- " + "\n- ".join(problems[:20]), True
+        if board is None or board.get("state") in ("done", "failed"):
+            keep = [t for t in (board or {}).get("tickets", []) if t["status"] == "done" and t["id"] not in {n["id"] for n in new}]
+            board = {"v": 1, "project": project, "goal": "", "calls": 0, "tickets": keep, "seat_models": {}, "created": int(time.time())}
+        by_id = {t["id"]: t for t in board["tickets"]}
+        for t in new:
+            if by_id.get(t["id"], {}).get("status") == "done":
+                continue
+            by_id[t["id"]] = t
+        board["tickets"] = list(by_id.values())[:COMPANY_MAX_TICKETS]
+        board["state"] = "planned"
+        missing = [d for t in board["tickets"] for d in t["deps"] if d not in by_id]
+        if missing:
+            return "ERROR: tickets wait for %s, which are not on the board." % ", ".join(sorted(set(missing))), True
+    if board is None:
+        return "ERROR: there is no company board in %s yet. Write the tickets first." % project, True
+    if a.get("goal"):
+        board["goal"] = " ".join(str(a["goal"]).split())[:500]
+    board["attempts"], board["budget"] = co["attempts"], co["budget"]
+    board["project"] = project
+    go = bool(a.get("start") or a.get("resume"))
+    if a.get("dry_run") or (not go and co["plan_first"]):
+        if a.get("tickets"):
+            _company_save(board)
+        _company_audit(project, event="plan saved", tickets=[t["id"] for t in board["tickets"]])
+        return _company_plan(board, co, "Plan saved as a dry run: nothing ran and no model was called. %d tickets:" % len(board["tickets"]),
+                             "Show this plan to the user as a short list and ask them to approve it. When they approve, call company_run with "
+                             "{\"start\": true}" + (" and the same project" if a.get("project") else "") + "."), False
+    if not any(t["status"] == "todo" for t in board["tickets"]):
+        _company_save(board)
+        return _company_plan(board, co, "Nothing left to run on this board:"), False
+    board["calls"] = 0   # the limit is per run
+    task["company_ctl"] = None
+    with COMPANY_LOCK:
+        task.setdefault("company_busy", set()).add(project)
+    try:
+        return _CompanyRun(task, co, board).run(), False
+    finally:
+        with COMPANY_LOCK:
+            task["company_busy"].discard(project)
+
+
+def _company_status(task, a):
+    project = _company_project(a)
+    board = _company_load(project)
+    if board is None:
+        return "There is no company board in %s yet." % project, False
+    return _company_plan(board, task.get("company") or {"seats": []}, "Board %s (%s), model calls in the last run: %d of %d:" % (
+        _company_board_path(project), board.get("state", "?"), board.get("calls", 0), board.get("budget", 0))), False
+
+
 def _agent_tool(name, args_json, task):
     cc = task.get("cc")
     if cc is None:
@@ -5019,7 +5798,7 @@ def _agent_start(data):
                        "phone_tools": [t for t in (data.get("phone_tools") or []) if isinstance(t, dict) and isinstance(t.get("function"), dict)
                                        and str(t["function"].get("name") or "").startswith(("studio_", "mcp__"))][:200],
                        "studio": _studio_clean_cfg(data.get("studio")), "mcp": _mcp_clean(data.get("mcp")), "image": _image_clean(data.get("image")),
-                       "forge": bool(data.get("corecode") or data.get("forge"))}
+                       "forge": bool(data.get("corecode") or data.get("forge")), "company": _company_clean(data.get("company"))}
         if AGENTS[tid]["forge"]:
             AGENTS[tid]["cc"] = CoreGuard(tid)
     threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()
@@ -5371,6 +6150,19 @@ class H(BaseHTTPRequestHandler):
                     c = data.get("content")
                     # with files or photos the app sends the whole message (the files' paths here, the photos as images)
                     t["inbox"].append({"text": text, "content": c} if isinstance(c, (list, str)) and c else text)
+                return self._send(200, {"ok": True})
+            if u.path == "/agent/company":
+                # the Company's Pause button: no new tickets start, the running ones stop at their next step and wait on the board
+                with AGENTS_LOCK:
+                    t = AGENTS.get(str(data.get("task") or ""))
+                    if t is None:
+                        return self._send(404, {"error": "unknown task (the server may have restarted)"})
+                    act = str(data.get("action") or "")
+                    if act not in ("pause", "go"):
+                        return self._send(400, {"error": "action must be pause or go"})
+                    t["company_ctl"] = "pause" if act == "pause" else None
+                    if act == "pause":
+                        t["live"] = "Pausing the company"
                 return self._send(200, {"ok": True})
             if u.path in ("/agent/cancel", "/agent/delete"):
                 with AGENTS_LOCK:

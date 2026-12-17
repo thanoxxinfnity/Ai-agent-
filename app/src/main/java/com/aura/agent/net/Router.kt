@@ -181,24 +181,35 @@ object LlmRouter {
         store: Store, pick: Pair<Provider, String>?, system: String, msgs: List<LlmMsg>, tools: List<ToolDef>,
         onTokens: (Provider, String, Tokens) -> Unit = { _, _, _ -> }, onSwitch: (String) -> Unit = {},
         lead: Pair<Provider, String>? = null, onText: (String) -> Unit,
+    ): List<ToolCall> = streamChain(store, listOfNotNull(pick), system, msgs, tools, onTokens, onSwitch, lead, onText)
+
+    /**
+     * A turn on the first model of [chain] that answers: each one is tried once, and one that is busy, rate limited, refused or
+     * unreachable before it wrote anything hands the turn to the next (a Company seat: its own model, then its head's). After the
+     * chain the turn goes to [lead] (else the chat's model) the usual way, with its retries.
+     */
+    suspend fun streamChain(
+        store: Store, chain: List<Pair<Provider, String>>, system: String, msgs: List<LlmMsg>, tools: List<ToolDef>,
+        onTokens: (Provider, String, Tokens) -> Unit = { _, _, _ -> }, onSwitch: (String) -> Unit = {},
+        lead: Pair<Provider, String>? = null, onText: (String) -> Unit,
     ): List<ToolCall> {
-        if (pick != null) {
-            val (p, m) = pick
+        val tried = HashSet<String>()
+        for ((p, m) in chain) {
             val key = Cooldowns.key(p, m)
-            if (Cooldowns.remaining(key) == 0L) {
-                var emitted = false
-                try {
-                    val r = Llm.stream(p, m, system, msgs, tools, { emitted = true; onText(it) }, 1, {}, null, {}, { Quota.tokens(p, it.prompt + it.completion); onTokens(p, m, it) })
-                    Cooldowns.succeeded(key)
-                    return r
-                } catch (e: LlmError) {
-                    if (emitted || !switchable(e)) throw e
-                    penalize(key, e); onSwitch("$m ${reason(e).removePrefix("it ")}")
-                } catch (e: IOException) {
-                    if (emitted) throw e
-                    Cooldowns.markFailure(key); onSwitch("$m did not answer (network)")
-                }
-            } else onSwitch("$m is resting after an error")
+            if (!tried.add(key)) continue
+            if (Cooldowns.remaining(key) > 0L) { onSwitch("$m is resting after an error"); continue }
+            var emitted = false
+            try {
+                val r = Llm.stream(p, m, system, msgs, tools, { emitted = true; onText(it) }, 1, {}, null, {}, { Quota.tokens(p, it.prompt + it.completion); onTokens(p, m, it) })
+                Cooldowns.succeeded(key)
+                return r
+            } catch (e: LlmError) {
+                if (emitted || !switchable(e)) throw e
+                penalize(key, e); onSwitch("$m ${reason(e).removePrefix("it ")}")
+            } catch (e: IOException) {
+                if (emitted) throw e
+                Cooldowns.markFailure(key); onSwitch("$m did not answer (network)")
+            }
         }
         return stream(store, system, msgs, tools, Hooks(onTokens = onTokens), lead = lead, onText = onText)
     }

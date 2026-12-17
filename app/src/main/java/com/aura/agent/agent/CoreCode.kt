@@ -41,7 +41,11 @@ object CoreCode {
     /** switched on and the model in use can do it */
     fun on(store: Store, team: AiTeam?): Boolean = store.coreCode.value && available(store, team)
 
-    fun on(app: App): Boolean = on(app.store, Teams.active(app))
+    fun on(app: App): Boolean {
+        // with the Company the CEO's own model (when it has one) is the one that must be strong enough
+        val ceo = Company.ceoModel(app)
+        return if (ceo != null) app.store.coreCode.value && supports(ceo.second) else on(app.store, Teams.active(app))
+    }
 
     /** the effort a run uses: CoreCode while it is on, else the level the user picked */
     fun mode(app: App): ThinkMode = if (on(app)) ThinkMode.CORE else app.store.thinkMode.value

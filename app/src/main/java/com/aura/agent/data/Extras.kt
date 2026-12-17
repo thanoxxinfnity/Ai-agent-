@@ -81,6 +81,39 @@ data class AiTeam(
     val leadProviderId: String = "", val leadModel: String = "", val leadNote: String = "", val leadAssigns: Boolean = false,
 )
 
+/**
+ * One seat of the Company: the head of a department ([dept] app, game, ai or qa) or one of its workers, on the model the user gave it
+ * ([providerId]/[model]; empty = Auto: the AI picks one). The AI may move an unlocked seat to another model for a ticket; a [locked]
+ * seat always keeps the user's model.
+ */
+@Serializable
+data class CompanySeat(
+    val id: String,
+    val dept: String,
+    val head: Boolean = false,
+    val name: String,
+    val role: String = "",
+    val providerId: String = "",
+    val model: String = "",
+    val locked: Boolean = false,
+)
+
+/**
+ * The Company the user set up: the CEO's model ([ceoModel]; empty = the chat's model), the heads and workers of the four departments,
+ * how many attempts a ticket gets, the model calls one run may make, how many tickets run at once, and whether the CEO shows its
+ * plan before anything runs.
+ */
+@Serializable
+data class CompanySetup(
+    val seats: List<CompanySeat> = emptyList(),
+    val ceoProviderId: String = "",
+    val ceoModel: String = "",
+    val attempts: Int = 4,
+    val budget: Int = 300,
+    val parallel: Int = 3,
+    val planFirst: Boolean = true,
+)
+
 /** What a chat has used: requests, tokens and the cost where the provider lists prices. */
 /**
  * One more sandbox the user connected (Settings > Cloud services > Add sandbox): its own tunnel address and, only if the tunnel has
@@ -180,6 +213,15 @@ class Extras(ctx: Context) {
         if (_activeTeam.value == id) setActiveTeam("")
     }
     fun setActiveTeam(id: String) { _activeTeam.value = id; prefs.edit().putString("activeTeam", id).apply() }
+
+    // ---- the Company: the CEO, four department heads and their workers (used while activeTeam is "company") ----
+    private val _company = MutableStateFlow(runCatching { AppJson.decodeFromString<CompanySetup>(prefs.getString("company", "") ?: "") }.getOrNull()
+        .let { com.aura.agent.agent.Company.tidy(it ?: com.aura.agent.agent.Company.defaultSetup()) })
+    val company: StateFlow<CompanySetup> = _company.asStateFlow()
+    @Synchronized fun setCompany(c: CompanySetup) {
+        _company.value = com.aura.agent.agent.Company.tidy(c)
+        prefs.edit().putString("company", AppJson.encodeToString(_company.value)).apply()
+    }
 
     // ---- chats pinned to the top of the list ----
     private val _pinned = MutableStateFlow(prefs.getStringSet("pinnedChats", emptySet())?.toSet() ?: emptySet())

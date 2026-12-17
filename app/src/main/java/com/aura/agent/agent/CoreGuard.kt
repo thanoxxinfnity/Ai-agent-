@@ -113,6 +113,20 @@ class CoreGuard(private val lessons: File?, val maxSame: Int = SAME, val maxFail
             (if (!v.existed) " (It did not exist then, so it was removed.)" else "")
     }
 
+    /** every file with a backup in this run, to read how it is now (the Company keeps a failed ticket's versions apart) */
+    suspend fun backedUp(): List<Target> = mutex.withLock { stacks.values.mapNotNull { it.firstOrNull()?.target } }
+
+    /**
+     * Every file changed with the file tools goes back to how it was before this run (a file that did not exist is removed): the
+     * Company does this for a ticket that failed or was stopped. Returns what could not be put back.
+     */
+    suspend fun restoreAll(): List<String> = mutex.withLock {
+        val bad = ArrayList<String>()
+        for (st in stacks.values) st.firstOrNull()?.let { v -> put(v)?.let { bad += it } }
+        stacks.clear(); since = LinkedHashMap(); dirty = false; passedLast = false
+        bad
+    }
+
     private suspend fun rollback(): Pair<List<String>, List<String>> {
         val ok = ArrayList<String>(); val bad = ArrayList<String>()
         for (v in since.values) put(v)?.let { bad += it } ?: run { ok += v.target.name }

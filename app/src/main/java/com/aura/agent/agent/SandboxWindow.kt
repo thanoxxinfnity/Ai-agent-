@@ -162,7 +162,7 @@ class SandboxWindow(private val app: App) {
     private suspend fun buildBody(chatId: String, resume: Boolean, sb: com.aura.agent.data.SandboxConn? = null): JsonObject? {
         val team = Teams.active(app)
         // a team whose lead has its own model runs on it; else the chat's model
-        val spec = Teams.leadOf(team, app.store)?.let { (p, m) -> Llm.windowSpec(p, m) }
+        val spec = (Teams.leadOf(team, app.store) ?: Company.ceoModel(app))?.let { (p, m) -> Llm.windowSpec(p, m) }
             ?: app.store.current()?.let { (p, model) -> Llm.windowSpec(p, model) } ?: return null
         val ghToken = app.store.githubToken.value
         return buildJsonObject {
@@ -175,6 +175,8 @@ class SandboxWindow(private val app: App) {
             put("tasks", com.aura.agent.data.AppJson.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(com.aura.agent.data.ChatTask.serializer()), tasks))
             // the AI team the lead runs on the sandbox: each member's instructions and, where the sandbox can call it, its own model
             if (team != null) put("team", Teams.forWindow(team, app.store, dao.chat(chatId)?.repo.orEmpty(), TEAM_NOTE))
+            // the Company: its seats on their models, the limits; the sandbox keeps the board in the project
+            if (team == null && Company.on(app)) put("company", Company.forWindow(app.extras.company.value, app.store))
             put("messages", history(dao.messagesOnce(chatId), resume, saveAttachments(chatId, dao.messagesOnce(chatId).filter { it.role == "user" && !it.compacted }.takeLast(12))))
             put("chat", chatId)
             // a sandbox that cannot reach the model's provider (a host that lets only a few sites through) gives its model calls to this
@@ -315,6 +317,7 @@ class SandboxWindow(private val app: App) {
                         ?.let { dao.upsertMessage(it.copy(toolName = null)) }
                 }
                 "summary" -> app.extras.addWorkLog(chatId, s("d"))
+                "company" -> (ev["d"] as? JsonObject)?.let { Company.update(chatId, it) }
                 "browser" -> {
                     // the task opened a browser: the chat shows it live; when the agent needs the user there, they are told
                     val ask = s("ask")
@@ -330,6 +333,15 @@ class SandboxWindow(private val app: App) {
         val after = setStatus(row, live, id, p.next.toString(), at = t + 1)
         if (p.done) { deliver(after, id, failedText); return true }
         return false
+    }
+
+    /**
+     * The Company's Pause on the sandbox: no new ticket starts and the running ones stop at their next step, their changes rolled
+     * back, all of them waiting on the board ("go" takes the pause back while the run has not stopped yet). False when no task runs.
+     */
+    suspend fun companyControl(chatId: String, action: String): Boolean {
+        val id = pending(chatId)?.toolCallId ?: return false
+        return try { client(chatId).agentCompany(id, action) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { false }
     }
 
     /** the live view: the browser's page now (null when it cannot be read just now) */

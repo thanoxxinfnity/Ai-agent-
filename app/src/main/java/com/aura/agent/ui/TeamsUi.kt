@@ -35,6 +35,7 @@ import com.aura.agent.data.TeamMember
 fun teamName(active: String, teams: List<AiTeam>): String? = when (active) {
     "" -> null
     Teams.AUTO -> "Auto team"
+    com.aura.agent.agent.Company.ID -> com.aura.agent.agent.Company.NAME
     else -> teams.firstOrNull { it.id == active }?.name
 }
 
@@ -73,8 +74,14 @@ fun TeamSheet(vm: MainVM, onDismiss: () -> Unit) {
     val providers by vm.store.providers.collectAsState()
     var editing by remember { mutableStateOf<AiTeam?>(null) }
     var isNew by remember { mutableStateOf(false) }
+    var companyEdit by remember { mutableStateOf(false) }
+    val company by vm.extras.company.collectAsState()
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = A.bg, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.88f).padding(horizontal = 16.dp).testTag("team-sheet")) {
+            if (companyEdit) {
+                CompanyEditor(vm, onBack = { companyEdit = false }, onSaved = { companyEdit = false })
+                return@Column
+            }
             val e = editing
             if (e != null) {
                 TeamEditor(vm, e, isNew, teams, onBack = { editing = null }, onSaved = { t ->
@@ -95,6 +102,13 @@ fun TeamSheet(vm: MainVM, onDismiss: () -> Unit) {
                     val auto = remember(providers) { Teams.autoTeam(vm.store) }
                     TeamChoice(R.drawable.ic_sparkle, "Auto team", "The AI forms its own team from your strongest models, picks the best model for each part of the work and leads it. Name a model in the chat and it uses that one.", active == Teams.AUTO, "team-auto",
                         members = listOf("Lead" to "the chat's model") + auto.members.map { it.name to Teams.modelLabel(it, vm.store) }) { vm.extras.setActiveTeam(Teams.AUTO); onDismiss() }
+                }
+                item(key = "company") {
+                    // a CEO and four departments: for big projects, with tickets, real checks, rollback and a saved board
+                    TeamChoice(R.drawable.ic_layers, com.aura.agent.agent.Company.NAME, "A CEO and four departments, each with a head and workers on their own models. For big projects: the CEO writes tickets, every ticket must pass its real build or test, and the board is saved.",
+                        active == com.aura.agent.agent.Company.ID, "team-company",
+                        members = listOf("CEO" to com.aura.agent.agent.Company.ceoLabel(company, vm.store)) + com.aura.agent.agent.Company.DEPTS.map { (d, n) -> n to "head and ${com.aura.agent.agent.Company.workers(company, d).size} workers" },
+                        onEdit = { companyEdit = true }) { vm.extras.setActiveTeam(com.aura.agent.agent.Company.ID); onDismiss() }
                 }
                 item(key = "mine-h") {
                     Text("YOUR TEAMS", color = A.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, start = 4.dp))

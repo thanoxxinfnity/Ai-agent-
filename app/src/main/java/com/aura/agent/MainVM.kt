@@ -402,6 +402,25 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
 
     fun stop() { currentId.value?.let { runner.stop(it) } }
 
+    /** The Company's Pause: no new ticket starts and the running ones stop at their next step, their changes rolled back. */
+    fun companyPause() {
+        val id = currentId.value ?: return
+        com.aura.agent.agent.Company.markPause(id)
+        com.aura.agent.agent.Company.paused += id
+        viewModelScope.launch(Dispatchers.IO) { if (a.window.pending(id) != null) a.window.companyControl(id, "pause") }
+    }
+
+    /** Resume: a pause that has not stopped the run yet is taken back; a stopped run goes on when the CEO resumes the saved board. */
+    fun companyResume() {
+        val id = currentId.value ?: return
+        com.aura.agent.agent.Company.paused.remove(id)
+        val l = com.aura.agent.agent.Company.live.value[id]
+        if (l != null && l.running && l.pauseAsked) {
+            com.aura.agent.agent.Company.live.value = com.aura.agent.agent.Company.live.value + (id to l.copy(pauseAsked = false))
+            viewModelScope.launch(Dispatchers.IO) { if (a.window.pending(id) != null) a.window.companyControl(id, "go") }
+        } else send("Resume the company work.")
+    }
+
     fun rename(id: String, title: String) = viewModelScope.launch(Dispatchers.IO) { dao.setTitle(id, title.trim().take(50), true) }
 
     fun delete(id: String) = viewModelScope.launch(Dispatchers.IO) {

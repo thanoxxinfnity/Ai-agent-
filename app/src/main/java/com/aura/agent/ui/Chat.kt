@@ -210,7 +210,11 @@ fun ChatHost(vm: MainVM) {
     val current = remember(providers, activeProvider, activeModel) { vm.store.current() }
     val hasModel = remember(providers, activeProvider, activeModel, auto) { current != null || (auto && vm.store.candidates().isNotEmpty()) }
     // a team with its own lead model answers on that model, so the chip names it
-    val teamLead = remember(providers, activeTeam, myTeams) { com.aura.agent.agent.Teams.leadOf(com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store), vm.store) }
+    val company by vm.extras.company.collectAsState()
+    val teamLead = remember(providers, activeTeam, myTeams, company) {
+        com.aura.agent.agent.Teams.leadOf(com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store), vm.store)
+            ?: if (activeTeam == com.aura.agent.agent.Company.ID) com.aura.agent.agent.Company.ceoOf(company, vm.store) else null
+    }
     // only the model's own name: no provider, no "org/" path before it
     val modelLabel = teamLead?.second?.let { shortModelName(it) } ?: if (auto) "Auto" else current?.second?.let { shortModelName(it) } ?: "Choose model"
     // CoreCode: switched on, and the model in use is one of the strongest; then the chip shows it in place of the effort
@@ -369,6 +373,8 @@ fun ChatHost(vm: MainVM) {
             val chatTasks by remember(currentId) { currentId?.let { vm.appRef.tasks.flow(it) } ?: kotlinx.coroutines.flow.flowOf(emptyList()) }
                 .collectAsState(initial = currentId?.let { vm.appRef.tasks.of(it) }.orEmpty())
             TaskStrip(chatTasks, running || remoteBusy) { taskSheet = true }
+            // the Company at work: tickets done, who works on what, Pause and Resume
+            CompanyStrip(vm, currentId)
             // the browser a sandbox task is using: live, and the user can take it over
             BrowserStrip(vm, currentId) { browserSheet = true }
             val offlineWaiting by vm.extras.offlineChats.collectAsState()
@@ -448,8 +454,13 @@ fun ChatHost(vm: MainVM) {
         priceFilter = priceFilter, onPriceFilter = { vm.extras.setPriceFilter(it) },
         mode = thinkMode, onMode = { vm.store.setThinkMode(it) }, plan = planOn, onPlan = { vm.setPlan(it) },
         core = coreOn, coreReady = coreReady, onCore = { vm.store.setCoreCode(it) },
-        team = teamLabel, teamSize = remember(activeTeam, myTeams, providers) { com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store)?.members?.size ?: 0 },
-        teamLead = remember(activeTeam, myTeams, providers) { com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store)?.let { com.aura.agent.agent.Teams.leadOf(it, vm.store)?.second } },
+        team = teamLabel, teamSize = remember(activeTeam, myTeams, providers, company) {
+            if (activeTeam == com.aura.agent.agent.Company.ID) company.seats.size else com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store)?.members?.size ?: 0
+        },
+        teamLead = remember(activeTeam, myTeams, providers, company) {
+            if (activeTeam == com.aura.agent.agent.Company.ID) "the CEO (" + com.aura.agent.agent.Company.ceoLabel(company, vm.store) + ")"
+            else com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store)?.let { com.aura.agent.agent.Teams.leadOf(it, vm.store)?.second }
+        },
         onTeam = { picker = false; teamSheet = true },
         onPick = { p, m -> vm.store.select(p, m); picker = false },
         onDismiss = { picker = false }, onSetup = { picker = false; vm.go(Route.Settings) },

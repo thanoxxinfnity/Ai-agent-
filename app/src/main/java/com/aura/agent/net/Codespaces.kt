@@ -290,6 +290,10 @@ class CloudClient(
     suspend fun agentScreenInput(task: String, input: JsonObject): Boolean =
         json("/agent/screen_input", buildJsonObject { put("task", task); input.forEach { (k, v) -> put(k, v) } }, 60).jsonObject["ok"]?.jsonPrimitive?.booleanOrNull == true
 
+    /** The Company's Pause ("pause": no new ticket starts, the running ones stop at their next step) or its undo ("go"). */
+    suspend fun agentCompany(task: String, action: String): Boolean =
+        json("/agent/company", buildJsonObject { put("task", task); put("action", action) }, 20).jsonObject["ok"]?.jsonPrimitive?.booleanOrNull == true
+
     suspend fun agentCancel(task: String) { json("/agent/cancel", buildJsonObject { put("task", task) }, 15) }
     suspend fun agentDelete(task: String) { json("/agent/delete", buildJsonObject { put("task", task) }, 15) }
 
