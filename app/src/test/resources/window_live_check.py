@@ -53,7 +53,7 @@ class H(BaseHTTPRequestHandler):
                 return say("The build is done.")
             if last["role"] == "tool":
                 return say("I will tell you when the build is done.")
-            return call("watch", {"command": "sleep 1; echo BUILD DONE", "description": "the build", "timeout_minutes": 2})
+            return call("watch", {"command": "sleep 3; echo BUILD DONE", "description": "the build", "timeout_minutes": 2})
         if task == "FILE":
             n = sum(1 for m in msgs if m["role"] == "tool")
             if n == 0:

@@ -112,6 +112,7 @@ object ToolsFolders {
                     val existed = fs.stat(path) != null
                     if (existed && ctx.store.guardrails.value && !ctx.approve("Replace a file in ${folder.name}", path)) return "DENIED: the user did not approve replacing $path."
                     fs.write(path, content.toByteArray())
+                    ctx.state.changes++   // a change Code Forge reviews before the end
                     "${if (existed) "Replaced" else "Created"} $path in ${folder.name} (${size(content.length.toLong())})."
                 }
                 "folder_edit" -> {
@@ -123,6 +124,7 @@ object ToolsFolders {
                     if (old.isEmpty() || count == 0) return "ERROR: old_string was not found in $path. Read the file again and copy the exact text."
                     if (count > 1) return "ERROR: old_string appears $count times in $path. Include more surrounding lines so it is unique."
                     fs.write(path, text.replace(old, new).toByteArray())
+                    ctx.state.changes++
                     "Edited $path in ${folder.name}."
                 }
                 "folder_search" -> search(fs, a.s("query") ?: return "ERROR: query required", a.s("path").orEmpty())

@@ -213,6 +213,12 @@ fun ChatHost(vm: MainVM) {
     val teamLead = remember(providers, activeTeam, myTeams) { com.aura.agent.agent.Teams.leadOf(com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store), vm.store) }
     // only the model's own name: no provider, no "org/" path before it
     val modelLabel = teamLead?.second?.let { shortModelName(it) } ?: if (auto) "Auto" else current?.second?.let { shortModelName(it) } ?: "Choose model"
+    // Code Forge: switched on, and the model in use is one of the top ones; then the chip shows it in place of the effort
+    val forgeOn by vm.store.codeForge.collectAsState()
+    val forgeReady = remember(providers, activeProvider, activeModel, auto, activeTeam, myTeams) {
+        com.aura.agent.agent.CodeForge.available(vm.store, com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store))
+    }
+    val runMode = if (forgeOn && forgeReady) com.aura.agent.agent.ThinkMode.FORGE else thinkMode
 
     BackHandler0(drawer.isOpen) { scope.launch { drawer.close() } }
 
@@ -406,7 +412,7 @@ fun ChatHost(vm: MainVM) {
                 onImprove = { vm.improvePrompt(input) }, improving = improving,
                 attachments = pending, onRemoveAttachment = vm::removePending,
                 onPickImages = { pickImages.launch("image/*") }, onPickFiles = { pickFiles.launch("*/*") },
-                mode = thinkMode, plan = planOn, onPlan = { vm.setPlan(it) },
+                mode = runMode, plan = planOn, onPlan = { vm.setPlan(it) },
                 team = teamLabel, onTeam = { teamSheet = true },
                 onModel = { picker = true },
                 // sending while the mic listens ends listening and takes the words still being heard along; nothing is ever sent without this tap
@@ -441,6 +447,7 @@ fun ChatHost(vm: MainVM) {
         onAuto = { vm.store.setAuto(true); picker = false },
         priceFilter = priceFilter, onPriceFilter = { vm.extras.setPriceFilter(it) },
         mode = thinkMode, onMode = { vm.store.setThinkMode(it) }, plan = planOn, onPlan = { vm.setPlan(it) },
+        forge = forgeOn, forgeReady = forgeReady, onForge = { vm.store.setCodeForge(it) },
         team = teamLabel, teamSize = remember(activeTeam, myTeams, providers) { com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store)?.members?.size ?: 0 },
         teamLead = remember(activeTeam, myTeams, providers) { com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store)?.let { com.aura.agent.agent.Teams.leadOf(it, vm.store)?.second } },
         onTeam = { picker = false; teamSheet = true },
@@ -1683,6 +1690,7 @@ private fun DrawerContent(
 private fun ModelPicker(
     providers: List<com.aura.agent.data.Provider>, activeProvider: String, activeModel: String, auto: Boolean, onAuto: () -> Unit, priceFilter: String, onPriceFilter: (String) -> Unit,
     mode: com.aura.agent.agent.ThinkMode, onMode: (com.aura.agent.agent.ThinkMode) -> Unit, plan: Boolean, onPlan: (Boolean) -> Unit,
+    forge: Boolean = false, forgeReady: Boolean = false, onForge: (Boolean) -> Unit = {},
     team: String? = null, teamSize: Int = 0, teamLead: String? = null, onTeam: () -> Unit = {},
     onPick: (String, String) -> Unit, onDismiss: () -> Unit, onSetup: () -> Unit,
 ) {
@@ -1699,7 +1707,7 @@ private fun ModelPicker(
                 Text("No providers yet.", color = A.dim, fontSize = 15.sp)
                 Spacer(Modifier.height(12.dp))
                 PillButton("Add a provider", onSetup)
-                EffortSection(mode, onMode, plan, onPlan)
+                EffortSection(mode, onMode, plan, onPlan, forge, forgeReady, onForge)
                 return@Column
             }
             Row(
@@ -1729,7 +1737,7 @@ private fun ModelPicker(
                         if (auto) AIcon(R.drawable.ic_check, tint = A.accent, size = 20.dp)
                     }
                 }
-                item(key = "effort") { EffortSection(mode, onMode, plan, onPlan) }
+                item(key = "effort") { EffortSection(mode, onMode, plan, onPlan, forge, forgeReady, onForge) }
                 item(key = "team") { TeamRow(team, teamSize, teamLead, onTeam) }
                 item(key = "price-filter") { PriceFilterRow(priceFilter, onPriceFilter, Modifier.padding(top = 6.dp)) }
                 providers.forEach { p ->
@@ -1765,10 +1773,14 @@ private fun ModelPicker(
 
 /**
  * How hard the AI thinks (its effort), picked in the model sheet like the model itself: four steps in one row with what the
- * chosen one does under it, and Plan first (look and plan, change nothing until the user approves) below.
+ * chosen one does under it, Code Forge (the strongest way to write code, with the top models) and Plan first (look and plan,
+ * change nothing until the user approves) below.
  */
 @Composable
-private fun EffortSection(mode: com.aura.agent.agent.ThinkMode, onMode: (com.aura.agent.agent.ThinkMode) -> Unit, plan: Boolean, onPlan: (Boolean) -> Unit) {
+private fun EffortSection(
+    mode: com.aura.agent.agent.ThinkMode, onMode: (com.aura.agent.agent.ThinkMode) -> Unit, plan: Boolean, onPlan: (Boolean) -> Unit,
+    forge: Boolean = false, forgeReady: Boolean = false, onForge: (Boolean) -> Unit = {},
+) {
     Column(Modifier.fillMaxWidth().padding(top = 14.dp).testTag("effort")) {
         Row(Modifier.padding(start = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             AIcon(R.drawable.ic_brain, tint = A.dim, size = 15.dp)
@@ -1776,7 +1788,7 @@ private fun EffortSection(mode: com.aura.agent.agent.ThinkMode, onMode: (com.aur
             Text("EFFORT", color = A.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         }
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.bubble).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            com.aura.agent.agent.ThinkMode.entries.forEach { m ->
+            com.aura.agent.agent.ThinkMode.PICKER.forEach { m ->
                 val sel = m == mode
                 Box(
                     Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (sel) A.surface else androidx.compose.ui.graphics.Color.Transparent)
@@ -1788,7 +1800,30 @@ private fun EffortSection(mode: com.aura.agent.agent.ThinkMode, onMode: (com.aur
                 }
             }
         }
-        Text(mode.blurb, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(start = 4.dp, top = 8.dp).testTag("effort-blurb"))
+        // Code Forge: only with the top models; with another model the switch waits and the effort above is used
+        val live = forge && forgeReady
+        Text(if (live) "Code Forge is on, so the AI thinks as deeply as it can. This level is used when Code Forge is off." else mode.blurb,
+            color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(start = 4.dp, top = 8.dp).testTag("effort-blurb"))
+        Row(
+            Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp))
+                .background(if (live) A.bubble else androidx.compose.ui.graphics.Color.Transparent)
+                .border(1.dp, if (live) A.accent else A.border, RoundedCornerShape(14.dp))
+                .clickable(enabled = forgeReady) { onForge(!forge) }.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp).testTag("code-forge"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AIcon(R.drawable.ic_terminal, tint = if (forgeReady) A.accent else A.dim, size = 18.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(com.aura.agent.agent.CodeForge.NAME, color = if (forgeReady) A.text else A.dim, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(
+                    if (forgeReady) com.aura.agent.agent.ThinkMode.FORGE.blurb
+                    else "The most powerful mode for code. It works with the top models, such as Fable: pick one to use it.",
+                    color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.testTag("code-forge-note"),
+                )
+            }
+            Spacer(Modifier.width(8.dp))
+            if (forgeReady) AuraSwitch(forge, "code-forge-toggle") { onForge(it) }
+        }
         Row(
             Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp)).border(1.dp, A.border, RoundedCornerShape(14.dp))
                 .clickable { onPlan(!plan) }.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),

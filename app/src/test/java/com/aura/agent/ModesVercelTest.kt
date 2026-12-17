@@ -63,8 +63,9 @@ class TarAndFilterTest {
     }
 
     @Test fun every_mode_has_its_own_name_not_the_ones_used_elsewhere() {
-        val labels = ThinkMode.entries.map { it.label.lowercase() }
+        val labels = ThinkMode.PICKER.map { it.label.lowercase() }
         assertEquals(listOf("off", "medium", "high", "ultra"), labels)
+        assertEquals("Code Forge has its own switch", "Code Forge", ThinkMode.FORGE.label)
                 assertEquals(ThinkMode.HIGH, ThinkMode.fromId(null)); assertEquals(ThinkMode.MEDIUM, ThinkMode.fromId("steady")); assertEquals(ThinkMode.OFF, ThinkMode.fromId("swift")); assertEquals(ThinkMode.ULTRA, ThinkMode.fromId("titan"))
         val sorted = ThinkMode.entries.sortedBy { it.steps }
         assertEquals("modes get stricter in persistence", sorted, ThinkMode.entries.toList())
@@ -377,7 +378,7 @@ class ModeChipUiTest : UiBase() {
         assertTrue(rule.onNodeWithTag("model-label", useUnmergedTree = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString().endsWith(" · Medium"))
         rule.onNodeWithTag("model-chip").performClick(); rule.waitForIdle()
         assertTrue(text("EFFORT"))
-        for (m in ThinkMode.entries) rule.onNodeWithTag("effort-" + m.id).assertExists()
+        for (m in ThinkMode.PICKER) rule.onNodeWithTag("effort-" + m.id).assertExists()
         assertTrue(text("Thinks step by step before it answers."))
         rule.onNodeWithTag("effort-ultra").performClick(); rule.waitForIdle()
         assertEquals(ThinkMode.ULTRA, app.store.thinkMode.value)

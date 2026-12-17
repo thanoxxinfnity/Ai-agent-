@@ -30,7 +30,12 @@ class RunState {
     @Volatile var pushDenied = false
     val snapshotted = java.util.Collections.synchronizedSet(HashSet<String>())
 
-    fun markModified() { modified = true; verified = false }
+    /** changes made in this run, and how many of them the last Code Forge review saw */
+    @Volatile var changes = 0
+    @Volatile var reviewedChanges = 0
+    @Volatile var reviews = 0
+
+    fun markModified() { modified = true; verified = false; changes++ }
 }
 
 /** What the model asks for in the secure key box. */

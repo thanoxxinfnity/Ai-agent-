@@ -140,7 +140,8 @@ class AgentRunner(private val app: App) {
         val outDir = java.io.File(app.filesDir, "cloud_out")
         val activeRepo = dao.chat(chatId)?.repo.orEmpty()
         val extraRepos = dao.chat(chatId)?.allRepos().orEmpty().filter { it != activeRepo }
-        val mode = store.thinkMode.value
+        // Code Forge while it is on and the model can do it: no step limit, the deepest thinking and a review before the end
+        val mode = CodeForge.mode(app)
         val plan = app.extras.planOn(chatId)
         fun mk(emit: (String) -> Unit): ToolCtx {
             val ref = arrayOfNulls<ToolCtx>(1)
@@ -206,6 +207,13 @@ class AgentRunner(private val app: App) {
                         dao.upsertMessage(MessageEntity(Ids.id(), chatId, "note", NUDGE, Ids.now()))
                         continue
                     }
+                    if (needsReview(state, mode) && !app.extras.planOn(chatId) && queue[chatId].orEmpty().isEmpty()) {
+                        // Code Forge: it changed code and says it is done; first it reviews its own changes
+                        state.reviews++; state.reviewedChanges = state.changes
+                        dao.upsertMessage(MessageEntity(Ids.id(), chatId, "note", CodeForge.REVIEW, Ids.now()))
+                        status.value = "Reviewing its own changes"
+                        continue
+                    }
                     if (queue[chatId].orEmpty().isNotEmpty()) { afterAnswer = true; continue }   // a message arrived while the answer was being written: answer it too
                     // it wrote a tool result itself, or only reasoning and no answer: tell it what went wrong, a few times at most
                     val stall = stalled.remove(chatId)
@@ -238,6 +246,9 @@ class AgentRunner(private val app: App) {
         }
         finish(chatId, failed)
     }
+
+    /** Code Forge: changes no review has seen yet (a second review only when the first one led to more changes) */
+    internal fun needsReview(s: RunState, mode: ThinkMode) = mode == ThinkMode.FORGE && s.changes > s.reviewedChanges && s.reviews < CodeForge.MAX_REVIEWS
 
     private fun needsVerify(s: RunState, mode: ThinkMode) =
         mode.autoVerify && s.modified && !s.verified && s.nudges < 2 && s.verifyFailures < mode.verify && store.codespacePat.value.isNotBlank()
@@ -491,7 +502,7 @@ class AgentRunner(private val app: App) {
         var tStart = 0L; var tEnd = 0L; var lastThinkEmit = 0L
         val streamed = try {
             LlmRouter.stream(
-                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), store.thinkMode.value, memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId), Teams.active(app)), llm, Tools.defs + app.mcp.defs() + Teams.defs(app) + app.studio.defs(),
+                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), CodeForge.mode(app), memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId), Teams.active(app)), llm, Tools.defs + app.mcp.defs() + Teams.defs(app) + app.studio.defs(),
                 LlmRouter.Hooks(
                     onSwitch = { msg -> dao.upsertMessage(MessageEntity(Ids.id(), chatId, "switch", msg, placeholder.createdAt - 1)) },
                     onWait = { sec -> status.value = "Rate limited, retrying in ${sec}s" },
@@ -509,7 +520,7 @@ class AgentRunner(private val app: App) {
                         runCatching { app.extras.addUsage(chatId, t.prompt, t.completion, p.prices[model], t.estimated, free = model in p.free) }
                     },
                 ),
-                effort = store.thinkMode.value.effort, think = store.thinkMode.value,
+                effort = CodeForge.mode(app).effort, think = CodeForge.mode(app),
                 lead = Teams.leadModel(app),
             ) { chunk ->
                 if (tStart > 0L && tEnd == 0L) { tEnd = System.currentTimeMillis(); liveThink.update { it + (id to ThinkLive(tsb.toString(), tStart)) } }
@@ -570,7 +581,7 @@ class AgentRunner(private val app: App) {
         val memory = memoryBlock(chatId)
         val notes = projectNotes(repos)
         val session = sessionNotes(chatId)
-        val full = systemPrompt(repos, store.thinkMode.value, memory, app.extras.longAnswers.value, notes + session, app.extras.planOn(chatId), Teams.active(app))
+        val full = systemPrompt(repos, CodeForge.mode(app), memory, app.extras.longAnswers.value, notes + session, app.extras.planOn(chatId), Teams.active(app))
         val tools = (Tools.defs + app.mcp.defs() + Teams.defs(app) + app.studio.defs()).sumOf { it.name.length + it.description.length + it.params.toString().length }
         val live = dao.messagesOnce(chatId).filter { !it.compacted && it.role != "switch" }
         fun t(n: Int) = Tokens.estimate(n)
@@ -671,7 +682,7 @@ class AgentRunner(private val app: App) {
     }
 
     /** Window mode: the same instructions Aura always has, plus which tools exist when the sandbox itself runs the task. */
-    fun windowPrompt(github: Boolean = false, team: com.aura.agent.data.AiTeam? = null, tasks: String = ""): String = systemPrompt(team = team) + (if (tasks.isNotBlank()) "\n\n" + tasks else "") + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
+    fun windowPrompt(github: Boolean = false, team: com.aura.agent.data.AiTeam? = null, tasks: String = ""): String = systemPrompt(team = team, mode = if (CodeForge.on(store, team)) ThinkMode.FORGE else ThinkMode.DEFAULT) + (if (tasks.isNotBlank()) "\n\n" + tasks else "") + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
         "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check, watch, watch_stop, send_file, use_skill, task_create, task_update, task_list, browser_open, browser_handoff" + (if (team != null) ", ${Teams.TOOL}" else "") +
         (if (github) ", plus github_list_runs, github_wait_run, github_run_logs, github_latest_release, github_run_workflow and github_api" else "") + ". " +
         "For current facts, news, prices or versions call research (free live search across the web, news, Wikipedia and developer sites that also reads the best pages). " +

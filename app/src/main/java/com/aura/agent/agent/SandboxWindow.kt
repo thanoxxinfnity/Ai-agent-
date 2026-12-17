@@ -167,6 +167,8 @@ class SandboxWindow(private val app: App) {
         val ghToken = app.store.githubToken.value
         return buildJsonObject {
             put("spec", spec)
+            // Code Forge: the sandbox gives the AI no step limit and has it review its own changes before the end
+            if (CodeForge.on(app.store, team)) put("forge", true)
             val tasks = app.tasks.of(chatId)
             put("system", app.runner.windowPrompt(github = ghToken.isNotBlank(), team = team, tasks = com.aura.agent.data.TaskList.promptBlock(tasks)))
             // the chat's task list: the sandbox keeps its own copy while it works and sends back each task it changes

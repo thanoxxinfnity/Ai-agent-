@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "31"
+VERSION = "32"
 
 import base64, hashlib, hmac, json, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -417,6 +417,12 @@ AGENTS = {}
 AGENTS_LOCK = threading.Lock()
 AGENT_TTL_SEC = 6 * 3600
 AGENT_MAX_STEPS = 60
+# Code Forge (the app's strongest coding mode): no step limit, the work decides how long it takes; Stop still ends it at once
+FORGE_MAX_STEPS = 100000
+FORGE_MAX_REVIEWS = 2
+FORGE_REVIEW = ("[Code Forge review] Before your final answer, review every change you made in this task as a strict senior reviewer: "
+                "re-read each changed file or the diff, check the logic, edge cases, error handling and every caller, and make sure it builds "
+                "and the tests pass. If you find a bug, fix it and check again. If everything is right, give the final answer and say how you checked it.")
 AGENT_WORK = os.path.join(HOME, "aura-work")
 os.makedirs(AGENT_WORK, exist_ok=True)
 
@@ -4207,6 +4213,11 @@ def _work_summary(task, msgs, tools_used):
         pass
 
 
+def _forge_review_due(task):
+    """Code Forge: files changed that no review has seen yet (a second review only when the first one led to more changes)."""
+    return bool(task.get("forge")) and task.get("changes", 0) > task.get("reviewed", 0) and task.get("reviews", 0) < FORGE_MAX_REVIEWS
+
+
 def _agent_run(tid):
     task = AGENTS[tid]
     spec, system, msgs = task["spec"], task["system"] + _keys_note(task), list(task["messages"])
@@ -4215,9 +4226,10 @@ def _agent_run(tid):
     try:
         task["tools"] = _task_tools(task)
         system += _mcp_note(task)
+        limit = FORGE_MAX_STEPS if task.get("forge") else AGENT_MAX_STEPS
         while True:
             finished = False
-            for step in range(AGENT_MAX_STEPS):
+            for step in range(limit):
                 if task["cancel"]:
                     raise Cancelled()
                 _drain_inbox(task, msgs, working=step > 0 or tools_used > 0 or task.get("waited", False))
@@ -4272,6 +4284,13 @@ def _agent_run(tid):
                         msgs.append({"role": "user", "content": GO_ON_NOTE})
                         task["next_live"] = "Going on with the task"
                         continue
+                    if not quiet and _forge_review_due(task):
+                        # Code Forge: it changed files and says it is done; first it reviews its own changes
+                        task["reviews"] = task.get("reviews", 0) + 1
+                        task["reviewed"] = task.get("changes", 0)
+                        msgs.append({"role": "user", "content": FORGE_REVIEW})
+                        task["next_live"] = "Reviewing its own changes"
+                        continue
                     finished = True
                     break
                 for c in calls:
@@ -4288,6 +4307,8 @@ def _agent_run(tid):
                     out, err = _agent_tool(name, fn.get("arguments"), task)
                     out = _hide(out, _task_secrets(task))
                     tools_used += 1
+                    if name in ("write_file", "edit_file") and not err:
+                        task["changes"] = task.get("changes", 0) + 1
                     ev = {"t": "result", "id": cid, "d": out, "err": err}
                     sent = task.pop("sent_file", None)
                     if sent:
@@ -4304,7 +4325,7 @@ def _agent_run(tid):
                         raise Cancelled()
                 task["next_live"] = "Looking at the result" if len(calls) == 1 else "Looking at the results"
             if not finished:
-                _agent_event(task, {"t": "error", "d": "Stopped after %d steps without finishing. Send \"continue\" to go on." % AGENT_MAX_STEPS})
+                _agent_event(task, {"t": "error", "d": "Stopped after %d steps without finishing. Send \"continue\" to go on." % limit})
                 break
             # the agent asked to look again later (schedule_check) or is watching something (watch): wait here, and go on with its
             # note when the time comes or with the lines the moment a watch sees them; a message from the user wakes it early
@@ -4401,7 +4422,8 @@ def _agent_start(data):
                        "store": _store_clean(data.get("store")), "todo": _tasks_clean(data.get("tasks")),
                        "phone_tools": [t for t in (data.get("phone_tools") or []) if isinstance(t, dict) and isinstance(t.get("function"), dict)
                                        and str(t["function"].get("name") or "").startswith(("studio_", "mcp__"))][:200],
-                       "studio": _studio_clean_cfg(data.get("studio")), "mcp": _mcp_clean(data.get("mcp")), "image": _image_clean(data.get("image"))}
+                       "studio": _studio_clean_cfg(data.get("studio")), "mcp": _mcp_clean(data.get("mcp")), "image": _image_clean(data.get("image")),
+                       "forge": bool(data.get("forge"))}
     threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()
     return tid
 
