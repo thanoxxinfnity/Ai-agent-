@@ -56,8 +56,23 @@ class SpokenSymbolsTest {
         assertEquals("50%", s("50 प्रतिशत"))
     }
 
+    @Test fun more_symbols_quotes_and_names_said_alone() {
+        assertEquals("$", s("dollar")); assertEquals("$", s("डॉलर")); assertEquals("*", s("star")); assertEquals("%", s("percent")); assertEquals("#", s("हैश"))
+        assertEquals("echo \$HOME", s("echo dollar HOME")); assertEquals("costs \$5", s("costs dollar 5"))
+        assertEquals("#include <stdio.h>", s("hash include less than sign stdio dot h greater than sign").replace("< stdio.h >", "<stdio.h>"))
+        assertEquals("he said \"hello there\" to me", s("he said double quote hello there double quote to me"))
+        assertEquals("print('hi')", s("print open bracket single quote hi single quote close bracket").replace("print (", "print("))
+        assertEquals("say \"yes\"", s("say inverted comma yes inverted comma"))
+        assertEquals("run `ls`", s("run backtick ls backtick"))
+        assertEquals("don't", s("don apostrophe t"))
+        assertEquals("a == b", s("a double equals b")); assertEquals("a != b", s("a not equal to b")); assertEquals("a === b", s("a triple equals b"))
+        assertEquals("std::vector", s("std double colon vector"))
+        assertEquals("2 * 3", s("2 star 3")); assertEquals("2^10", s("2 power 10")); assertEquals("30° outside", s("30 degree outside"))
+        assertEquals("₹500", s("rupee sign 500")); assertEquals("wait...", s("wait dot dot dot")); assertEquals("wow!", s("wow exclamation"))
+    }
+
     @Test fun everyday_words_stay_words() {
-        listOf("make a hash map", "a star is born", "it costs 5 dollar", "what percent is it", "go into the app", "they are equal to each other",
+        listOf("make a hash map", "a star is born", "it costs 5 dollar", "100 डॉलर का फोन", "a hash table", "rate the star", "4 star rating", "quotes are nice", "what percent is it", "go into the app", "they are equal to each other",
             "it takes less than five minutes", "the water pipe", "in a time period", "plusone", "pluses and minuses", "सोना 24 कैरेट है").forEach {
             assertEquals(it, it, s(it))
         }
@@ -77,8 +92,17 @@ class EnglishInHindiLettersTest {
         assertEquals("a nukta does not matter", "Please open the file", e("प्लीज़ ओपन द फ़ाइल"))
     }
 
+    @Test fun a_long_english_sentence_with_rare_words_comes_back_in_english_too() {
+        val out = e("दिस इस लकेज टू कीप योर पाथेटिक डाटा और लिंक फ्रॉम द डेटाबेस, एडमिन लेवल टेक्स्ट बॉक्स इस ड्रॉप्ड डाउन एंड एवरी सिंगल चेंज यू कमिट्स गोज स्ट्रेट इनटू थे लिंक टेबल इंसटैंटली।")
+        assertTrue(out, out.none { it in 'ऀ'..'ॿ' })
+        listOf("This is", "keep your pathetic data or link from the database", "admin level text box", "dropped down and every single change you commits",
+            "into the link table instantly.").forEach { assertTrue("$it in $out", out.contains(it)) }
+        assertEquals("Without running below", e("विदाउट रनिंग बेलो"))
+    }
+
     @Test fun hindi_stays_hindi_even_with_english_words_in_it() {
-        listOf("मुझे एक नोट्स ऐप बनाना है", "ऐप और फाइल्स", "इन ऐप्स", "दे दो", "ओके", "हेलो", "स्पीच टू टेक्स्ट चाहिए", "ऐप ओपन करो", "कम से कम").forEach {
+        listOf("मुझे एक नोट्स ऐप बनाना है", "ऐप और फाइल्स", "इन ऐप्स", "दे दो", "ओके", "हेलो", "स्पीच टू टेक्स्ट चाहिए", "ऐप ओपन करो", "कम से कम", "क्या तुम कोड भेज सकते हो", "मुझे डेटाबेस का एडमिन लेवल चाहिए",
+            "आज बहुत अच्छा दिन था", "भाई ये बग फिक्स कर दो", "थे वो लोग").forEach {
             assertEquals(it, it, e(it))
         }
         assertEquals("Latin text is left alone", "hello there", e("hello there"))

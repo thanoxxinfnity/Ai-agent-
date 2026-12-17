@@ -278,7 +278,8 @@ object VoiceText {
     fun prompt(raw: String, alternatives: List<String> = emptyList(), hindiOrEnglish: Boolean = false, symbols: Boolean = true): String =
         "Clean up this dictated message, like a careful typist would. Rules: keep exactly what the speaker meant. " +
             (if (hindiOrEnglish) "Write each sentence in the language the speaker said it in. The speech recognizer also writes English speech in Devanagari " +
-                "letters (for example 'हाउ आर यू' is 'How are you', 'प्लीज ओपन द ऐप' is 'Please open the app'): a sentence said in English (English words in " +
+                "letters (for example 'हाउ आर यू' is 'How are you', 'प्लीज ओपन द ऐप' is 'Please open the app'; in such a sentence और is 'or', तो or टू is 'to', " +
+                "थे or द is 'the', इस is 'is'): a sentence said in English (English words in " +
                 "English grammar) is written in plain English in English letters, never in Devanagari. A sentence said in Hindi, even with English words in it, " +
                 "is written all in Devanagari (pure Hindi script; English words in it written the way they sound, e.g. स्पीच टू टेक्स्ट, ऐप, मॉडल), never in " +
                 "Roman letters. Never translate the meaning into another language. "
@@ -412,6 +413,8 @@ class Dictation(
         val mine = ++session
         state.value = DictationState.Listening
         muteBeeps()
+        // the English word list is read in the background, so the first words heard are not slowed down
+        if (hindiOrEnglish()) scope.launch(Dispatchers.Default) { runCatching { EnglishSound.warmUp() } }
         listen(mine)
         // a long session (Android 13 and later) never ends a stretch by itself: the silence limits are watched here too
         scope.launch {
@@ -604,7 +607,7 @@ object Enhancer {
         for ((p, m) in tries) {
             val sb = StringBuilder()
             val ok = runCatching {
-                withTimeout(12_000) { Llm.stream(p, m, VoiceText.SYSTEM, listOf(LlmMsg("user", VoiceText.prompt(raw, alternatives, hindiOrEnglish, symbols))), emptyList(), { sb.append(it) }, maxRetries = 1) }
+                withTimeout(12_000L + raw.length * 15L) { Llm.stream(p, m, VoiceText.SYSTEM, listOf(LlmMsg("user", VoiceText.prompt(raw, alternatives, hindiOrEnglish, symbols))), emptyList(), { sb.append(it) }, maxRetries = 1) }
             }.isSuccess
             if (ok) VoiceText.acceptable(raw, sb.toString())?.let { return it }
         }

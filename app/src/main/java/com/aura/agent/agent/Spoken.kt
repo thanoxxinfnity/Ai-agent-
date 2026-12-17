@@ -23,25 +23,47 @@ object SpokenSymbols {
     private const val OPERAND_AFTER = "(?=[ \\t]*[\\p{N}A-Za-z(])"
     /** stands for a spoken full stop until it is known whether the sentence is Hindi (।) or not (.) */
     private const val STOP = '\uE000'
+    /** stand for quote marks until it is known which one opens and which one closes */
+    private const val DQ = '\uE001'; private const val SQ = '\uE002'; private const val BQ = '\uE003'
+    private const val NOT_AFTER_A_NUMBER = "(?<!\\p{N}[ \\t]{0,3})(?<!(?:hundred|thousand|million|lakh|crore|सौ|हजार|हज़ार|लाख|करोड़)[ \\t]{1,3})"
+
+    /** a name said on its own (the whole dictation) is always the symbol, even one that is also an everyday word */
+    private val alone = mapOf("star" to "*", "स्टार" to "*", "percent" to "%", "परसेंट" to "%", "pipe" to "|", "पाइप" to "|", "hash" to "#", "हैश" to "#",
+        "dollar" to "$", "डॉलर" to "$", "rupee" to "₹", "रुपया" to "₹", "रुपये" to "₹", "रुपए" to "₹", "quote" to "\"", "कोट" to "\"", "less than" to "<",
+        "greater than" to ">", "equal" to "=", "and sign" to "&", "at" to "@", "एट" to "@", "degree" to "°", "डिग्री" to "°", "power" to "^", "पावर" to "^")
 
     // longer names first where one name is part of another (semicolon before colon, plus plus before plus, back slash before slash)
     private val rules = listOf(
+        Rule(listOf("single quote", "single quotes", "सिंगल कोट"), SQ.toString(), Glue.SPACED),
+        Rule(listOf("backtick", "back tick", "backquote", "बैकटिक", "बैक टिक"), BQ.toString(), Glue.SPACED),
+        Rule(listOf("double quote", "double quotes", "quotation mark", "quotation marks", "inverted comma", "inverted commas", "quote", "unquote",
+            "open quote", "close quote", "end quote", "डबल कोट", "इनवर्टेड कॉमा", "इन्वर्टेड कॉमा", "कोटेशन मार्क"), DQ.toString(), Glue.SPACED),
+        Rule(listOf("apostrophe", "अपॉस्ट्रॉफी", "अपोस्ट्रॉफी", "एपोस्ट्रोफी"), "'", Glue.BOTH),
+        Rule(listOf("ellipsis", "dot dot dot", "डॉट डॉट डॉट"), "...", Glue.LEFT),
         Rule(listOf("new paragraph", "न्यू पैराग्राफ", "नया पैराग्राफ"), "\n\n", Glue.LINE),
         Rule(listOf("new line", "newline", "next line", "न्यू लाइन", "नई लाइन", "नेक्स्ट लाइन", "अगली लाइन", "नई पंक्ति"), "\n", Glue.LINE),
         Rule(listOf("full stop", "fullstop", "फुल स्टॉप", "फुलस्टॉप", "फुल स्टोप", "पूर्ण विराम"), STOP.toString(), Glue.LEFT),
         Rule(listOf("question mark", "क्वेश्चन मार्क", "क्वेश्चन मार्क्स", "प्रश्नवाचक चिह्न", "प्रश्न चिह्न"), "?", Glue.LEFT),
-        Rule(listOf("exclamation mark", "exclamation point", "exclamation sign", "एक्सक्लेमेशन मार्क", "विस्मयादिबोधक चिह्न"), "!", Glue.LEFT),
+        Rule(listOf("exclamation mark", "exclamation point", "exclamation sign", "exclamation", "एक्सक्लेमेशन मार्क", "एक्सक्लेमेशन", "विस्मयादिबोधक चिह्न"), "!", Glue.LEFT),
         Rule(listOf("comma", "कॉमा", "कोमा", "कौमा", "अल्पविराम"), ",", Glue.LEFT),
+        Rule(listOf("double colon", "डबल कोलन"), "::", Glue.BOTH),
         Rule(listOf("semicolon", "semi colon", "सेमीकोलन", "सेमी कोलन", "सेमिकोलन"), ";", Glue.LEFT),
         Rule(listOf("colon", "कोलन", "कॉलन"), ":", Glue.LEFT),
         Rule(listOf("plus plus", "प्लस प्लस"), "++", Glue.LEFT),
         Rule(listOf("minus minus", "माइनस माइनस"), "--", Glue.LEFT),
         Rule(listOf("plus", "plus sign", "प्लस", "प्लस साइन"), "+", Glue.SPACED),
         Rule(listOf("minus", "minus sign", "माइनस", "माइनस साइन"), "-", Glue.SPACED),
-        Rule(listOf("is equal to", "equal to", "equals to"), "=", Glue.SPACED, before = OPERAND_BEFORE),
+        Rule(listOf("triple equals", "triple equal", "ट्रिपल इक्वल"), "===", Glue.SPACED),
+        Rule(listOf("double equals", "double equal", "equal equal", "equals equals", "डबल इक्वल", "इक्वल इक्वल"), "==", Glue.SPACED),
+        Rule(listOf("not equal to", "not equals", "not equal", "नॉट इक्वल", "नॉट इक्वल टू"), "!=", Glue.SPACED),
+        Rule(listOf("is equal to", "equal to", "equals to", "equal"), "=", Glue.SPACED, before = OPERAND_BEFORE),
         Rule(listOf("equals", "equal sign", "equals sign", "equal symbol", "इक्वल्स", "इक्वल", "इक्वल साइन", "इक्वल टू"), "=", Glue.SPACED),
         Rule(listOf("multiplied by", "multiply by", "मल्टीप्लाइड बाय", "मल्टीप्लाई बाय"), "×", Glue.SPACED),
         Rule(listOf("into", "इनटू", "इंटू"), "×", Glue.SPACED, before = "(?<=\\p{N})", after = "(?=\\p{N})"),
+        Rule(listOf("to the power of", "to the power", "power", "पावर", "टू द पावर"), "^", Glue.BOTH, before = OPERAND_BEFORE, after = "(?=[ \\t]*\\p{N})"),
+        Rule(listOf("star", "स्टार"), "*", Glue.SPACED, before = "(?<=\\p{N}|\\))", after = "(?=[ \\t]*[\\p{N}(])"),
+        Rule(listOf("degree", "degrees", "डिग्री"), "°", Glue.LEFT, before = "(?<=\\p{N})"),
+        Rule(listOf("rupee sign", "rupee symbol", "rupees sign", "रुपये का निशान", "रुपी साइन", "रुपया साइन"), "₹", Glue.RIGHT),
         Rule(listOf("divided by", "divide by", "डिवाइडेड बाय", "डिवाइड बाय"), "/", Glue.SPACED),
         Rule(listOf("less than sign", "less than symbol", "लेस दैन साइन"), "<", Glue.SPACED),
         Rule(listOf("greater than sign", "greater than symbol", "ग्रेटर दैन साइन"), ">", Glue.SPACED),
@@ -61,6 +83,8 @@ object SpokenSymbols {
         Rule(listOf("hyphen", "dash", "हाइफन", "हाइफ़न", "डैश"), "-", Glue.BOTH),
         Rule(listOf("hashtag", "hash tag", "hash sign", "hash symbol", "हैशटैग", "हैश टैग", "हैश साइन"), "#", Glue.RIGHT),
         Rule(listOf("dollar sign", "dollar symbol", "डॉलर साइन"), "$", Glue.RIGHT),
+        Rule(listOf("dollar", "डॉलर"), "$", Glue.RIGHT, before = NOT_AFTER_A_NUMBER),
+        Rule(listOf("hash", "हैश"), "#", Glue.RIGHT, after = "(?![ \\t]*(?:map|maps|table|tables|function|functions|value|values|set|sets|key|keys|code|codes|rate|browns?|मैप|टेबल|फंक्शन)(?![\\p{L}\\p{M}]))"),
         Rule(listOf("percent sign", "percentage sign", "percent symbol", "परसेंट साइन"), "%", Glue.LEFT),
         Rule(listOf("percent", "per cent", "परसेंट", "प्रतिशत"), "%", Glue.LEFT, before = "(?<=\\p{N})"),
         Rule(listOf("ampersand", "and sign", "and symbol", "एम्परसेंड", "ऐंड साइन", "एंड साइन"), "&", Glue.SPACED),
@@ -80,11 +104,27 @@ object SpokenSymbols {
     /** what [text] looks like with every symbol said by name written as the symbol */
     fun apply(text: String): String {
         if (text.isBlank()) return text.trim()
+        alone[text.trim().trimEnd('.', '।').lowercase()]?.let { return it }
         var t = text
         for (r in rules) t = r.re.replace(t) { r.put() }
         // a spoken full stop ends a Hindi sentence with the Hindi full stop (।)
         t = Regex("""(\S?)[ \t]*$STOP""").replace(t) { m -> m.groupValues[1] + if (m.groupValues[1].any { it in 'ऀ'..'ॿ' }) "।" else "." }
+        for (q in listOf(DQ to '"', SQ to '\'', BQ to '`')) t = pairQuotes(t, q.first, q.second)
         return t.split('\n').joinToString("\n") { it.replace(Regex("""[ \t]{2,}"""), " ").trim() }.trim(' ', '\t')
+    }
+
+    /** the 1st, 3rd... quote mark said opens (it sticks to the word after it), the 2nd, 4th... closes (it sticks to the word before it) */
+    private fun pairQuotes(text: String, mark: Char, quote: Char): String {
+        if (mark !in text) return text
+        val out = StringBuilder(); var open = true; var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c != mark) { out.append(c); i++; continue }
+            if (open) { if (out.isNotEmpty() && !out.last().isWhitespace() && out.last() !in "([{") out.append(' '); out.append(quote); i++; while (i < text.length && text[i] == ' ') i++ }
+            else { while (out.isNotEmpty() && out.last() == ' ') out.setLength(out.length - 1); out.append(quote); i++ }
+            open = !open
+        }
+        return out.toString()
     }
 }
 
@@ -131,9 +171,23 @@ object EnglishInHindiLetters {
         add("todo", "टूडू", "टुडू"); add("GitHub", "गिटहब"); add("API", "एपीआई"); add("APK", "एपीके"); add("Kotlin", "कोटलिन"); add("Python", "पाइथन")
         add("Android", "एंड्रॉइड", "एंड्रॉयड"); add("email", "ईमेल"); add("link", "लिंक"); add("photo", "फोटो"); add("image", "इमेज"); add("video", "वीडियो")
         add("update", "अपडेट"); add("login", "लॉगिन"); add("password", "पासवर्ड"); add("problem", "प्रॉब्लम"); add("question", "क्वेश्चन")
+        // short words the sound match cannot tell apart, and words the recognizer writes like Hindi words
+        add("or", "और", "ओर"); add("the", "थे", "थी"); add("admin", "एडमिन"); add("database", "डेटाबेस", "डाटाबेस"); add("you", "यू"); add("into", "इनटू", "इंटू")
+        add("table", "टेबल"); add("level", "लेवल"); add("box", "बॉक्स"); add("down", "डाउन"); add("up", "अप"); add("out", "आउट"); add("off", "ऑफ़")
+        add("backend", "बैकएंड"); add("frontend", "फ्रंटएंड"); add("UI", "यूआई"); add("AI", "एआई"); add("app's", "ऐप्स"); add("upload", "अपलोड")
+        add("download", "डाउनलोड"); add("folder", "फोल्डर"); add("commit", "कमिट"); add("push", "पुश"); add("deploy", "डिप्लॉय"); add("dashboard", "डैशबोर्ड")
     }
+    /** words only Hindi has (है, का, में, मुझे...): a sentence with one of them was said in Hindi */
+    private val hindiOnly = setOf("है", "हैं", "हूँ", "हूं", "था", "थीं", "का", "की", "के", "को", "में", "मैं", "मुझे", "मुझको", "मेरा", "मेरी", "मेरे",
+        "हम", "हमें", "हमारा", "हमारी", "तुम", "तुम्हें", "तुम्हारा", "तुम्हारी", "तू", "आप", "आपका", "आपकी", "आपको", "यह", "ये", "वह", "वो", "क्या", "क्यों",
+        "कैसे", "कैसा", "कैसी", "कहाँ", "कहां", "कब", "कौन", "नहीं", "नही", "ना", "न", "भी", "पर", "ने", "कर", "करो", "करना", "करें", "करके", "किया",
+        "करते", "करता", "करती", "रहा", "रही", "रहे", "हो", "होगा", "होगी", "गया", "गई", "गए", "चाहिए", "लिए", "लिये", "साथ", "बहुत", "अभी", "जो", "कि",
+        "सब", "कुछ", "एक", "दो", "बना", "बनाओ", "बनाना", "बनाने", "सकते", "सकता", "सकती", "दिया", "लो", "जा", "जाओ", "जाना", "आओ", "आना", "अपना",
+        "अपने", "अपनी", "उसका", "उसके", "उसे", "इसे", "इसका", "इसके", "इसको", "उनका", "यहाँ", "यहां", "वहाँ", "वहां", "फिर", "अब", "जब", "तब", "बस",
+        "ठीक", "अच्छा", "अच्छी", "चलो", "देखो", "बताओ", "बोलो", "समझ", "मत", "भाई", "यार", "जी", "हाँ", "हां", "लेकिन", "क्योंकि", "अगर", "वाला",
+        "वाली", "वाले", "कोई", "किसी", "चाहता", "चाहती", "होता", "होती", "होते", "पहले", "बाद", "आज", "कल", "लगा", "लगता", "दिखा", "दिखाओ", "चल", "बोल")
     /** written the same as a Hindi word ("दे" give, "और" and, "ही" only, "से" from, "कम" less...), so alone they never make a sentence English */
-    private val alsoHindi = setOf("आई", "दे", "ही", "हर", "वर", "बी", "मे", "से", "कम", "नो", "सी", "द", "दी", "ए", "अ", "और", "सो", "इन", "मोर", "गुड",
+    private val alsoHindi = setOf("थे", "थी", "ओर", "आई", "दे", "ही", "हर", "वर", "बी", "मे", "से", "कम", "नो", "सी", "द", "दी", "ए", "अ", "और", "सो", "इन", "मोर", "गुड",
         "हाय", "हाई", "इस", "नोट", "सम", "वाट", "देन", "टू", "टु", "यु", "माई", "शो", "ऑन", "मी", "वन", "डे", "अस", "फोन", "एप", "फोटो", "वीडियो",
         "रन", "लव", "बग", "गेम", "कोड", "टाइम", "फाइल", "मैसेज", "ऐप", "पेज", "लिंक", "वर", "एन")
 
@@ -155,22 +209,27 @@ object EnglishInHindiLetters {
     private fun sentence(s: String): String {
         val parts = s.split(Regex("""(?<=\s)|(?=\s)"""))
         val tokens = parts.filter { it.isNotBlank() }
-        var english = 0; var sure = 0
+        var hindiLetters = 0; var english = 0; var sure = 0
+        val heard = HashMap<String, String>()
         for (w in tokens) {
             val k = key(w)
-            when {
-                k.isEmpty() || latinOrNumber(k) -> {}
-                words.containsKey(k) -> { english++; if (k !in alsoHindi) sure++ }
-                else -> return s   // a Hindi word: the sentence was said in Hindi
-            }
+            if (k.isEmpty() || latinOrNumber(k)) continue
+            if (k in hindiOnly) return s   // a word only Hindi has: the sentence was said in Hindi
+            hindiLetters++
+            val known = words[k]
+            if (known != null) { english++; if (k !in alsoHindi) sure++; continue }
+            // not in the short list: the English word it sounds like, when it is a close match
+            val m = EnglishSound.match(k)
+            if (m != null && m.second <= 0.5) { english++; sure++ }
+            if (m != null && m.second <= 0.9) heard[k] = m.first
         }
-        if (english < 2 || sure < 2) return s
+        if (english < 2 || sure < 2 || english < hindiLetters * 0.6) return s
         var first = true
         val out = StringBuilder()
         for (p in parts) {
             if (p.isBlank()) { out.append(p); continue }
             val c = core(p)
-            val en = words[key(p)]
+            val en = words[key(p)] ?: heard[key(p)] ?: key(p).takeIf { k -> k.any { it in 'ऀ'..'ॿ' } }?.let { EnglishSound.roman(it) }
             var w = if (en != null && c.isNotEmpty()) p.replace(c, en) else p
             if (first) { w = w.replaceFirstChar { it.titlecase() }; first = false }
             out.append(w)

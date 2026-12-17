@@ -674,7 +674,7 @@ fun DictationSection(vm: MainVM) {
     CardRow {
         Column(Modifier.weight(1f)) {
             Text("Type symbols by name", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("Say a symbol's name and the symbol is typed, in English or Hindi: plus +, minus -, equals =, comma , full stop . question mark ? at the rate @, dot . slash / underscore _ hashtag #, colon :, open and close bracket ( ), new line. Off: the names stay words.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+            Text("Say a symbol's name and the symbol is typed, in English or Hindi: plus +, minus -, equals =, comma , full stop . question mark ? at the rate @, dot . slash / underscore _ hash #, dollar \$, double quote \", colon :, open and close bracket ( ), new line, and more. Off: the names stay words.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
         }
         AuraSwitch(symbols, "dictation-symbols") { vm.extras.setDictationSymbols(it) }
     }
