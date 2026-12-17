@@ -109,22 +109,22 @@ def ceo_script(model, msgs):
     if tools:
         return {"content": "CEO: " + tools[-1]["content"][:80]}
     if user == "plan":
-        return call_("company_run", {"project": "shop", "goal": "a small shop", "tickets": TICKETS}, 0)
+        return call_("aurion_run", {"project": "shop", "goal": "a small shop", "tickets": TICKETS}, 0)
     if user == "bad":
-        return call_("company_run", {"project": "shop2", "tickets": [
+        return call_("aurion_run", {"project": "shop2", "tickets": [
             {"id": "A", "title": "a", "dept": "marketing", "task": "x"},
             {"id": "B", "title": "b", "dept": "app", "task": "x", "files": ["../../etc/passwd"], "check": "true", "depends_on": ["C"]},
             {"id": "C", "title": "c", "dept": "app", "task": "x", "files": ["c.py"], "depends_on": ["B"]}]}, 0)
     if user == "go":
-        return call_("company_run", {"project": "shop", "start": True}, 0)
+        return call_("aurion_run", {"project": "shop", "start": True}, 0)
     if user == "budget":
-        return call_("company_run", {"project": "budget", "start": True, "tickets": [{"id": "B1", "title": "Loop", "dept": "ai", "task": "x"}]}, 0)
+        return call_("aurion_run", {"project": "budget", "start": True, "tickets": [{"id": "B1", "title": "Loop", "dept": "ai", "task": "x"}]}, 0)
     if user == "budget-resume":
-        return call_("company_run", {"project": "budget", "resume": True}, 0)
+        return call_("aurion_run", {"project": "budget", "resume": True}, 0)
     if user == "pause":
-        return call_("company_run", {"project": "pause", "start": True, "tickets": [{"id": "P1", "title": "Slow", "dept": "ai", "task": "x"}]}, 0)
+        return call_("aurion_run", {"project": "pause", "start": True, "tickets": [{"id": "P1", "title": "Slow", "dept": "ai", "task": "x"}]}, 0)
     if user == "pause-resume":
-        return call_("company_run", {"project": "pause", "resume": True}, 0)
+        return call_("aurion_run", {"project": "pause", "resume": True}, 0)
     return {"content": "?"}
 
 
@@ -212,7 +212,7 @@ def run(text, co, during=None):
 
 def board(k):
     try:
-        return json.load(open(os.path.join(P[k], ".aura-company", "board.json")))
+        return json.load(open(os.path.join(P[k], ".aurion", "board.json")))
     except (OSError, ValueError):
         return None
 
@@ -228,15 +228,15 @@ try:
     out["plan_board"] = board("shop")
     out["plan_seat_calls"] = seen["seat_calls"]
     out["bad"] = run("bad", company())
-    out["bad_saved"] = os.path.exists(os.path.join(W, "shop2", ".aura-company", "board.json"))
+    out["bad_saved"] = os.path.exists(os.path.join(W, "shop2", ".aurion", "board.json"))
     out["go"] = run("go", company())
     b = board("shop")
     out["go_board"] = {t["id"]: {k: t[k] for k in ("status", "attempts", "by", "error")} for t in b["tickets"]}
     out["go_state"] = b["state"]
     out["files"] = {f: (open(os.path.join(P["shop"], f)).read() if os.path.exists(os.path.join(P["shop"], f)) else None)
                     for f in ("app/calc.py", "api/server.py", "app/bad.py", "game/main.py")}
-    out["failed_copy"] = os.path.exists(os.path.join(P["shop"], ".aura-company", "failed", "T6", "app", "bad.py"))
-    out["audit"] = [json.loads(l) for l in open(os.path.join(P["shop"], ".aura-company", "audit.jsonl"))]
+    out["failed_copy"] = os.path.exists(os.path.join(P["shop"], ".aurion", "failed", "T6", "app", "bad.py"))
+    out["audit"] = [json.loads(l) for l in open(os.path.join(P["shop"], ".aurion", "audit.jsonl"))]
     sp = seen["spans"]
     out["t4_t5_apart"] = all(a[1] is not None and b2[1] is not None and (a[1] <= b2[0] or b2[1] <= a[0]) for a in sp.get("T4", []) for b2 in sp.get("T5", []))
     out["t1_refused"] = seen.get("t1_refused")

@@ -177,8 +177,8 @@ object Tools {
             if (v.action == "ask" && (ctx.readOnly || !ctx.approve("Your rule asks first: $name", "$why\n" + argsJson.take(500)))) return "DENIED: the user did not approve this call ($why). Do not retry it."
         }
         if (name == Teams.TOOL) return if (ctx.readOnly) "ERROR: team members cannot assign work; report back to the lead instead." else Teams.run(ctx, a)
-        if (name == Company.RUN) return if (ctx.readOnly) "ERROR: only the CEO runs the company." else Company.run(ctx, a)
-        if (name == Company.STATUS) return Company.status(ctx, a)
+        if (name in Company.RUN_NAMES) return if (ctx.readOnly) "ERROR: only the CEO runs Aurion." else Company.run(ctx, a)
+        if (name in Company.STATUS_NAMES) return Company.status(ctx, a)
         if (name in ToolsPro.NAMES) return ToolsPro.run(ctx, name, a)
         if (name in ToolsVercel.NAMES) return ToolsVercel.run(ctx, name, a)
         if (name in ToolsMemory.NAMES) return ToolsMemory.run(ctx, name, a)
@@ -528,8 +528,8 @@ object Tools {
         "read_lines" -> "Reading lines"
         "delegate" -> "Research sub-agents"
         Teams.TOOL -> "Team at work"
-        Company.RUN -> "The company is at work"
-        Company.STATUS -> "Checking the company board"
+        Company.RUN, "company_run" -> "Aurion is at work"
+        Company.STATUS, "company_status" -> "Checking the Aurion board"
         "delegate_collect" -> "Collecting research"
         "use_skill" -> "Loading skill"
         "create_skill" -> "Saving skill"

@@ -29,9 +29,13 @@ import java.util.concurrent.ConcurrentHashMap
  */
 object Company {
     const val ID = "company"
-    const val NAME = "Company"
-    const val RUN = "company_run"
-    const val STATUS = "company_status"
+    /** the name the user sees (the code keeps "company" for its saved settings and ids) */
+    const val NAME = "Aurion"
+    const val RUN = "aurion_run"
+    const val STATUS = "aurion_status"
+    /** the tool names of the first builds, still understood in a chat's history */
+    val RUN_NAMES = setOf(RUN, "company_run")
+    val STATUS_NAMES = setOf(STATUS, "company_status")
     const val MIN_WORKERS = 3
     const val MAX_WORKERS = 6
     const val MAX_TICKETS = 40
@@ -39,7 +43,9 @@ object Company {
     const val STEPS = 16
     const val CHECK_TIMEOUT = 300
     const val CTX_MAX = 60_000
-    const val DIR = ".aura-company"
+    const val DIR = ".aurion"
+    /** the project folder of the first builds: moved to [DIR] when found */
+    const val OLD_DIR = ".aura-company"
     const val NAME_MAX = 40
     const val ROLE_MAX = 120
     val ATTEMPTS = 3..5
@@ -183,7 +189,7 @@ object Company {
 
     val RUN_DEF = ToolDef(
         RUN,
-        "Run your company: the departments' heads and workers do the tickets you write, each on its own model, with a real check for every ticket " +
+        "Run Aurion, your AI team: the departments' heads and workers do the tickets you write, each on its own model, with a real check for every ticket " +
             "that changes files. The board is saved, so a stopped run resumes where it stopped. Without \"start\" (while the user wants to see " +
             "plans first) it saves the plan and returns it as a dry run; nothing runs.",
         buildJsonObject {
@@ -218,7 +224,7 @@ object Company {
         },
     )
     val STATUS_DEF = ToolDef(
-        STATUS, "The company board of a project: every ticket, who has it, its state, attempts and the model calls used.",
+        STATUS, "The Aurion board of a project: every ticket, who has it, its state, attempts and the model calls used.",
         buildJsonObject { put("type", "object"); putJsonObject("properties") { put("project", prop("string", "The project folder")) }; putJsonArray("required") {} },
     )
 
@@ -239,7 +245,7 @@ object Company {
 
     /** What the CEO is told, at the end of its instructions. */
     fun leadPrompt(c: CompanySetup, store: Store): String = buildString {
-        append("YOUR COMPANY: you are the CEO of an AI software company and the user picked you to lead it. You plan and check; the departments build. ")
+        append("YOUR AI TEAM, AURION: you are the CEO of Aurion, an AI software team, and the user picked you to lead it. You plan and check; the departments build. ")
         append("Each department has a head on a strong model and workers on lighter ones:\n").append(roster(c, store))
         append("\n\nHow to run it, for a big job (an app, a website, a game, a backend):\n")
         append("1. Read the project first. Every agent follows the project's CONTEXT.md (stack, folder layout, build and test commands, rules, decisions); nothing is hardcoded in tickets. If it has none, write one yourself before the tickets, and keep it up to date when decisions change.\n")
@@ -250,7 +256,7 @@ object Company {
         append("5. Report honestly from the board: what is done and the check that passed, what failed with its real error, what is left. Re-plan a failed ticket at most once, narrower or another way; never call it done.\n")
         append("6. Models: seats on Auto run on models the app picked (the strongest for heads, quicker ones for workers). For a ticket you may name one of the user's models in \"model\"; a locked seat always keeps the user's model. When the user names a model for a seat or a department, use it.\n")
         append("7. A run stops when the user pauses it or the limit of ${c.budget} model calls is used; tell the user in one line, and when they say so call $RUN with {\"resume\": true}. $STATUS shows the board.\n")
-        append("Answer questions and do small fixes yourself, without the company. Tell the user in one short line who works on what.")
+        append("Answer questions and do small fixes yourself, without Aurion. Tell the user in one short line who works on what.")
     }
 
     /** Window mode: the Company as the sandbox runs it, each seat with the model the sandbox calls (when it can call that provider). */

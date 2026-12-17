@@ -815,11 +815,11 @@ def _activity(name, a):
     if name == "team_assign":
         n = len(a.get("assignments") or [])
         return "Team at work: %d assignment%s" % (n, "" if n == 1 else "s")
-    if name == "company_run":
+    if name in ("aurion_run", "company_run"):
         n = len(a.get("tickets") or [])
-        return ("Planning %d ticket%s" % (n, "" if n == 1 else "s")) if n and not (a.get("start") or a.get("resume")) else "The company is at work"
-    if name == "company_status":
-        return "Checking the company board"
+        return ("Planning %d ticket%s" % (n, "" if n == 1 else "s")) if n and not (a.get("start") or a.get("resume")) else "Aurion is at work"
+    if name in ("aurion_status", "company_status"):
+        return "Checking the Aurion board"
     if name == "github_wait_run":
         return "Waiting for the build"
     if name == "github_run_logs":
@@ -3295,9 +3295,9 @@ def _extra_tool(name, a, task):
         return _task_tool(task, name, a)
     if name == "team_assign":
         return _team_assign(task, a)
-    if name == "company_run":
+    if name in ("aurion_run", "company_run"):  # the second is the name of the first builds
         return _company_run(task, a)
-    if name == "company_status":
+    if name in ("aurion_status", "company_status"):
         return _company_status(task, a)
     if name == "watch":
         return _watch_start(task, a)
@@ -3326,7 +3326,7 @@ TEAM_MAX = 6
 TEAM_STEPS = 14
 TEAM_PARALLEL = 3
 TEAM_READ_TOOLS = {"read_file", "list_dir", "search_files", "web_search", "research", "fetch_url", "use_skill"}
-TEAM_NEVER = {"team_assign", "company_run", "company_status", "schedule_check", "watch", "watch_stop", "send_file", "task_create", "task_update", "browser_open", "browser_handoff"}
+TEAM_NEVER = {"team_assign", "aurion_run", "aurion_status", "company_run", "company_status", "schedule_check", "watch", "watch_stop", "send_file", "task_create", "task_update", "browser_open", "browser_handoff"}
 
 
 class _MemberTask(dict):
@@ -4203,7 +4203,7 @@ LESSON_TOOL = _fn("lesson_save", "Save one short lesson to the project's LESSONS
 
 
 class CoreGuard(object):
-    """The CoreCode brakes for one task (or one Company ticket). Thread-safe: team members of a task share it."""
+    """The CoreCode brakes for one task (or one Aurion ticket). Thread-safe: team members of a task share it."""
 
     def __init__(self, key, same=CORE_SAME, fails=CORE_FAILS):
         self.dir = os.path.join(CORE_DIR, re.sub(r"[^A-Za-z0-9_.-]", "_", str(key))[:80])
@@ -4531,14 +4531,15 @@ RESTORE_TOOL = _fn("restore_file", "CoreCode: put a file back to its version bef
 
 # ---------- Company: the lead is the CEO; four departments, each a head and 3-6 workers, run tickets from a board on disk ----------
 # The CEO splits a goal into tickets (one department, the only files it may change, the real command that proves it works, what it
-# waits for). The board lives in the project's .aura-company folder, so a closed app, a lost network or a timeout only pauses it:
-# company_run {"resume": true} goes on where it stopped. Rules kept by code, not by prompts: one ticket at a time per file, a worker
+# waits for). The board lives in the project's .aurion folder, so a closed app, a lost network or a timeout only pauses it:
+# aurion_run {"resume": true} goes on where it stopped. Rules kept by code, not by prompts: one ticket at a time per file, a worker
 # reports a short JSON to its head, a ticket passes only when its real check passes, 2 worker attempts then the head takes over (3 to 5
 # in all), only the real error log goes back, every edit is backed up and a failed ticket is rolled back (its failed version kept),
 # nothing is deleted and no dangerous command runs without the user, a busy or failing model hands over to the next one, a hard limit
 # of model calls, a pause button, and only the seats with a ticket run (the rest use no memory).
 COMPANY_DEPTS = {"app": "App & Web", "game": "Game & 3D", "ai": "AI & Backend", "qa": "QA & Testing"}
-COMPANY_DIR = ".aura-company"
+COMPANY_DIR = ".aurion"
+COMPANY_OLD_DIR = ".aura-company"   # the folder of the first builds: moved to COMPANY_DIR when found
 COMPANY_MAX_TICKETS = 40
 COMPANY_WORKER_TRIES = 2
 COMPANY_STEPS = 16
@@ -4553,7 +4554,7 @@ _COMPANY_DANGER = re.compile(
     r"|\bfind\b[^|;&]*\s-delete\b|\bchmod\s+-R\b|\b(curl|wget)\b[^|;&]*\|\s*(sudo\s+)?(ba|z)?sh\b|>\s*/dev/sd|:\(\)\s*\{"
     r"|\b(npm|yarn|pnpm)\s+publish\b|\bdocker\s+(rm|rmi|system\s+prune)\b|\bos\.remove\(|\bshutil\.rmtree\(|\bunlinkSync\(|\brmSync\(", re.I)
 COMPANY_TOOLS = [
-    _fn("company_run", "Run your company: the departments' heads and workers do the tickets you write, each on its own model, with a real check "
+    _fn("aurion_run", "Run Aurion, your AI team: the departments' heads and workers do the tickets you write, each on its own model, with a real check "
         "for every ticket that changes files. The board is saved in the project, so a stopped run resumes where it stopped. Without \"start\" (and "
         "while the user wants to see plans first) it saves the plan and returns it as a dry run; nothing runs.",
         {"project": {"type": "string", "description": "The project folder (made if missing); its CONTEXT.md is read by every agent. Default: the work folder"},
@@ -4573,7 +4574,7 @@ COMPANY_TOOLS = [
          "start": {"type": "boolean", "description": "true: run the saved plan (after the user approved it)"},
          "resume": {"type": "boolean", "description": "true: go on with the board where it stopped"},
          "dry_run": {"type": "boolean", "description": "true: only check and save the plan"}}, []),
-    _fn("company_status", "The company board of a project: every ticket, who has it, its state, attempts and the model calls used.",
+    _fn("aurion_status", "The Aurion board of a project: every ticket, who has it, its state, attempts and the model calls used.",
         {"project": {"type": "string"}}, []),
 ]
 COMPANY_LOCK = threading.Lock()
@@ -4634,7 +4635,13 @@ def _company_project(a):
     if not os.path.isabs(p):
         p = os.path.join(AGENT_WORK, p)
     p = os.path.abspath(p)
-    os.makedirs(os.path.join(p, COMPANY_DIR), exist_ok=True)
+    old, new = os.path.join(p, COMPANY_OLD_DIR), os.path.join(p, COMPANY_DIR)
+    if os.path.isdir(old) and not os.path.exists(new):
+        try:
+            os.rename(old, new)
+        except OSError:
+            pass
+    os.makedirs(new, exist_ok=True)
     return p
 
 
@@ -4805,17 +4812,17 @@ def _company_ctx(project):
 def _company_prompt(co, seat, t, project, writes):
     dept = COMPANY_DEPTS[seat["dept"]]
     who = "the head of %s" % dept if seat["head"] else "a worker in %s" % dept
-    b = ["You are %s, %s in an AI software company. The CEO plans the work as tickets; you do ticket %s." % (seat["name"], who, t["id"])]
+    b = ["You are %s, %s in Aurion, an AI software team. The CEO plans the work as tickets; you do ticket %s." % (seat["name"], who, t["id"])]
     if seat.get("role"):
         b.append("Your role: %s." % seat["role"])
-    b.append("The project folder is %s; run commands there (cd %s && ...). Every agent of the company follows its CONTEXT.md." % (project, _shq(project)))
+    b.append("The project folder is %s; run commands there (cd %s && ...). Every agent of Aurion follows its CONTEXT.md." % (project, _shq(project)))
     ctx = _company_ctx(project)
     b.append(("CONTEXT.md:\n" + ctx) if ctx else "The project has no CONTEXT.md yet.")
     if writes:
         b.append("You may change ONLY these files: %s. Other agents own the rest; if a fix needs another file, say so in your report. "
                  "Change files only with write_file and edit_file (every edit is backed up). Write complete, real code: no placeholders, "
                  "no dummy data, no TODOs." % ", ".join(t["files"]))
-        b.append("When you are done, the company runs this check for real: %s. It passes only when that command passes, so run it yourself "
+        b.append("When you are done, Aurion runs this check for real: %s. It passes only when that command passes, so run it yourself "
                  "first (with bash) and fix what fails." % t["check"])
     else:
         b.append("This ticket only reads and researches: you cannot change files.")
@@ -5188,16 +5195,16 @@ class _CompanyRun(object):
         b = self.board
         ts = b["tickets"]
         done = [t for t in ts if t["status"] == "done"]
-        lines = ["Company board: %d of %d tickets done%s. Model calls: %d of %d." % (
+        lines = ["Aurion board: %d of %d tickets done%s. Model calls: %d of %d." % (
             len(done), len(ts), "".join(", %d %s" % (n, w) for n, w in (
                 (sum(1 for t in ts if t["status"] == "failed"), "failed"), (sum(1 for t in ts if t["status"] == "blocked"), "blocked"),
                 (sum(1 for t in ts if t["status"] == "todo"), "waiting")) if n), b["calls"], b["budget"])]
         if self.halt == "paused":
             lines.append("PAUSED by the user. Tell them in one line; the work goes on when they tap Resume or ask you to resume "
-                         "(company_run with {\"resume\": true}). Do not start other work.")
+                         "(aurion_run with {\"resume\": true}). Do not start other work.")
         elif self.halt == "budget":
             lines.append("STOPPED: the limit of %d model calls for a run is used up. Tell the user what is done and what is left; "
-                         "company_run with {\"resume\": true} goes on (with a new limit) when they want." % b["budget"])
+                         "aurion_run with {\"resume\": true} goes on (with a new limit) when they want." % b["budget"])
         for t in ts:
             dept = COMPANY_DEPTS[t["dept"]]
             if t["status"] == "done":
@@ -5234,17 +5241,17 @@ def _company_plan(board, co, note, foot=""):
 def _company_run(task, a):
     co = task.get("company")
     if not co:
-        return "ERROR: the Company is not selected. Do the work yourself.", True
+        return "ERROR: Aurion is not selected. Do the work yourself.", True
     project = _company_project(a)
     with COMPANY_LOCK:
         if project in (task.get("company_busy") or ()):
-            return "ERROR: the company is already running in %s." % project, True
+            return "ERROR: Aurion is already running in %s." % project, True
     board = _company_load(project)
     if a.get("tickets"):
         known = [t["id"] for t in board["tickets"]] if board else []
         new, problems = _company_tickets(a["tickets"], project, known)
         if problems:
-            return "ERROR: the plan was not saved. Fix these and call company_run again:\n- " + "\n- ".join(problems[:20]), True
+            return "ERROR: the plan was not saved. Fix these and call aurion_run again:\n- " + "\n- ".join(problems[:20]), True
         if board is None or board.get("state") in ("done", "failed"):
             keep = [t for t in (board or {}).get("tickets", []) if t["status"] == "done" and t["id"] not in {n["id"] for n in new}]
             board = {"v": 1, "project": project, "goal": "", "calls": 0, "tickets": keep, "seat_models": {}, "created": int(time.time())}
@@ -5259,7 +5266,7 @@ def _company_run(task, a):
         if missing:
             return "ERROR: tickets wait for %s, which are not on the board." % ", ".join(sorted(set(missing))), True
     if board is None:
-        return "ERROR: there is no company board in %s yet. Write the tickets first." % project, True
+        return "ERROR: there is no Aurion board in %s yet. Write the tickets first." % project, True
     if a.get("goal"):
         board["goal"] = " ".join(str(a["goal"]).split())[:500]
     board["attempts"], board["budget"] = co["attempts"], co["budget"]
@@ -5270,7 +5277,7 @@ def _company_run(task, a):
             _company_save(board)
         _company_audit(project, event="plan saved", tickets=[t["id"] for t in board["tickets"]])
         return _company_plan(board, co, "Plan saved as a dry run: nothing ran and no model was called. %d tickets:" % len(board["tickets"]),
-                             "Show this plan to the user as a short list and ask them to approve it. When they approve, call company_run with "
+                             "Show this plan to the user as a short list and ask them to approve it. When they approve, call aurion_run with "
                              "{\"start\": true}" + (" and the same project" if a.get("project") else "") + "."), False
     if not any(t["status"] == "todo" for t in board["tickets"]):
         _company_save(board)
@@ -5290,7 +5297,7 @@ def _company_status(task, a):
     project = _company_project(a)
     board = _company_load(project)
     if board is None:
-        return "There is no company board in %s yet." % project, False
+        return "There is no Aurion board in %s yet." % project, False
     return _company_plan(board, task.get("company") or {"seats": []}, "Board %s (%s), model calls in the last run: %d of %d:" % (
         _company_board_path(project), board.get("state", "?"), board.get("calls", 0), board.get("budget", 0))), False
 
@@ -6162,7 +6169,7 @@ class H(BaseHTTPRequestHandler):
                         return self._send(400, {"error": "action must be pause or go"})
                     t["company_ctl"] = "pause" if act == "pause" else None
                     if act == "pause":
-                        t["live"] = "Pausing the company"
+                        t["live"] = "Pausing Aurion"
                 return self._send(200, {"ok": True})
             if u.path in ("/agent/cancel", "/agent/delete"):
                 with AGENTS_LOCK:

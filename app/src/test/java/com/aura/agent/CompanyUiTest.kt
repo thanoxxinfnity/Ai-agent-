@@ -53,6 +53,8 @@ class CompanyUiTest : UiBase() {
         click("team-row")
         assertTrue(text("For big projects: a CEO and four departments of AIs."))
         assertTrue("the CEO and the departments", text("the chat's model") && text("4 heads, 12 workers"))
+        assertTrue(text("Aurion"))
+        assertTrue("the old name is gone", rule.onAllNodesWithText("company", substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         // the editor
         click("team-company-edit")
         assertTrue(text("The CEO splits a big job into tickets."))
@@ -61,6 +63,7 @@ class CompanyUiTest : UiBase() {
         assertTrue(value("seat-game-head-model"), value("seat-game-head-model").startsWith("Auto: deep-coder"))
         assertEquals("Auto: small-mini · Worker", value("seat-app-w1-model"))
         assertTrue("3 workers is the least: none can be removed", rule.onAllNodesWithTag("seat-app-w1-remove").fetchSemanticsNodes().isEmpty())
+        assertTrue("the old name is gone", rule.onAllNodesWithText("company", substring = true, ignoreCase = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
         screenAll("build/company-editor.png")
         // a department grows to 6 workers at most and shrinks to 3 at least
         repeat(3) { scrollTo("company-add-app"); click("company-add-app") }
@@ -123,7 +126,7 @@ class CompanyUiTest : UiBase() {
         rule.onNodeWithTag("team-chip").assertExists()
         rule.onNodeWithTag("model-chip").performClick(); rule.waitForIdle()
         rule.onNodeWithTag("model-list").performScrollToNode(hasTestTag("team-row")); rule.waitForIdle()
-        assertTrue(text("Company · 18 members, led by the CEO (big-pro)"))
+        assertTrue(text("Aurion · 18 members, led by the CEO (big-pro)"))
         ex.setActiveTeam(""); ex.setCompany(Company.defaultSetup())
         (rule.activity.application as App).store.setTheme("system")
     }
@@ -142,7 +145,7 @@ class CompanyUiTest : UiBase() {
         open()
         rule.runOnUiThread { Company.update("co-chat", live("running", 1, 12, listOf(Triple("T2", "AI & Backend Worker 1", 2), Triple("T3", "QA & Testing Worker 1", 1)))) }
         rule.waitForIdle()
-        assertEquals("Company · 1 of 3 done", value("company-strip-text"))
+        assertEquals("Aurion · 1 of 3 done", value("company-strip-text"))
         assertEquals("AI & Backend Worker 1 on T2 (attempt 2) + 1 more · 12/300 calls", value("company-strip-now"))
         click("company-strip-text")
         assertEquals("done · App & Web Worker 1", value("company-ticket-T1"))
@@ -163,7 +166,7 @@ class CompanyUiTest : UiBase() {
         rule.waitForIdle()
         assertEquals("Paused. 2 tickets left · 14/300 calls", value("company-strip-now"))
         click("company-resume")
-        assertTrue("the CEO is asked to resume", text("Resume the company work."))
+        assertTrue("the CEO is asked to resume", text("Resume the Aurion work."))
         vm().stop()
         // a finished run can be closed
         rule.runOnUiThread { Company.update("co-chat", live("done", 3, 30)) }

@@ -30,7 +30,7 @@ object Handoff {
     /** the files this run touched, read from the tool calls it made */
     fun changedFiles(msgs: List<MessageEntity>): List<String> {
         val out = LinkedHashSet<String>()
-        for (m in msgs) if (m.role == "tool" && !m.isError && m.toolName == Company.RUN) {
+        for (m in msgs) if (m.role == "tool" && !m.isError && m.toolName in Company.RUN_NAMES) {
             // the Company's report names the files of each ticket that passed its check
             for (line in m.content.lines()) COMPANY_DONE.find(line)?.let { r -> r.groupValues[1].split(", ").map { it.trim() }.filter { it.isNotBlank() }.forEach { out += it } }
         }

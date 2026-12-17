@@ -138,7 +138,7 @@ class CompanyTest {
             {"id":"F","title":"Once","dept":"qa","task":"x"},
             {"id":"F","title":"Again","dept":"qa","task":"x"},
             {"id":"D","title":"","dept":"qa","task":"x","depends_on":["Z"]},
-            {"id":"E","title":"Board","dept":"qa","task":"x","files":[".aura-company/board.json"],"check":"true"}
+            {"id":"E","title":"Board","dept":"qa","task":"x","files":[".aurion/board.json"],"check":"true"}
         ]"""), p)
         val all = bad.joinToString("\n")
         assertTrue(all, all.contains("A: dept must be app, game, ai or qa (not 'marketing')"))
@@ -147,7 +147,7 @@ class CompanyTest {
         assertTrue(all, all.contains("ticket id F is used twice"))
         assertTrue(all, all.contains("D: title and task are required"))
         assertTrue(all, all.contains("D waits for Z, which is not a ticket"))
-        assertTrue(all, all.contains("E: these files are outside the project: .aura-company/board.json"))
+        assertTrue(all, all.contains("E: these files are outside the project: .aurion/board.json"))
         assertTrue(all, all.contains("these tickets wait for each other in a circle: B -> C -> B"))
         assertEquals(listOf("tickets must be a list"), Company.tickets(JsonPrimitive("x"), p).second)
         // the pure parts the scheduler and the gate use
@@ -177,23 +177,24 @@ class CompanyTest {
         assertTrue(Company.defs(app).isEmpty())
         app.extras.setActiveTeam(Company.ID)
         assertTrue(Company.on(app))
-        assertEquals(listOf("company_run", "company_status"), Company.defs(app).map { it.name })
+        assertEquals(listOf("aurion_run", "aurion_status"), Company.defs(app).map { it.name })
         assertNull("the Company is not a team of members", com.aura.agent.agent.Teams.active(app))
         val prompt = Company.leadPrompt(app.extras.company.value, app.store)
-        assertTrue(prompt, prompt.startsWith("YOUR COMPANY: you are the CEO"))
+        assertTrue(prompt, prompt.startsWith("YOUR AI TEAM, AURION: you are the CEO"))
         assertTrue(prompt, prompt.contains("- App & Web: head App & Web Head [Auto: big-pro]; workers App & Web Worker 1 [Auto: tiny-lite]"))
         assertTrue(prompt, prompt.contains("CONTEXT.md") && prompt.contains("dry run") && prompt.contains("{\"start\": true}") && prompt.contains("300 model calls"))
         val noPlan = Company.leadPrompt(app.extras.company.value.copy(planFirst = false), app.store)
         assertTrue(noPlan.contains("runs the tickets at once"))
         // window mode: the sandbox's tool list names the company's tools
         val w = app.runner.windowPrompt()
-        assertTrue(w.contains("company_run, company_status") && w.contains("YOUR COMPANY"))
+        assertTrue(w.contains("aurion_run, aurion_status") && w.contains("YOUR AI TEAM, AURION"))
         // what the next session is told was changed: the files of the tickets that passed
-        val res = "Company board: 1 of 2 tickets done, 1 failed. Model calls: 9 of 300.\n" +
+        val res = "Aurion board: 1 of 2 tickets done, 1 failed. Model calls: 9 of 300.\n" +
             "- T1 [App & Web] Calculator: done by App & Web Worker 1 (attempt 1). Files: app/calc.py, app/util.py. Check passed: python3 -m pytest -q. wrote add()\n" +
             "- T2 [AI & Backend] Server: FAILED after 3 attempt(s), last by AI & Backend Head. Real error: SyntaxError"
-        val msgs = listOf(MessageEntity("m1", "c", "tool", res, 1, toolCallId = "x", toolName = "company_run", toolArgs = "{\"start\":true}"))
+        val msgs = listOf(MessageEntity("m1", "c", "tool", res, 1, toolCallId = "x", toolName = "aurion_run", toolArgs = "{\"start\":true}"))
         assertEquals(listOf("app/calc.py", "app/util.py"), Handoff.changedFiles(msgs))
+        assertEquals("the tool's name in chats of the first builds", listOf("app/calc.py", "app/util.py"), Handoff.changedFiles(listOf(msgs[0].copy(toolName = "company_run"))))
         app.extras.setActiveTeam("")
     }
 
@@ -293,11 +294,11 @@ class CompanyTest {
                 val body = r.body.readUtf8()
                 val q = Req(body)
                 if (!q.hasTools) return sse("Company work")
-                if (q.sys.contains("YOUR COMPANY")) {
+                if (q.sys.contains("YOUR AI TEAM, AURION")) {
                     ceoBodies += body
                     return when (q.tools) {
-                        0 -> call("company_run", buildJsonObject { put("project", proj); put("goal", "a small shop"); put("tickets", tickets) })
-                        1 -> call("company_run", buildJsonObject { put("project", proj); put("start", true) })
+                        0 -> call("aurion_run", buildJsonObject { put("project", proj); put("goal", "a small shop"); put("tickets", tickets) })
+                        1 -> call("aurion_run", buildJsonObject { put("project", proj); put("start", true) })
                         else -> sse("The company finished: 3 tickets passed, T4 failed and T5 waits for it.")
                     }
                 }
@@ -319,29 +320,33 @@ class CompanyTest {
         }
         server.start()
         try {
+            // a board folder from the first builds: moved to the new name
+            File(proj, ".aura-company").mkdirs(); File(proj, ".aura-company/old-note.txt").writeText("kept")
             setUp(server, sandbox)
             val chat = startChat("Build a small shop with the company")
             waitIdle(chat)
             val msgs = runBlocking { app.db.dao().messagesOnce(chat) }
-            val runs = msgs.filter { it.role == "tool" && it.toolName == "company_run" }
+            val runs = msgs.filter { it.role == "tool" && it.toolName == "aurion_run" }
             assertEquals(msgs.joinToString("\n") { it.role + ": " + it.content.take(300) }, 2, runs.size)
             // plans first: the tickets came back as a dry run and no seat was called before the start
             assertTrue(runs[0].content, runs[0].content.startsWith("Plan saved as a dry run: nothing ran and no model was called. 5 tickets:"))
             assertTrue(runs[0].content.contains("T2 [AI & Backend] Server | files: srv.py | check: python3 -m py_compile srv.py | after: T1"))
-            assertTrue(ceoBodies.first().contains("YOUR COMPANY") && ceoBodies.first().contains("\"name\":\"company_run\""))
+            assertTrue(ceoBodies.first().contains("YOUR AI TEAM, AURION") && ceoBodies.first().contains("\"name\":\"aurion_run\""))
             val r = runs[1].content
-            assertTrue(r, r.startsWith("Company board: 3 of 5 tickets done, 1 failed, 1 blocked."))
+            assertTrue(r, r.startsWith("Aurion board: 3 of 5 tickets done, 1 failed, 1 blocked."))
             assertTrue(r, r.contains("- T1 [App & Web] Calculator: done by App & Web Worker 1 (attempt 1). Files: calc.py. Check passed:"))
             assertTrue(r, r.contains("- T2 [AI & Backend] Server: done by AI & Backend Head (attempt 3)"))
             assertTrue(r, r.contains("- T3 [QA & Testing] Review: done by QA & Testing Worker 1 (attempt 1). add() looks right"))
-            assertTrue(r, r.contains("- T4 [Game & 3D] Broken: FAILED after 3 attempt(s)") && r.contains("SyntaxError") && r.contains("the failed versions are in .aura-company/failed/T4/"))
+            assertTrue(r, r.contains("- T4 [Game & 3D] Broken: FAILED after 3 attempt(s)") && r.contains("SyntaxError") && r.contains("the failed versions are in .aurion/failed/T4/"))
             assertTrue(r, r.contains("- T5 [QA & Testing] After broken: not started, it waits for T4, which failed."))
             // the real files on the sandbox: the work that passed, nothing outside a ticket's files, the failed file rolled back and kept apart
             assertEquals("def add(a, b):\n    return a + b\n", File(proj, "calc.py").readText())
             assertEquals("def ok():\n    return 1\n", File(proj, "srv.py").readText())
             assertFalse("a ticket's worker cannot write another file", File(proj, "other.py").exists())
             assertFalse("the failed file is rolled back (it did not exist)", File(proj, "bad.py").exists())
-            assertEquals("def (:\n", File(proj, ".aura-company/failed/T4/bad.py").readText())
+            assertEquals("def (:\n", File(proj, ".aurion/failed/T4/bad.py").readText())
+            assertEquals("kept", File(proj, ".aurion/old-note.txt").readText())
+            assertFalse(File(proj, ".aura-company").exists())
             assertTrue(t1Results.joinToString("\n"), t1Results.any { it.startsWith("ERROR: ticket T1 may change only calc.py") })
             assertTrue(t1Results.joinToString("\n"), t1Results.any { it.startsWith("BLOCKED: this command needs the user's approval") })
             // workers on the quicker model, the head on the strongest after two failed tries, with the real error
@@ -376,9 +381,9 @@ class CompanyTest {
                 val body = r.body.readUtf8()
                 val q = Req(body)
                 if (!q.hasTools) return sse("Company work")
-                if (q.sys.contains("YOUR COMPANY")) {
+                if (q.sys.contains("YOUR AI TEAM, AURION")) {
                     ceoBodies += body
-                    return if (q.tools == 0) call("company_run", buildJsonObject {
+                    return if (q.tools == 0) call("aurion_run", buildJsonObject {
                         put("project", proj); put("start", true)
                         put("tickets", buildJsonArray { add(buildJsonObject { put("id", "T1"); put("title", "Calculator"); put("dept", "app"); put("task", "Write calc.py with add(a, b).")
                             putJsonArray("files") { add("calc.py") }; put("check", "python3 -c \"import calc; assert calc.add(2, 3) == 5\"") }) })
@@ -392,6 +397,7 @@ class CompanyTest {
         server.start()
         try {
             // the user picked and locked a model for the first App & Web worker: the sandbox calls that one
+            File(proj, ".aura-company").mkdirs(); File(proj, ".aura-company/old-note.txt").writeText("kept")
             val d = Company.defaultSetup()
             setUp(server, sandbox, d.copy(planFirst = false, seats = d.seats.map { if (it.id == "app-w1") it.copy(providerId = "co", model = "big-pro", locked = true) else it }))
             app.extras.setWindowMode(true)
@@ -404,8 +410,9 @@ class CompanyTest {
                 val end = System.currentTimeMillis() + 90_000
                 while (app.window.pending(chat) != null && System.currentTimeMillis() < end) { app.window.poll(chat); Thread.sleep(100) }
             }
-            assertTrue("the CEO had the company's tools on the sandbox", Regex("\"name\":\\s*\"company_run\"").containsMatchIn(ceoBodies.first()))
+            assertTrue("the CEO had the company's tools on the sandbox", Regex("\"name\":\\s*\"aurion_run\"").containsMatchIn(ceoBodies.first()))
             assertEquals("def add(a, b):\n    return a + b\n", File(proj, "calc.py").readText())
+            assertEquals("the old board folder moved to the new name", "kept", File(proj, ".aurion/old-note.txt").readText())
             assertEquals(seats.toString(), listOf("T1|App & Web Worker 1|big-pro|/co/v1/chat/completions"), seats.distinct())
             val live = Company.live.value[chat]
             assertNotNull("the card followed the sandbox's run", live)
@@ -428,12 +435,12 @@ class CompanyTest {
             override fun dispatch(r: RecordedRequest): MockResponse {
                 val q = Req(r.body.readUtf8())
                 if (!q.hasTools) return sse("Company work")
-                if (q.sys.contains("YOUR COMPANY")) {
+                if (q.sys.contains("YOUR AI TEAM, AURION")) {
                     val last = q.msgs.lastOrNull()?.let { q.content(it) }.orEmpty()
                     return when {
-                        q.msgs.last()["role"]?.jsonPrimitive?.content == "user" && last.contains("resume", true) -> call("company_run", buildJsonObject { put("project", proj); put("resume", true) })
+                        q.msgs.last()["role"]?.jsonPrimitive?.content == "user" && last.contains("resume", true) -> call("aurion_run", buildJsonObject { put("project", proj); put("resume", true) })
                         q.msgs.last()["role"]?.jsonPrimitive?.content == "tool" -> sse(if (q.lastTool.contains("PAUSED")) "Paused." else if (q.lastTool.contains("STOPPED")) "Stopped at the limit." else "Finished.")
-                        else -> call("company_run", buildJsonObject {
+                        else -> call("aurion_run", buildJsonObject {
                             put("project", proj); put("start", true)
                             put("tickets", buildJsonArray { add(buildJsonObject { put("id", "L1"); put("title", "Loop"); put("dept", "ai"); put("task", "Look around.") }) })
                         })
@@ -454,8 +461,8 @@ class CompanyTest {
             val chat = startChat("Run the loop")
             chatId.set(chat)
             waitIdle(chat)
-            var runs = runBlocking { app.db.dao().messagesOnce(chat) }.filter { it.role == "tool" && it.toolName == "company_run" }
-            assertTrue(runs.last().content, runs.last().content.startsWith("Company board: 0 of 1 tickets done, 1 waiting. Model calls: 10 of 10.\nSTOPPED: the limit of 10 model calls"))
+            var runs = runBlocking { app.db.dao().messagesOnce(chat) }.filter { it.role == "tool" && it.toolName == "aurion_run" }
+            assertTrue(runs.last().content, runs.last().content.startsWith("Aurion board: 0 of 1 tickets done, 1 waiting. Model calls: 10 of 10.\nSTOPPED: the limit of 10 model calls"))
             val dir = CompanyWork(app).dir(Handoff.keyFor(app, "", chat), proj)
             var b = CompanyWork(app).load(dir)!!
             assertEquals(listOf("stopped", "todo"), listOf(b.state, b.tickets.single().status))
@@ -463,21 +470,21 @@ class CompanyTest {
             // Pause: the ticket goes back on the board
             phase.set("pause")
             app.extras.setCompany(app.extras.company.value.copy(budget = 300))
-            runBlocking { app.db.dao().upsertMessage(MessageEntity(Ids.id(), chat, "user", "Resume the company work.", Ids.now())) }
+            runBlocking { app.db.dao().upsertMessage(MessageEntity(Ids.id(), chat, "user", "Resume the Aurion work.", Ids.now())) }
             app.runner.start(chat)
             waitIdle(chat)
-            runs = runBlocking { app.db.dao().messagesOnce(chat) }.filter { it.role == "tool" && it.toolName == "company_run" }
+            runs = runBlocking { app.db.dao().messagesOnce(chat) }.filter { it.role == "tool" && it.toolName == "aurion_run" }
             assertTrue(runs.last().content, runs.last().content.contains("PAUSED by the user"))
             b = CompanyWork(app).load(dir)!!
             assertEquals(listOf("paused", "todo", "0"), listOf(b.state, b.tickets.single().status, b.tickets.single().attempts.toString()))
             assertFalse("the pause is used up by the run it stopped", chat in Company.paused)
             // Resume: the worker finishes
             phase.set("go")
-            runBlocking { app.db.dao().upsertMessage(MessageEntity(Ids.id(), chat, "user", "Resume the company work.", Ids.now())) }
+            runBlocking { app.db.dao().upsertMessage(MessageEntity(Ids.id(), chat, "user", "Resume the Aurion work.", Ids.now())) }
             app.runner.start(chat)
             waitIdle(chat)
-            runs = runBlocking { app.db.dao().messagesOnce(chat) }.filter { it.role == "tool" && it.toolName == "company_run" }
-            assertTrue(runs.last().content, runs.last().content.startsWith("Company board: 1 of 1 tickets done."))
+            runs = runBlocking { app.db.dao().messagesOnce(chat) }.filter { it.role == "tool" && it.toolName == "aurion_run" }
+            assertTrue(runs.last().content, runs.last().content.startsWith("Aurion board: 1 of 1 tickets done."))
             assertEquals("done", CompanyWork(app).load(dir)!!.state)
             assertEquals("Finished.", runBlocking { app.db.dao().messagesOnce(chat) }.last { it.role == "assistant" }.content)
         } finally { tearDown(); server.shutdown(); sandbox.stop(); home.deleteRecursively() }
@@ -506,7 +513,7 @@ class CompanySandboxTest {
             }
             // plans first: checked, saved, no seat called
             assertTrue(result("plan"), result("plan").startsWith("Plan saved as a dry run: nothing ran and no model was called. 7 tickets:"))
-            assertTrue(result("plan").trimEnd().endsWith("call company_run with {\"start\": true} and the same project."))
+            assertTrue(result("plan").trimEnd().endsWith("call aurion_run with {\"start\": true} and the same project."))
             assertEquals(0, o["plan_seat_calls"]!!.jsonPrimitive.int)
             assertEquals("planned", o["plan_board"]!!.jsonObject["state"]!!.jsonPrimitive.content)
             // a plan with problems is refused and nothing is saved
@@ -515,7 +522,7 @@ class CompanySandboxTest {
             assertFalse(o["bad_saved"]!!.jsonPrimitive.boolean)
             // the run
             val go = result("go")
-            assertTrue(go, go.startsWith("Company board: 5 of 7 tickets done, 1 failed, 1 blocked."))
+            assertTrue(go, go.startsWith("Aurion board: 5 of 7 tickets done, 1 failed, 1 blocked."))
             assertTrue(go, go.contains("- T1 [App & Web] Calculator: done by App & Web Worker 1 (attempt 1). Files: app/calc.py. Check passed:"))
             val board = o["go_board"]!!.jsonObject
             fun t(id: String, k: String) = board[id]!!.jsonObject[k]!!.jsonPrimitive.content
@@ -536,7 +543,7 @@ class CompanySandboxTest {
             assertEquals("stopped", o["budget_board"]!!.jsonObject["state"]!!.jsonPrimitive.content)
             assertTrue(result("pause"), result("pause").contains("PAUSED by the user"))
             assertEquals("paused", o["pause_board"]!!.jsonObject["state"]!!.jsonPrimitive.content)
-            assertTrue(result("pause_resume"), result("pause_resume").startsWith("Company board: 1 of 1 tickets done."))
+            assertTrue(result("pause_resume"), result("pause_resume").startsWith("Aurion board: 1 of 1 tickets done."))
             assertEquals("done", o["pause_resume_board"]!!.jsonObject["state"]!!.jsonPrimitive.content)
         } finally { dir.deleteRecursively() }
     }

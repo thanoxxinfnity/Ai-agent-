@@ -90,22 +90,24 @@ class CompanyWork(private val app: App) {
         return Company.norm(p)
     }
 
-    private fun noCloud(why: String) = "ERROR: the Company builds and checks its work on your sandbox or codespace, and $why. Connect a sandbox in Settings " +
+    private fun noCloud(why: String) = "ERROR: Aurion builds and checks its work on your sandbox or codespace, and $why. Connect a sandbox in Settings " +
         "(or GitHub for a codespace), or do the work yourself."
 
     suspend fun run(ctx: ToolCtx, a: JsonObject): String {
-        if (!Company.on(app)) return "ERROR: the Company is not selected. Do the work yourself."
-        if (ctx.readOnly) return "ERROR: only the CEO runs the company."
+        if (!Company.on(app)) return "ERROR: Aurion is not selected. Do the work yourself."
+        if (ctx.readOnly) return "ERROR: only the CEO runs Aurion."
         val setup = app.extras.company.value
         val go = a.b("start") || a.b("resume")
         if (ctx.plan && go) return "ERROR: plan mode is on: the plan can be saved (dry_run) but nothing runs until the user approves the plan."
         val c = cloud(ctx) ?: return noCloud("it could not be reached")
         val project = project(ctx, c, a)
-        val mk = c.exec("mkdir -p ${Sh.q(project)}/${Company.DIR}", 30)
+        // the folder of the first builds moves to the new name, so a saved board goes on
+        val old = Sh.q("$project/${Company.OLD_DIR}"); val new = Sh.q("$project/${Company.DIR}")
+        val mk = c.exec("if [ -d $old ] && [ ! -e $new ]; then mv $old $new; fi; mkdir -p $new", 30)
         if (mk.exit != 0) return "ERROR: the project folder $project could not be made: ${mk.render().take(300)}"
         val key = Handoff.keyFor(app, ctx.activeRepo, ctx.chatId)
         val dir = dir(key, project)
-        if (project in busy) return "ERROR: the company is already running in $project."
+        if (project in busy) return "ERROR: Aurion is already running in $project."
         var board = load(dir)
         val raw = a["tickets"]
         if (raw is JsonArray && raw.isNotEmpty()) {
@@ -124,7 +126,7 @@ class CompanyWork(private val app: App) {
             val missing = board.tickets.flatMap { it.deps }.filter { it !in byId }.distinct().sorted()
             if (missing.isNotEmpty()) return "ERROR: tickets wait for ${missing.joinToString()}, which are not on the board."
         }
-        if (board == null) return "ERROR: there is no company board in $project yet. Write the tickets first."
+        if (board == null) return "ERROR: there is no Aurion board in $project yet. Write the tickets first."
         a.s("goal")?.takeIf { it.isNotBlank() }?.let { board.goal = it.replace(Regex("\\s+"), " ").trim().take(500) }
         board.attempts = setup.attempts; board.budget = setup.budget; board.project = project
         if (a.b("dry_run") || (!go && setup.planFirst)) {
@@ -140,7 +142,7 @@ class CompanyWork(private val app: App) {
         }
         board.calls = 0   // the limit is per run
         Company.paused.remove(ctx.chatId)
-        if (!busy.add(project)) return "ERROR: the company is already running in $project."
+        if (!busy.add(project)) return "ERROR: Aurion is already running in $project."
         try {
             return Run(ctx, c, setup, board, dir, key).run()
         } finally { busy.remove(project) }
@@ -150,7 +152,7 @@ class CompanyWork(private val app: App) {
         val c = cloud(ctx) ?: return noCloud("it could not be reached")
         val project = project(ctx, c, a)
         val dir = dir(Handoff.keyFor(app, ctx.activeRepo, ctx.chatId), project)
-        val b = load(dir) ?: return "There is no company board in $project yet."
+        val b = load(dir) ?: return "There is no Aurion board in $project yet."
         return Company.plan(b, app.extras.company.value, "Board of $project (${b.state}), model calls in the last run: ${b.calls} of ${b.budget}:")
     }
 
@@ -230,14 +232,14 @@ class CompanyWork(private val app: App) {
         fun prompt(seat: CompanySeat, t: CompanyTicket, writes: Boolean, context: String): String {
             val dept = Company.deptName(seat.dept)
             val b = ArrayList<String>()
-            b += "You are ${seat.name}, ${if (seat.head) "the head of $dept" else "a worker in $dept"} in an AI software company. The CEO plans the work as tickets; you do ticket ${t.id}."
+            b += "You are ${seat.name}, ${if (seat.head) "the head of $dept" else "a worker in $dept"} in Aurion, an AI software team. The CEO plans the work as tickets; you do ticket ${t.id}."
             if (seat.role.isNotBlank()) b += "Your role: ${seat.role}."
-            b += "The project folder is $project on the user's sandbox. cloud_exec runs commands there (its cwd is the project); read with read_lines, search_code and find_files (scope cloud, paths inside the project). Every agent of the company follows its CONTEXT.md."
+            b += "The project folder is $project on the user's sandbox. cloud_exec runs commands there (its cwd is the project); read with read_lines, search_code and find_files (scope cloud, paths inside the project). Every agent of Aurion follows its CONTEXT.md."
             b += if (context.isNotBlank()) "CONTEXT.md:\n$context" else "The project has no CONTEXT.md yet."
             if (writes) {
                 b += "You may change ONLY these files: ${t.files.joinToString(", ")} (paths inside the project). Other agents own the rest; if a fix needs another file, say so in your report. " +
                     "Change files only with cloud_upload (a whole file) and cloud_edit_file (an exact search and replace): every edit is backed up. Write complete, real code: no placeholders, no dummy data, no TODOs."
-                b += "When you are done, the company runs this check for real: ${t.check}. It passes only when that command passes, so run it yourself first (with cloud_exec) and fix what fails."
+                b += "When you are done, Aurion runs this check for real: ${t.check}. It passes only when that command passes, so run it yourself first (with cloud_exec) and fix what fails."
             } else b += "This ticket only reads and researches: you cannot change files."
             b += "Deleting files, pushing, installing system software and other risky commands need the user's approval: do not run them; say in your report what should be run and why."
             b += "Do not chat. When you finish, answer ONLY with one line of JSON for your head: {\"status\": \"done\" or \"failed\", \"result\": \"what you did, in one or two sentences\", \"error\": \"the real error if it failed, else empty\"}."
@@ -466,7 +468,7 @@ class CompanyWork(private val app: App) {
         fun summary(): String = synchronized(lock) {
             val ts = board.tickets
             val counts = listOf("failed", "blocked").map { s -> ts.count { it.status == s } to s } + (ts.count { it.status == "todo" } to "waiting")
-            val lines = arrayListOf("Company board: ${ts.count { it.status == "done" }} of ${ts.size} tickets done" +
+            val lines = arrayListOf("Aurion board: ${ts.count { it.status == "done" }} of ${ts.size} tickets done" +
                 counts.filter { it.first > 0 }.joinToString("") { ", ${it.first} ${it.second}" } + ". Model calls: ${board.calls} of ${board.budget}.")
             when (halt) {
                 "paused" -> lines += "PAUSED by the user. Tell them in one line; the work goes on when they tap Resume or ask you to resume (${Company.RUN} with {\"resume\": true}). Do not start other work."

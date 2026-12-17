@@ -49,7 +49,7 @@ internal fun ColumnScope.CompanyEditor(vm: MainVM, onBack: () -> Unit, onSaved: 
     val auto = remember(draft, providers) { Company.autoPicks(vm.store, draft) }
     val e = editing
     if (e == "ceo") {
-        ModelPicker(vm, "CEO", "The CEO plans the work, writes the tickets and checks what the departments report. While the Company is in use, the chat runs on it.",
+        ModelPicker(vm, "CEO", "The CEO plans the work, writes the tickets and checks what the departments report. While Aurion is in use, the chat runs on it.",
             autoLabel = "The chat's model", autoSub = "Whatever model the chat uses", providerId = draft.ceoProviderId, model = draft.ceoModel, tagPrefix = "ceo",
             onBack = { editing = null }) { pid, m -> draft = draft.copy(ceoProviderId = pid, ceoModel = m); editing = null }
         return
@@ -64,7 +64,7 @@ internal fun ColumnScope.CompanyEditor(vm: MainVM, onBack: () -> Unit, onSaved: 
     }
     Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBtn(R.drawable.ic_back, onBack, tint = A.text, size = 40.dp, modifier = Modifier.testTag("company-back"))
-        Text("Company", color = A.text, fontFamily = FontFamily.Serif, fontSize = 22.sp, modifier = Modifier.weight(1f))
+        Text(Company.NAME, color = A.text, fontFamily = FontFamily.Serif, fontSize = 22.sp, modifier = Modifier.weight(1f))
         PillButton("Save", { vm.extras.setCompany(draft); onSaved() }, Modifier.testTag("company-save"), enabled = draft != saved)
     }
     LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("company-editor"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -125,7 +125,7 @@ internal fun ColumnScope.CompanyEditor(vm: MainVM, onBack: () -> Unit, onSaved: 
             }
         }
         item(key = "reset") {
-            PillButton("Reset to the default company", { draft = Company.defaultSetup() }, Modifier.fillMaxWidth().padding(top = 6.dp).testTag("company-reset"), primary = false)
+            PillButton("Reset to the default team", { draft = Company.defaultSetup() }, Modifier.fillMaxWidth().padding(top = 6.dp).testTag("company-reset"), primary = false)
         }
         item(key = "end") { Spacer(Modifier.height(24.dp)) }
     }
@@ -176,7 +176,7 @@ private fun ColumnScope.SeatEditor(vm: MainVM, start: CompanySeat, setup: Compan
     val ok = draft.name.isNotBlank() && !taken
     if (picking) {
         val autoName = auto[draft.id]?.second?.let { "Auto: " + Teams.shortName(it) } ?: "Auto"
-        ModelPicker(vm, draft.name, if (draft.head) "The head takes over a ticket its workers could not finish. Heads work best on the strongest coding model." else "Workers do most tickets. Quick, light models keep the company fast; the head steps in when one fails.",
+        ModelPicker(vm, draft.name, if (draft.head) "The head takes over a ticket its workers could not finish. Heads work best on the strongest coding model." else "Workers do most tickets. Quick, light models keep Aurion fast; the head steps in when one fails.",
             autoLabel = autoName, autoSub = "The AI picks a model for this seat", providerId = draft.providerId, model = draft.model, tagPrefix = "seat",
             onBack = { picking = false }) { pid, m -> draft = draft.copy(providerId = pid, model = m, locked = draft.locked && m.isNotBlank()); picking = false }
         return
@@ -289,7 +289,7 @@ internal fun CompanyStrip(vm: MainVM, chatId: String?) {
             AIcon(R.drawable.ic_layers, tint = if (l.running) A.accent else A.dim, size = 16.dp)
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
-                Text("Company · ${l.done} of ${l.total} done" + (if (l.failed > 0) " · ${l.failed} failed" else ""), color = A.text, fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
+                Text("${Company.NAME} · ${l.done} of ${l.total} done" + (if (l.failed > 0) " · ${l.failed} failed" else ""), color = A.text, fontSize = 13.5.sp, fontWeight = FontWeight.Medium,
                     maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("company-strip-text"))
                 val now = when {
                     l.running && l.pauseAsked -> "Pausing: the running tickets stop at their next step"

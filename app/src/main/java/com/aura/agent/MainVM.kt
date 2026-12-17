@@ -418,7 +418,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         if (l != null && l.running && l.pauseAsked) {
             com.aura.agent.agent.Company.live.value = com.aura.agent.agent.Company.live.value + (id to l.copy(pauseAsked = false))
             viewModelScope.launch(Dispatchers.IO) { if (a.window.pending(id) != null) a.window.companyControl(id, "go") }
-        } else send("Resume the company work.")
+        } else send("Resume the Aurion work.")
     }
 
     fun rename(id: String, title: String) = viewModelScope.launch(Dispatchers.IO) { dao.setTitle(id, title.trim().take(50), true) }
