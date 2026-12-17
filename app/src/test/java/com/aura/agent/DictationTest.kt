@@ -46,6 +46,25 @@ class VoiceTextTest {
     }
 }
 
+class HeardTest {
+    @Test fun live_words_that_start_over_are_told_apart_from_corrections() {
+        assertTrue("new words after a pause", Heard.restarted("build me a notes app", "with dark"))
+        assertTrue(Heard.restarted("मुझे एक नोट्स ऐप बनाना है", "और डार्क मोड"))
+        assertFalse("the words grew", Heard.restarted("build me a", "build me a notes app"))
+        assertFalse("a correction", Heard.restarted("hello word how", "hello world how are you"))
+        assertFalse("one word is too little to tell", Heard.restarted("hello", "yellow"))
+        assertFalse(Heard.restarted("", "anything"))
+    }
+
+    @Test fun the_whole_stretch_is_kept_without_saying_anything_twice() {
+        assertEquals("build me a notes app with dark mode", Heard.merge(listOf("build me a notes app"), "with dark mode"))
+        assertEquals("a result that has it all is used as it is", "Build me a notes app with dark mode", Heard.merge(listOf("build me a notes app"), "Build me a notes app with dark mode"))
+        assertEquals("one two three", Heard.merge(listOf("one two", ""), "three"))
+        assertEquals("only the pieces", "open the settings", Heard.merge(listOf("open the settings"), ""))
+        assertEquals("", Heard.merge(emptyList(), " "))
+    }
+}
+
 class FakeEngine : SpeechEngine {
     var cb: SpeechEngine.Callback? = null; var language = ""; var stopped = 0; var destroyed = false; var starts = 0
     override fun start(language: String, cb: SpeechEngine.Callback) { this.language = language; this.cb = cb; starts++ }
@@ -226,6 +245,77 @@ class DictationFlowTest {
         app.extras.setDictationContinuous(false); app.extras.setDictationEnhance(true)
     }
 
+    private fun listening(silenceMs: Long = Dictation.LONG_SILENCE_MS, nothingMs: Long = Dictation.NOTHING_MS): Triple<Dictation, FakeEngine, () -> String> {
+        app.extras.setDictationContinuous(true); app.extras.setDictationEnhance(false)
+        val e = FakeEngine(); val d = Dictation(app, e, FakeStreams(), scope, { true }, 20, silenceMs = silenceMs, nothingMs = nothingMs)
+        var box = ""
+        d.start({ o, n -> box = box.replace(o, n) }) { t -> box = if (box.isBlank()) t else box.trimEnd() + " " + t }
+        return Triple(d, e) { box }
+    }
+
+    @Test fun words_in_the_middle_are_never_lost_when_the_recognizer_starts_its_live_words_over() {
+        try {
+            val (d, e, box) = listening()
+            e.cb!!.onPartial("build me a"); e.cb!!.onPartial("build me a notes app")
+            // a pause mid-stretch: the recognizer shows only the new words, and its result has only them
+            e.cb!!.onPartial("with dark")
+            assertEquals("the earlier words stay on screen", "build me a notes app with dark", d.partial.value)
+            e.cb!!.onFinal("with dark mode")
+            assertEquals("build me a notes app with dark mode", box())
+            assertEquals(DictationState.Listening, d.state.value); assertEquals("", d.partial.value)
+            // a result that has the whole stretch is not doubled
+            e.cb!!.onPartial("and a search bar"); e.cb!!.onPartial("on top")
+            e.cb!!.onFinal("and a search bar on top")
+            assertEquals("build me a notes app with dark mode and a search bar on top", box())
+            // a correction is not a new start
+            e.cb!!.onPartial("hello word how"); e.cb!!.onPartial("hello world how are you"); e.cb!!.onFinal("")
+            assertEquals("build me a notes app with dark mode and a search bar on top hello world how are you", box())
+            d.cancel()
+        } finally { app.extras.setDictationContinuous(false); app.extras.setDictationEnhance(true) }
+    }
+
+    @Test fun words_shown_before_a_no_match_or_an_error_are_kept() {
+        try {
+            val (d, e, box) = listening()
+            e.cb!!.onPartial("open the settings")
+            e.cb!!.onFinal("")   // "no match" after showing words
+            assertEquals("open the settings", box()); assertEquals(2, e.starts)
+            e.cb!!.onPartial("push it to github")
+            e.cb!!.onError("Speech recognition stopped (code 11).")
+            assertEquals("the words heard before the hiccup are in the box", "open the settings push it to GitHub", box())
+            assertTrue("and it listens again", waitUntil { e.starts == 3 }); assertEquals(DictationState.Listening, d.state.value); assertEquals("", d.error.value)
+            // a stop the recognizer answers with nothing: the live words go in too
+            e.cb!!.onPartial("and restart")
+            d.stop(); e.cb!!.onFinal("")
+            assertEquals("Open the settings push it to GitHub and restart.", box()); assertEquals(DictationState.Idle, d.state.value)
+        } finally { app.extras.setDictationContinuous(false); app.extras.setDictationEnhance(true) }
+    }
+
+    @Test fun one_long_session_hands_over_segments_without_stopping_between_them() {
+        try {
+            val (d, e, box) = listening()
+            e.cb!!.onPartial("first we make")
+            e.cb!!.onSegment("first we make the login page", listOf("first we make the log in page"))
+            assertEquals("first we make the login page", box()); assertEquals("no restart between segments: no gap", 1, e.starts)
+            assertEquals("", d.partial.value)
+            e.cb!!.onPartial("then the"); e.cb!!.onSegment("then the home screen")
+            assertEquals("first we make the login page then the home screen", box()); assertEquals(1, e.starts)
+            e.cb!!.onFinal("")   // the long session ended (it has a limit): listening goes on in a new one
+            assertEquals(2, e.starts); assertEquals(DictationState.Listening, d.state.value)
+            d.cancel()
+        } finally { app.extras.setDictationContinuous(false); app.extras.setDictationEnhance(true) }
+    }
+
+    @Test fun a_long_silence_ends_a_long_session_too() {
+        try {
+            val (d, e, box) = listening(silenceMs = 300, nothingMs = 300)
+            e.cb!!.onSegment("send the apk")
+            assertTrue("the silence limit stops it", waitUntil(4000) { e.stopped == 1 })
+            e.cb!!.onFinal("")   // the recognizer answers the stop
+            assertEquals("Send the APK", box()); assertEquals(DictationState.Idle, d.state.value)
+        } finally { app.extras.setDictationContinuous(false); app.extras.setDictationEnhance(true) }
+    }
+
     @Test fun auto_listens_for_hindi_and_english_in_india() {
         val before = java.util.Locale.getDefault()
         try {
@@ -317,5 +407,10 @@ class SpeechFallbackTest {
         org.junit.Assert.assertTrue(com.aura.agent.agent.AndroidSpeechEngine.retriable(13)); org.junit.Assert.assertTrue(com.aura.agent.agent.AndroidSpeechEngine.retriable(12))
         org.junit.Assert.assertFalse("silence is not a reason to retry", com.aura.agent.agent.AndroidSpeechEngine.retriable(android.speech.SpeechRecognizer.ERROR_NO_MATCH))
         org.junit.Assert.assertFalse(com.aura.agent.agent.AndroidSpeechEngine.describe(13, "en-IN").contains("no offline speech pack"))
+        // Android 13 and later ask for one long session; a speech service that refuses it is asked stretch by stretch
+        org.junit.Assert.assertTrue(e.longSession(33, "hi-IN", false)); org.junit.Assert.assertFalse(e.longSession(32, "hi-IN", false))
+        org.junit.Assert.assertTrue(com.aura.agent.agent.AndroidSpeechEngine.refusesLongSession(android.speech.SpeechRecognizer.ERROR_CLIENT))
+        org.junit.Assert.assertFalse("no internet is not about the long session", com.aura.agent.agent.AndroidSpeechEngine.refusesLongSession(android.speech.SpeechRecognizer.ERROR_NETWORK))
+        org.junit.Assert.assertFalse(com.aura.agent.agent.AndroidSpeechEngine.refusesLongSession(android.speech.SpeechRecognizer.ERROR_NO_MATCH))
     }
 }

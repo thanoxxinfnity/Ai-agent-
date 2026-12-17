@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -22,8 +23,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 interface SpeechEngine {
     interface Callback {
         fun onPartial(text: String)
-        /** what was said in this stretch of speech; [alternatives] are the recognizer's other guesses for it */
+        /** what was said in this stretch of speech, which has ended; [alternatives] are the recognizer's other guesses for it */
         fun onFinal(text: String, alternatives: List<String> = emptyList())
+        /** words of one long listening session while the recognizer keeps listening (it does not end the stretch) */
+        fun onSegment(text: String, alternatives: List<String> = emptyList()) {}
         fun onError(message: String)
         /** how loud the voice is right now, as the recognizer reports it (in dB, roughly -2 to 10) */
         fun onLevel(rmsdB: Float) {}
@@ -69,11 +72,19 @@ class AndroidStreams(ctx: Context) : StreamControl {
 /**
  * Aura Speech-to-Text on the phone's speech recognizer. By default it uses the phone's online speech service: most accurate, free,
  * no key. When the internet is not there it falls back to the phone's offline model. With [online] off it tries the offline model
- * first (private, works without internet when the language pack is installed).
+ * first (private, works without internet when the language pack is installed). No words are lost between sentences: on Android 13
+ * and later it asks for one long session that hands over the words in segments, and elsewhere the next stretch starts at once on
+ * the same recognizer instead of a new one.
  */
 class AndroidSpeechEngine(private val ctx: Context, private val online: () -> Boolean = { true }) : SpeechEngine {
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
+    /** the language and mode the recognizer was made for, and whether its last stretch ended cleanly: then the next stretch starts on it
+     *  at once (no new connection to the speech service, so no gap in which words are lost) */
+    private var made: Pair<String, Boolean>? = null
+    private var clean = false
+    /** language and mode pairs whose speech service refused one long session: they listen stretch by stretch */
+    private val noLongSession = HashSet<String>()
     /** the try that worked last time for a language and mode, so the next stretch of speech starts there without a failed round */
     private var good: Pair<String, Int>? = null
     @Volatile private var stopping = false
@@ -97,12 +108,19 @@ class AndroidSpeechEngine(private val ctx: Context, private val online: () -> Bo
     private fun begin(language: String, cb: SpeechEngine.Callback, attempt: Int, busy: Int) {
         main.post {
             if (!SpeechRecognizer.isRecognitionAvailable(ctx)) { cb.onError("This phone has no speech recognition service turned on. Turn one on in phone Settings (search for \"voice input\"), then tap the mic again."); return@post }
-            runCatching { recognizer?.destroy() }
             val mode = online()
             val tries = attempts(language, mode)
             val at = attempt.coerceIn(0, tries.lastIndex)
             val (lang, offline) = tries[at]
-            val r = SpeechRecognizer.createSpeechRecognizer(ctx).also { recognizer = it }
+            // the same recognizer again after a stretch that ended cleanly; a new one after an error or for another language or mode
+            val r = recognizer?.takeIf { clean && made == (lang to offline) } ?: run {
+                runCatching { recognizer?.destroy() }
+                SpeechRecognizer.createSpeechRecognizer(ctx).also { recognizer = it; made = lang to offline }
+            }
+            clean = false
+            // Android 13 and later: one long session that hands over the words in segments and never stops between sentences
+            val long = longSession(Build.VERSION.SDK_INT, lang, offline)
+            var segments = false
             r.setRecognitionListener(object : RecognitionListener {
                 override fun onReadyForSpeech(params: Bundle?) {}
                 override fun onBeginningOfSpeech() {}
@@ -113,11 +131,22 @@ class AndroidSpeechEngine(private val ctx: Context, private val online: () -> Bo
                 override fun onPartialResults(partialResults: Bundle?) { partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { cb.onPartial(it) } }
                 override fun onResults(results: Bundle?) {
                     good = (language + "|" + mode) to at
+                    clean = true
                     val all = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().filter { it.isNotBlank() }
                     cb.onFinal(all.firstOrNull().orEmpty(), all.drop(1))
                 }
+                override fun onSegmentResults(segmentResults: Bundle) {
+                    good = (language + "|" + mode) to at
+                    segments = true
+                    val all = segmentResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION).orEmpty().filter { it.isNotBlank() }
+                    all.firstOrNull()?.let { cb.onSegment(it, all.drop(1)) }
+                }
+                override fun onEndOfSegmentedSession() { clean = true; cb.onFinal("") }
                 override fun onError(error: Int) {
+                    if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) clean = true
                     when {
+                        // a speech service that cannot do one long session: the same way again, stretch by stretch
+                        long && !segments && !stopping && refusesLongSession(error) -> { noLongSession += "$lang|$offline"; begin(language, cb, at, busy) }
                         // nothing was said in this stretch: not an error, the caller decides whether to keep listening
                         error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> cb.onFinal("")
                         stopping -> cb.onFinal("")   // the user tapped stop; some phones answer a stop with an error
@@ -136,16 +165,28 @@ class AndroidSpeechEngine(private val ctx: Context, private val online: () -> Bo
                 .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, offline)
                 .putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3)
                 .putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, ctx.packageName)
-                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2500L)
-                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2000L)
-            r.startListening(i)
+                // a pause to think must not end the stretch (where the speech service listens to these)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L)
+            if (long) i.putExtra(RecognizerIntent.EXTRA_SEGMENTED_SESSION, RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS)
+                .putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, Dictation.MAX_MS)
+            runCatching { r.startListening(i) }.onFailure {
+                // a recognizer that went away meanwhile: a new one
+                made = null; clean = false
+                if (busy < 2) main.postDelayed({ begin(language, cb, at, busy + 1) }, 200) else cb.onError(describe(SpeechRecognizer.ERROR_CLIENT, language))
+            }
         }
     }
 
+    /** whether this try asks for one long session (Android 13 and later, unless the speech service refused it for this language and mode) */
+    internal fun longSession(sdk: Int, lang: String, offline: Boolean) = sdk >= 33 && "$lang|$offline" !in noLongSession
+
     override fun stop() { stopping = true; main.post { runCatching { recognizer?.stopListening() } } }
-    override fun destroy() { main.post { runCatching { recognizer?.destroy() }; recognizer = null } }
+    override fun destroy() { main.post { runCatching { recognizer?.destroy() }; recognizer = null; made = null; clean = false } }
 
     companion object {
+        /** errors a speech service may give when it cannot do one long session (not "no internet" or "nothing said") */
+        fun refusesLongSession(code: Int) = code == SpeechRecognizer.ERROR_CLIENT || code == SpeechRecognizer.ERROR_SERVER || code == 11 || code == 12 || code == 14
         /** errors that mean "this way does not work here" (language pack missing or unsupported, offline model unusable), not "you said nothing" */
         fun retriable(code: Int) = code == 12 || code == 13 || code == SpeechRecognizer.ERROR_NETWORK || code == SpeechRecognizer.ERROR_SERVER || code == SpeechRecognizer.ERROR_CLIENT
         fun describe(code: Int, language: String): String = when (code) {
@@ -217,6 +258,38 @@ object VoiceText {
     }
 }
 
+/**
+ * Keeps every word of a stretch. Some speech services start their live words over after a pause in the middle of a stretch and then
+ * hand over only the last part as the result; what they showed before the pause is kept here and put back in front.
+ */
+object Heard {
+    private fun words(s: String) = s.lowercase().split(Regex("""\s+""")).map { w -> w.trim { !it.isLetterOrDigit() } }.filter { it.isNotEmpty() }
+
+    /** the share of [part]'s words that [whole] also has */
+    private fun covered(whole: List<String>, part: List<String>): Double {
+        if (part.isEmpty()) return 1.0
+        val pool = whole.groupingBy { it }.eachCount().toMutableMap()
+        var hit = 0
+        for (w in part) { val n = pool[w] ?: 0; if (n > 0) { hit++; pool[w] = n - 1 } }
+        return hit.toDouble() / part.size
+    }
+
+    /** the live words began again: the new ones are not the old ones grown or corrected, so the old ones would be lost */
+    fun restarted(old: String, new: String): Boolean {
+        val o = words(old); val n = words(new)
+        if (o.size < 2 || n.isEmpty()) return false
+        return covered(n, o) < 0.5 && n.size <= o.size + 2
+    }
+
+    /** the whole stretch: the earlier [pieces] the result left out, then the result */
+    fun merge(pieces: List<String>, result: String): String {
+        val r = result.trim()
+        val rw = words(r)
+        val kept = pieces.map { it.trim() }.filter { it.isNotEmpty() && covered(rw, words(it)) < 0.6 }
+        return (kept + r).filter { it.isNotBlank() }.joinToString(" ")
+    }
+}
+
 enum class DictationState { Idle, Listening, Polishing }
 
 class DictationResult(val raw: String, val shown: String, val enhanced: Boolean)
@@ -250,6 +323,9 @@ class Dictation(
 
     private var muted = emptyList<Int>()
     private var session = 0
+    /** the live words of this stretch, and what the recognizer showed before it started its live words over */
+    private var live = ""
+    private val pieces = ArrayList<String>()
     private val said = ArrayList<String>()
     /** what this session put in the box, stretch by stretch (joined with spaces, as the box joins them) */
     private val inserted = ArrayList<String>()
@@ -283,43 +359,72 @@ class Dictation(
         if (state.value == DictationState.Listening) return
         if (!permissionGranted()) { error.value = "Aura needs the microphone permission. Allow it and tap the mic again."; return }
         error.value = ""; partial.value = ""; last.value = null
-        said.clear(); inserted.clear(); guesses.clear(); stumbles = 0; stopping = false
+        said.clear(); inserted.clear(); guesses.clear(); stumbles = 0; stopping = false; live = ""; pieces.clear()
         startedAt = System.currentTimeMillis(); lastWordsAt = startedAt
         this.onText = onText; this.onPolished = onPolished
         val mine = ++session
         state.value = DictationState.Listening
         muteBeeps()
         listen(mine)
+        // a long session (Android 13 and later) never ends a stretch by itself: the silence limits are watched here too
+        scope.launch {
+            while (mine == session && state.value == DictationState.Listening) {
+                delay(WATCH_MS)
+                if (mine == session && state.value == DictationState.Listening && !stopping && !inTime()) stop()
+            }
+        }
     }
 
-    private fun keepGoing(): Boolean {
+    private fun inTime(): Boolean {
         val now = System.currentTimeMillis()
-        return app.extras.dictationContinuous.value && !stopping && now - startedAt < MAX_MS &&
-            (if (said.isEmpty()) now - startedAt < nothingMs else now - lastWordsAt < silenceMs)
+        return now - startedAt < MAX_MS && (if (said.isEmpty() && live.isEmpty()) now - startedAt < nothingMs else now - lastWordsAt < silenceMs)
+    }
+
+    private fun keepGoing(): Boolean = app.extras.dictationContinuous.value && !stopping && inTime()
+
+    /** all that is being heard right now and is not in the box yet */
+    private fun heardNow() = (pieces + live).filter { it.isNotBlank() }.joinToString(" ")
+
+    /** words of a stretch go into the box right away, the way they were said; the tidy-up of the whole comes when listening ends */
+    private fun take(text: String, alternatives: List<String>) {
+        val t = text.trim()
+        live = ""; pieces.clear(); partial.value = ""
+        if (t.isEmpty()) return
+        said += t; lastWordsAt = System.currentTimeMillis()
+        guesses += alternatives.map { it.trim() }.filter { it.isNotEmpty() && it != t }.take(2)
+        VoiceText.lightClean(t).takeIf { it.isNotBlank() }?.let { inserted += it; onText(it) }
     }
 
     private fun listen(mine: Int) {
         engine.start(language(), object : SpeechEngine.Callback {
-            override fun onPartial(text: String) { if (mine == session && state.value == DictationState.Listening) partial.value = text.trim() }
+            override fun onPartial(text: String) {
+                if (mine != session || state.value != DictationState.Listening) return
+                val t = text.trim()
+                if (t.isEmpty()) return
+                // the recognizer began its live words again mid-stretch: what it showed before is kept, not lost
+                if (Heard.restarted(live, t)) pieces += live
+                live = t; stumbles = 0; lastWordsAt = System.currentTimeMillis()
+                partial.value = heardNow()
+            }
             override fun onLevel(rmsdB: Float) { if (mine == session && state.value == DictationState.Listening) level.value = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f) }
+            override fun onSegment(text: String, alternatives: List<String>) {
+                if (mine != session || state.value != DictationState.Listening) return
+                stumbles = 0
+                take(Heard.merge(pieces, text), alternatives)
+            }
             override fun onFinal(text: String, alternatives: List<String>) {
                 if (mine != session || state.value != DictationState.Listening) return
                 stumbles = 0
-                val t = text.trim()
-                partial.value = ""
-                if (t.isNotEmpty()) {
-                    said += t; lastWordsAt = System.currentTimeMillis()
-                    guesses += alternatives.map { it.trim() }.filter { it.isNotEmpty() && it != t }.take(2)
-                    // into the box right away, the way it was said; the tidy-up of the whole comes when listening ends
-                    VoiceText.lightClean(t).takeIf { it.isNotBlank() }?.let { inserted += it; onText(it) }
-                }
+                // no result for the stretch (some services say "no match" after showing words): the words it showed are kept
+                take(Heard.merge(pieces, text.trim().ifEmpty { live }), alternatives)
                 if (keepGoing()) listen(mine) else finish(mine)
             }
             override fun onError(message: String) {
                 if (mine != session || state.value != DictationState.Listening) return
+                take(heardNow(), emptyList())   // the words heard before the problem stay
                 // a hiccup between stretches (the service restarting, a moment without network) does not end it: listen again
                 if (++stumbles <= MAX_STUMBLES && keepGoing()) { scope.launch { delay(retryMs * stumbles); if (mine == session && state.value == DictationState.Listening && !stopping) listen(mine) }; return }
-                if (said.isNotEmpty()) finish(mine)   // what was heard before the problem is kept
+                if (said.isNotEmpty()) finish(mine)
                 else { error.value = message; reset() }
             }
         })
@@ -341,7 +446,8 @@ class Dictation(
     fun endForSend(): String {
         if (state.value == DictationState.Polishing) { session++; state.value = DictationState.Idle; return "" }
         if (state.value != DictationState.Listening) return ""
-        val rest = VoiceText.lightClean(partial.value)
+        val rest = VoiceText.lightClean(heardNow())
+        live = ""; pieces.clear()
         session++
         stopping = true
         runCatching { engine.stop() }
@@ -361,21 +467,21 @@ class Dictation(
         session++
         stopping = true
         runCatching { engine.stop() }
-        partial.value = ""; level.value = 0f
+        live = ""; pieces.clear(); partial.value = ""; level.value = 0f
         state.value = DictationState.Idle
         unmuteSoon()
         return inBox
     }
 
-    private fun reset() { partial.value = ""; level.value = 0f; state.value = DictationState.Idle; unmuteSoon() }
+    private fun reset() { live = ""; pieces.clear(); partial.value = ""; level.value = 0f; state.value = DictationState.Idle; unmuteSoon() }
 
     private fun finish(mine: Int) {
         if (mine != session || state.value != DictationState.Listening) return
         unmuteSoon()
         level.value = 0f
         // words still being heard when it ended go in too
-        VoiceText.lightClean(partial.value).takeIf { it.isNotBlank() }?.let { said += partial.value.trim(); inserted += it; onText(it) }
-        partial.value = ""
+        heardNow().let { now -> VoiceText.lightClean(now).takeIf { it.isNotBlank() }?.let { said += now; inserted += it; onText(it) } }
+        live = ""; pieces.clear(); partial.value = ""
         val raw = said.joinToString(" ").trim()
         val alts = guesses.toList()
         if (raw.isBlank()) { error.value = "I did not hear anything. Tap the mic and try again."; state.value = DictationState.Idle; return }
@@ -421,7 +527,9 @@ class Dictation(
         /** with nothing said at all */
         const val NOTHING_MS = 20_000L
         /** recognizer errors in a row it listens again after */
-        const val MAX_STUMBLES = 3
+        const val MAX_STUMBLES = 5
+        /** how often the silence limits are checked while listening */
+        const val WATCH_MS = 1000L
         /** the longest one dictation runs */
         const val MAX_MS = 10 * 60_000L
     }
