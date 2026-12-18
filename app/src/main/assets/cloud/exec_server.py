@@ -4205,9 +4205,13 @@ LESSON_TOOL = _fn("lesson_save", "Save one short lesson to the project's LESSONS
 class CoreGuard(object):
     """The CoreCode brakes for one task (or one Aurion ticket). Thread-safe: team members of a task share it."""
 
-    def __init__(self, key, same=CORE_SAME, fails=CORE_FAILS):
+    def __init__(self, key, same=CORE_SAME, fails=CORE_FAILS, strike=0, name="CoreCode"):
         self.dir = os.path.join(CORE_DIR, re.sub(r"[^A-Za-z0-9_.-]", "_", str(key))[:80])
         self.max_same, self.max_fails = same, fails
+        # Core Killer's 2-strike rule (0 = off): one error failing this many times puts every file changed since the last good version
+        # (the last passing check, or the start of the task) back, and the AI must build new logic from the root cause
+        self.strike, self.name = strike, name
+        self.good = {}        # path -> its version at the last good point: what a strike rolls back to
         self.lock = threading.RLock()
         self.n = 0
         self.stacks = {}      # path -> [(exists, backup file or None when the file was too big), ...] oldest first
@@ -4269,6 +4273,8 @@ class CoreGuard(object):
             first_since = path not in self.since
             if first_since:
                 self.since[path] = entry
+            if path not in self.good:
+                self.good[path] = entry
             return entry, first_since
 
     def forget(self, path, entry, first_since):
@@ -4279,6 +4285,8 @@ class CoreGuard(object):
                 st.pop()
             if first_since and self.since.get(path) is entry:
                 del self.since[path]
+            if self.good.get(path) is entry:
+                del self.good[path]
 
     def restore(self, a):
         path = os.path.abspath(os.path.expanduser(str(a.get("path") or "")))
@@ -4349,7 +4357,8 @@ class CoreGuard(object):
                 edits, self.edits = self.edits, []
                 self.last = {"ok": True, "errors": 0, "fp": "", "first": "", "log": "", "cmd": cmd[:200]}
                 self.since, self.dirty, self.same, self.reruns, self.passed_last = {}, False, 0, 0, True
-                note = "[CoreCode] Check passed. This is now the last good version: if a later change breaks it, the files go back to it."
+                self.good = {}
+                note = "[" + self.name + "] Check passed. This is now the last good version: if a later change breaks it, the files go back to it."
                 if fixed and edits:
                     # the changes since the failed check fixed its error: kept as a lesson (an existing one is not added again)
                     try:
@@ -4367,7 +4376,7 @@ class CoreGuard(object):
             if not self.dirty and self.last is not None and not self.last["ok"] and self.last["fp"] == fp:
                 self.reruns += 1
                 if self.reruns < CORE_RERUNS:
-                    return ("[CoreCode] Same failure as the last check, and nothing changed since, so this run does not count as a try. "
+                    return ("[" + self.name + "] Same failure as the last check, and nothing changed since, so this run does not count as a try. "
                             "First error: %s. Fix the part it points to before you run the check again." % first)
             self.reruns = 0
             last = self.last
@@ -4384,18 +4393,30 @@ class CoreGuard(object):
                 why = "it passed before and now fails" if last["ok"] else "errors went from %d to %d" % (last["errors"], errors)
                 files, bad = self.rollback()
                 self.dirty = True
-                notes.append("[CoreCode] Rolled back: your last changes made it worse (%s). These files are back to the last checked version: %s.%s "
+                notes.append("[" + self.name + "] Rolled back: your last changes made it worse (%s). These files are back to the last checked version: %s.%s "
                              "Do not make that change again; find a different fix." % (why, ", ".join(os.path.basename(x) for x in files) or "(none)",
                                                                                         (" Not restored: " + "; ".join(bad) + ".") if bad else ""))
             else:
                 self.last = {"ok": False, "errors": errors, "fp": fp, "first": first, "log": log, "cmd": cmd[:200]}
                 self.since, self.dirty = {}, False
-                notes.append("[CoreCode] Check failed (%d error line%s). First error: %s\nFix only the part this error points to, then run the check again."
+                notes.append("[" + self.name + "] Check failed (%d error line%s). First error: %s\nFix only the part this error points to, then run the check again."
                              % (errors, "" if errors == 1 else "s", first))
             if self.per[fp] >= self.max_same:
                 self.stopped = "the same error failed %d times (the limit for one error)" % self.per[fp]
             elif self.fails >= self.max_fails:
                 self.stopped = "%d checks failed in this task (the limit)" % self.fails
+            # 2-strike rule: the same error twice means the approach is wrong, so the files go back to the last good version
+            if not self.stopped and self.strike and self.per[fp] == self.strike and self.good:
+                files, bad = [], []
+                for path, entry in list(self.good.items()):
+                    why = self._put(path, entry)
+                    (bad if why else files).append(why or path)
+                self.good, self.since, self.dirty = {}, {}, True
+                self.rollbacks += 1
+                notes.append("[%s] 2-strike rule: this error failed %d times, so every file changed since the last good version is back to it: %s.%s "
+                             "Stop patching the failed fix. Go back to the root cause: break the problem into its smallest parts, dry-run the inputs and "
+                             "edge cases, then build new logic." % (self.name, self.strike, ", ".join(os.path.basename(x) for x in files) or "(none)",
+                                                                   (" Not restored: " + "; ".join(bad) + ".") if bad else ""))
             try:
                 hits = lessons_find(self.lessons_path(touched[0] if touched else (self.changed[0] if self.changed else None)), first,
                                     [os.path.basename(x) for x in touched])
@@ -4413,7 +4434,7 @@ class CoreGuard(object):
             return "\n".join(notes)
 
     def stop_note(self, log):
-        return ("[CoreCode] STOP: %s. Do not change anything more: no more edits, commands or checks. Write your final answer now as an "
+        return ("[" + self.name + "] STOP: %s. Do not change anything more: no more edits, commands or checks. Write your final answer now as an "
                 "honest report: what works and what does not, the real error (below), the files involved, what you tried and what should be "
                 "done next. Never say the work is done.\n%s" % (self.stopped, self.facts(log)))
 
@@ -4432,7 +4453,7 @@ class CoreGuard(object):
 
     def report(self):
         """The honest report made from the facts, when the AI kept calling tools after the stop."""
-        return ("**Stopped by CoreCode: %s.** The work is not finished and is not verified.\n\n%s\n\nNext: look at the first error above in the "
+        return ("**Stopped by " + self.name + ": %s.** The work is not finished and is not verified.\n\n%s\n\nNext: look at the first error above in the "
                 "files listed, fix its cause, and run the build or tests again." % (self.stopped or "a limit was reached", self.facts()))
 
     def end_due(self):
@@ -4454,9 +4475,9 @@ class CoreGuard(object):
             self.nudges += 1
             self.nudged_at = self.change_n
             if self.last is not None and not self.last["ok"] and not self.dirty:
-                return ("[CoreCode] The last check failed and is not fixed: %s\nDo not say the work is done. Fix it and run the check again, or, "
+                return ("[" + self.name + "] The last check failed and is not fixed: %s\nDo not say the work is done. Fix it and run the check again, or, "
                         "if you cannot, give the honest report (the real error, the files, what you tried, what to do next)." % self.last["first"])
-            return ("[CoreCode] You changed code but no real build or test passed after your last change. Run the project's real build or "
+            return ("[" + self.name + "] You changed code but no real build or test passed after your last change. Run the project's real build or "
                     "tests now (they have a hard timeout), read the real log and fix what fails. If this project truly has no build or tests, "
                     "say so plainly and call the work not verified; never call it done.")
 
@@ -4479,7 +4500,7 @@ class CoreGuard(object):
                 "ERROR: give both the error and the fix.", old is None
         if self.stopped and name not in CORE_READERS:
             self.refused += 1
-            return ("STOPPED by CoreCode (%s): nothing more may change. Write the honest report now as your final answer, without calling "
+            return ("STOPPED by " + self.name + " (%s): nothing more may change. Write the honest report now as your final answer, without calling "
                     "tools." % self.stopped), True
         if name in CORE_CHANGERS and a.get("path"):
             path = os.path.abspath(os.path.expanduser(str(a["path"])))
@@ -5806,7 +5827,10 @@ def _agent_start(data):
                                        and str(t["function"].get("name") or "").startswith(("studio_", "mcp__"))][:200],
                        "studio": _studio_clean_cfg(data.get("studio")), "mcp": _mcp_clean(data.get("mcp")), "image": _image_clean(data.get("image")),
                        "forge": bool(data.get("corecode") or data.get("forge")), "company": _company_clean(data.get("company"))}
-        if AGENTS[tid]["forge"]:
+        if data.get("killer"):   # Core Killer: the same guard plus the 2-strike rollback
+            AGENTS[tid]["forge"] = True
+            AGENTS[tid]["cc"] = CoreGuard(tid, strike=2, name="Core Killer")
+        elif AGENTS[tid]["forge"]:
             AGENTS[tid]["cc"] = CoreGuard(tid)
     threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()
     return tid

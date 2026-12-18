@@ -48,6 +48,16 @@ enum class ThinkMode(
     CORE(
         "corecode", "CoreCode", "Maximum precision for code. It plans for edge cases, proves every change with the real build and tests, rolls back changes that break things, never loops and reports honestly.", "high", 32_000, Int.MAX_VALUE, CoreGuard.FAILS, 30, true,
         "Thinking: ultra. Think as deeply as the task needs, reason step by step, verify every result and review your own work.\n\n" + CoreCode.PROMPT,
+    ),
+    /**
+     * Core Killer (deep logic and bug destroyer): the strictest level the user can pick in the row. Root-cause analysis in three
+     * layers, a dry run of inputs and edge cases, a line-by-line self-audit, the 2-strike rule ([CoreGuard] rolls every changed file
+     * back to its last good version when one error fails twice) and zero assumptions. It runs with any model; its guard works on
+     * the phone and on the sandbox.
+     */
+    KILLER(
+        "killer", "Core Killer", "Deep logic and bug destroyer. Root cause first, dry runs every edge case, audits each line, rolls back after two failed tries and never assumes.", "high", 32_000, Int.MAX_VALUE, CoreGuard.FAILS, 30, true,
+        "Thinking: ultra. Think as deeply as the task needs, reason step by step, verify every result and review your own work.\n\n" + CoreCode.KILLER_PROMPT,
     );
 
     /** whether this level asks the model to reason at all */
@@ -57,8 +67,8 @@ enum class ThinkMode(
         /** the default for new installs */
         val DEFAULT = HIGH
 
-        /** the levels the user picks from in the effort row; CoreCode has its own switch */
-        val PICKER = listOf(OFF, MEDIUM, HIGH, ULTRA)
+        /** the levels the user picks from in the effort row (Core Killer is the strictest); CoreCode has its own switch */
+        val PICKER = listOf(OFF, MEDIUM, HIGH, ULTRA, KILLER)
 
         /** Saved choices from before (swift, steady, deep, sage, titan) map to the nearest level. */
         fun fromId(id: String?): ThinkMode = when (id) {
@@ -66,6 +76,7 @@ enum class ThinkMode(
             "medium", "steady" -> MEDIUM
             "high", "deep" -> HIGH
             "ultra", "sage", "titan", "forge", "corecode" -> ULTRA
+            "killer" -> KILLER
             else -> if (id == null) DEFAULT else DEFAULT
         }
 

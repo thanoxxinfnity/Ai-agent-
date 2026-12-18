@@ -222,7 +222,8 @@ fun ChatHost(vm: MainVM) {
     val coreReady = remember(providers, activeProvider, activeModel, auto, activeTeam, myTeams) {
         com.aura.agent.agent.CoreCode.available(vm.store, com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store))
     }
-    val runMode = if (coreOn && coreReady) com.aura.agent.agent.ThinkMode.CORE else thinkMode
+    // Core Killer, when picked, wins over CoreCode (it is the stricter one and works with any model)
+    val runMode = if (thinkMode == com.aura.agent.agent.ThinkMode.KILLER) thinkMode else if (coreOn && coreReady) com.aura.agent.agent.ThinkMode.CORE else thinkMode
 
     BackHandler0(drawer.isOpen) { scope.launch { drawer.close() } }
 
@@ -1807,13 +1808,16 @@ private fun EffortSection(
                         .clickable { onMode(m) }.padding(vertical = 9.dp).testTag("effort-" + m.id),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Text(m.label, color = if (sel) A.text else A.dim, fontSize = 14.sp, fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal, maxLines = 1)
+                    // the row is narrow on a phone: Core Killer shows as "Killer" here, its full name is in the line below
+                    Text(if (m == com.aura.agent.agent.ThinkMode.KILLER) "Killer" else m.label, color = if (sel) A.text else A.dim, fontSize = 14.sp, fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal, maxLines = 1)
                 }
             }
         }
         // CoreCode: only with the strongest models; with another model the switch waits and the effort above is used
         val live = core && coreReady
-        Text(if (live) "CoreCode is on, so the AI thinks as deeply as it can. This level is used when CoreCode is off." else mode.blurb,
+        val killer = mode == com.aura.agent.agent.ThinkMode.KILLER
+        Text(if (killer) mode.label + ": " + mode.blurb + (if (live) " It is used in place of CoreCode." else "")
+            else if (live) "CoreCode is on, so the AI thinks as deeply as it can. This level is used when CoreCode is off." else mode.blurb,
             color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(start = 4.dp, top = 8.dp).testTag("effort-blurb"))
         Row(
             Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp))

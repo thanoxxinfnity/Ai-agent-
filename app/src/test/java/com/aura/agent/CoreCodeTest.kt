@@ -73,9 +73,35 @@ class CoreCodeTest {
         // it is a switch of its own, not one of the levels in the row
         app.store.setCoreCode(false); app.store.setThinkMode(ThinkMode.ULTRA); app.store.setThinkMode(ThinkMode.CORE)
         assertTrue(app.store.coreCode.value); assertEquals(ThinkMode.ULTRA, app.store.thinkMode.value)
-        assertEquals(listOf(ThinkMode.OFF, ThinkMode.MEDIUM, ThinkMode.HIGH, ThinkMode.ULTRA), ThinkMode.PICKER)
+        assertEquals(listOf(ThinkMode.OFF, ThinkMode.MEDIUM, ThinkMode.HIGH, ThinkMode.ULTRA, ThinkMode.KILLER), ThinkMode.PICKER)
         assertEquals("old saved levels still read", ThinkMode.ULTRA, ThinkMode.fromId("forge"))
         assertEquals(ThinkMode.ULTRA, ThinkMode.fromId("corecode"))
+        reset()
+    }
+
+    @Test fun core_killer_is_a_level_that_works_with_any_model_and_wins_over_corecode() {
+        reset()
+        app.store.upsertProvider(Provider("pa", "Alpha", "https://a.example/v1", "k", models = listOf("claude-fable-5-2", "small-mini"), defaultModel = "small-mini"))
+        app.store.select("pa", "small-mini")
+        app.store.setThinkMode(ThinkMode.KILLER)
+        assertEquals("saved under its own id", ThinkMode.KILLER, ThinkMode.fromId(ThinkMode.KILLER.id))
+        assertEquals("a weak model still runs it", ThinkMode.KILLER, CoreCode.mode(app))
+        assertEquals(listOf("restore_file", "lesson_save"), CoreCode.defs(app).map { it.name })
+        val g = CoreCode.guard(ThinkMode.KILLER, null)!!
+        assertEquals(2, g.strike); assertEquals("Core Killer", g.name)
+        assertEquals("CoreCode has no strike rule", 0, CoreCode.guard(ThinkMode.CORE, null)!!.strike)
+        assertNull(CoreCode.guard(ThinkMode.ULTRA, null))
+        // with CoreCode switched on and a strong model, the stricter Core Killer is still the one used
+        app.store.select("pa", "claude-fable-5-2"); app.store.setCoreCode(true)
+        assertEquals(ThinkMode.KILLER, CoreCode.mode(app)); assertEquals(ThinkMode.KILLER, CoreCode.mode(app.store, null))
+        // its rules are in the prompt, on the phone and on the sandbox, and the sandbox gets its tools
+        val p = ThinkMode.KILLER.prompt
+        for (w in listOf("three layers", "Dry run", "4 GB", "Line-by-line", "2-strike", "Zero assumptions", "restore_file")) assertTrue(w, p.contains(w))
+        val wp = app.runner.windowPrompt()
+        assertTrue(wp.contains("CORE KILLER is on") && wp.contains("restore_file, lesson_save"))
+        // the window prompt follows the level the user picked (it used to fall back to the default)
+        app.store.setCoreCode(false); app.store.setThinkMode(ThinkMode.OFF)
+        assertTrue(app.runner.windowPrompt().contains(ThinkMode.OFF.prompt))
         reset()
     }
 
@@ -290,6 +316,45 @@ class CoreGuardTest {
         assertFalse("no end note after the stop", g.endDue()); assertFalse("no review after the stop", g.reviewOk())
     }
 
+    @Test fun core_killer_rolls_back_to_the_last_good_version_after_two_strikes() = runBlocking {
+        val g = CoreGuard(null, strike = 2, name = "Core Killer")
+        files["Main.kt"] = "orig"; files.remove("New.kt")
+        change(g, "Main.kt", "b")
+        val n1 = g.onCheck("./gradlew build", bad(1), true)
+        assertTrue(n1, n1.startsWith("[Core Killer] Check failed") && !n1.contains("2-strike"))
+        change(g, "Main.kt", "c"); change(g, "New.kt", "class New")
+        val n2 = g.onCheck("./gradlew build", bad(1).replace(":11:5", ":42:9"), true)
+        assertTrue(n2, n2.contains("[Core Killer] 2-strike rule: this error failed 2 times") && n2.contains("Main.kt") && n2.contains("root cause"))
+        assertEquals("back to the version before the run", "orig", files["Main.kt"])
+        assertNull("a file made after the last good point is removed", files["New.kt"])
+        assertNull("two strikes roll back, they do not stop", g.stopped)
+        assertEquals(1, g.rollbacks)
+        // the new logic fails with the same error a third time: now it stops, signed with its own name
+        change(g, "Main.kt", "d")
+        g.onCheck("./gradlew build", bad(1), true)
+        assertNotNull(g.stopped)
+        assertTrue(g.report().startsWith("**Stopped by Core Killer:"))
+        assertTrue(g.refusal("folder_write")!!.startsWith("STOPPED by Core Killer"))
+    }
+
+    @Test fun after_a_passing_check_two_strikes_go_back_to_that_version_not_the_start() = runBlocking {
+        val g = CoreGuard(null, strike = 2, name = "Core Killer")
+        files["Main.kt"] = "orig"
+        change(g, "Main.kt", "good")
+        assertTrue(g.onCheck("./gradlew build", ok, false).contains("Check passed"))
+        // a change that breaks the passing check is rolled back at once (the CoreCode rule); then two failed fixes of a new error
+        change(g, "Main.kt", "good + x1")
+        g.onCheck("./gradlew build", bad(1), true)
+        assertEquals("good", files["Main.kt"])
+        change(g, "Main.kt", "good + y1")
+        val n = g.onCheck("./gradlew build", bad(1, "bar"), true)
+        assertFalse(n, n.contains("2-strike"))
+        change(g, "Main.kt", "good + y2")
+        val n2 = g.onCheck("./gradlew build", bad(1, "bar").replace(":11:5", ":30:1"), true)
+        assertTrue(n2, n2.contains("2-strike rule"))
+        assertEquals("the last good version, not the start", "good", files["Main.kt"])
+    }
+
     @Test fun five_failed_checks_end_the_task() = runBlocking {
         val g = CoreGuard(null)
         for ((i, w) in listOf("alpha", "bravo", "charlie", "delta", "echo").withIndex()) {
@@ -459,6 +524,16 @@ class CoreCodeSandboxTest {
             assertTrue(u["fp_same"]!!.jsonPrimitive.boolean)
             assertEquals(listOf(true, true, true, true, false, false, false), u["checks"]!!.jsonArray.map { it.jsonPrimitive.boolean })
             assertEquals(listOf(true, true, false, false, true), u["mutates"]!!.jsonArray.map { it.jsonPrimitive.boolean })
+            // Core Killer on the sandbox: the second failure of one error rolls every changed file back, the third would stop
+            val k = o["killer"]!!.jsonObject
+            assertFalse(k["first"]!!.jsonPrimitive.content, k["first"]!!.jsonPrimitive.content.contains("2-strike"))
+            val k2 = k["second"]!!.jsonPrimitive.content
+            assertTrue(k2, k2.startsWith("[Core Killer]") && k2.contains("2-strike rule") && k2.contains("k.py") && k2.contains("new.py") && k2.contains("root cause"))
+            assertEquals("x = 1\n", k["file"]!!.jsonPrimitive.content)
+            assertFalse("a file made after the last good point is removed", k["new_exists"]!!.jsonPrimitive.boolean)
+            assertTrue("not stopped yet", k["stopped"] is JsonNull)
+            assertEquals(1, k["rollbacks"]!!.jsonPrimitive.int)
+            assertEquals("CoreCode itself has no strike rule", 0, k["plain_strike"]!!.jsonPrimitive.int)
             assertFalse("backups are cleaned up", o["backups_left"]!!.jsonPrimitive.boolean)
         } finally { dir.deleteRecursively() }
     }

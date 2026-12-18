@@ -12,7 +12,16 @@ import java.io.File
  * last checked version at once. Once a limit is reached nothing more may change and the AI must give an honest report; if it keeps
  * calling tools the run ends with a report made from the facts.
  */
-class CoreGuard(private val lessons: File?, val maxSame: Int = SAME, val maxFails: Int = FAILS) {
+class CoreGuard(
+    private val lessons: File?, val maxSame: Int = SAME, val maxFails: Int = FAILS,
+    /**
+     * Core Killer's 2-strike rule (0 = off): when one error fails this many times, every file changed since the last good version
+     * (the last check that passed, or the start of the run) is put back and the AI must build new logic from the root cause.
+     */
+    val strike: Int = 0,
+    /** the name the notes are signed with */
+    val name: String = "CoreCode",
+) {
     /** a file a tool is about to change: how to read its current version and how to put a version back (null = remove it) */
     class Target(val key: String, val name: String, val read: suspend () -> ByteArray?, val write: suspend (ByteArray?) -> Unit)
 
@@ -25,6 +34,8 @@ class CoreGuard(private val lessons: File?, val maxSame: Int = SAME, val maxFail
     private val mutex = Mutex()
     private val stacks = LinkedHashMap<String, MutableList<Version>>()
     private var since = LinkedHashMap<String, Version>()
+    /** each file's version at the last good point (the last passing check, or the start of the run): what a strike rolls back to */
+    private var good = LinkedHashMap<String, Version>()
     private val changed = ArrayList<String>()
     private var last: Check? = null
     private val per = HashMap<String, Int>()
@@ -75,6 +86,7 @@ class CoreGuard(private val lessons: File?, val maxSame: Int = SAME, val maxFail
                 if (st.size > VERSIONS) st.removeAt(1)   // the version from before the run always stays
                 val first = t.key !in since
                 if (first) since[t.key] = v
+                if (t.key !in good) good[t.key] = v
                 out += v to first
             }
         }
@@ -87,6 +99,7 @@ class CoreGuard(private val lessons: File?, val maxSame: Int = SAME, val maxFail
             for ((v, first) in kept) {
                 stacks[v.target.key]?.let { st -> if (st.lastOrNull() === v) st.removeAt(st.size - 1); if (st.isEmpty()) stacks.remove(v.target.key) }
                 if (first && since[v.target.key] === v) since.remove(v.target.key)
+                if (good[v.target.key] === v) good.remove(v.target.key)
             }
             return@withLock
         }
@@ -123,7 +136,7 @@ class CoreGuard(private val lessons: File?, val maxSame: Int = SAME, val maxFail
     suspend fun restoreAll(): List<String> = mutex.withLock {
         val bad = ArrayList<String>()
         for (st in stacks.values) st.firstOrNull()?.let { v -> put(v)?.let { bad += it } }
-        stacks.clear(); since = LinkedHashMap(); dirty = false; passedLast = false
+        stacks.clear(); since = LinkedHashMap(); good = LinkedHashMap(); dirty = false; passedLast = false
         bad
     }
 
@@ -141,8 +154,8 @@ class CoreGuard(private val lessons: File?, val maxSame: Int = SAME, val maxFail
             val fixed = last?.takeIf { !it.ok }
             val ed = edits.toList(); edits.clear()
             last = Check(true, 0, "", "", "")
-            since = LinkedHashMap(); dirty = false; same = 0; reruns = 0; passedLast = true
-            var note = "[CoreCode] Check passed. This is now the last good version: if a later change breaks it, the files go back to it."
+            since = LinkedHashMap(); good = LinkedHashMap(); dirty = false; same = 0; reruns = 0; passedLast = true
+            var note = "[$name] Check passed. This is now the last good version: if a later change breaks it, the files go back to it."
             val lf = lessons
             if (fixed != null && ed.isNotEmpty() && lf != null) {
                 val added = runCatching { Lessons.add(lf, fixed.first, ed.joinToString("; "), ed.first().substringBefore(':').substringBefore(',').trim(), "auto").first }.getOrDefault(false)
@@ -161,7 +174,7 @@ class CoreGuard(private val lessons: File?, val maxSame: Int = SAME, val maxFail
         val prev = last
         if (!dirty && prev != null && !prev.ok && prev.fp == fp) {
             reruns++
-            if (reruns < RERUNS) return@withLock "[CoreCode] Same failure as the last check, and nothing changed since, so this run does not count as a try. First error: $first. Fix the part it points to before you run the check again."
+            if (reruns < RERUNS) return@withLock "[$name] Same failure as the last check, and nothing changed since, so this run does not count as a try. First error: $first. Fix the part it points to before you run the check again."
         }
         reruns = 0
         val worse = prev != null && since.isNotEmpty() && (prev.ok || errors > prev.errors)
@@ -177,15 +190,24 @@ class CoreGuard(private val lessons: File?, val maxSame: Int = SAME, val maxFail
             val why = if (prev!!.ok) "it passed before and now fails" else "errors went from ${prev.errors} to $errors"
             val (ok, bad) = rollback()
             dirty = true
-            notes += "[CoreCode] Rolled back: your last changes made it worse ($why). These files are back to the last checked version: ${ok.joinToString().ifBlank { "(none)" }}." +
+            notes += "[$name] Rolled back: your last changes made it worse ($why). These files are back to the last checked version: ${ok.joinToString().ifBlank { "(none)" }}." +
                 (if (bad.isNotEmpty()) " Not restored: " + bad.joinToString("; ") + "." else "") + " Do not make that change again; find a different fix."
         } else {
             last = Check(false, errors, fp, first, log)
             since = LinkedHashMap(); dirty = false
-            notes += "[CoreCode] Check failed ($errors error line${if (errors == 1) "" else "s"}). First error: $first\nFix only the part this error points to, then run the check again."
+            notes += "[$name] Check failed ($errors error line${if (errors == 1) "" else "s"}). First error: $first\nFix only the part this error points to, then run the check again."
         }
         if ((per[fp] ?: 0) >= maxSame) stopped = "the same error failed ${per[fp]} times (the limit for one error)"
         else if (fails >= maxFails) stopped = "$fails checks failed in this run (the limit)"
+        // 2-strike rule: the same error twice means the approach is wrong, so the files go back to the last good version
+        if (stopped == null && strike > 0 && per[fp] == strike && good.isNotEmpty()) {
+            val ok = ArrayList<String>(); val bad = ArrayList<String>()
+            for (v in good.values) put(v)?.let { bad += it } ?: run { ok += v.target.name }
+            good = LinkedHashMap(); since = LinkedHashMap(); dirty = true; rollbacks++
+            notes += "[$name] 2-strike rule: this error failed $strike times, so every file changed since the last good version is back to it: " +
+                "${ok.joinToString().ifBlank { "(none)" }}." + (if (bad.isNotEmpty()) " Not restored: " + bad.joinToString("; ") + "." else "") +
+                " Stop patching the failed fix. Go back to the root cause: break the problem into its smallest parts, dry-run the inputs and edge cases, then build new logic."
+        }
         val lf = lessons
         val hits = if (stopped == null && lf != null) runCatching { Lessons.find(lf, first, touched) }.getOrDefault(emptyList()) else emptyList()
         if (hits.isNotEmpty()) notes += "Lessons from before that match this error (LESSONS.md; use the old fix if it fits):\n" + hits.joinToString("\n")
@@ -197,7 +219,7 @@ class CoreGuard(private val lessons: File?, val maxSame: Int = SAME, val maxFail
         notes.joinToString("\n")
     }
 
-    private fun stopNote(log: String) = "[CoreCode] STOP: $stopped. Do not change anything more: no more edits, commands or checks. Write your final answer now as an honest " +
+    private fun stopNote(log: String) = "[$name] STOP: $stopped. Do not change anything more: no more edits, commands or checks. Write your final answer now as an honest " +
         "report: what works and what does not, the real error (below), the files involved, what you tried and what should be done next. Never say the work is done.\n" + facts(log)
 
     fun facts(log: String = failLog): String {
@@ -212,7 +234,7 @@ class CoreGuard(private val lessons: File?, val maxSame: Int = SAME, val maxFail
     }
 
     /** the honest report made from the facts, when the AI kept calling tools after the stop */
-    fun report(): String = "**Stopped by CoreCode: ${stopped ?: "a limit was reached"}.** The work is not finished and is not verified.\n\n" + facts() +
+    fun report(): String = "**Stopped by $name: ${stopped ?: "a limit was reached"}.** The work is not finished and is not verified.\n\n" + facts() +
         "\n\nNext: look at the first error above in the files listed, fix its cause, and run the build or tests again."
 
     /** a tool call after the stop: refused (reading is still fine) */
@@ -220,7 +242,7 @@ class CoreGuard(private val lessons: File?, val maxSame: Int = SAME, val maxFail
         val why = stopped ?: return null
         if (name in READERS) return null
         refused++
-        return "STOPPED by CoreCode ($why): nothing more may change. Write the honest report now as your final answer, without calling tools."
+        return "STOPPED by ${this.name} ($why): nothing more may change. Write the honest report now as your final answer, without calling tools."
     }
 
     /** the AI may not finish yet: it changed code and no check passed after that (asked twice at most, again only after new changes) */
@@ -233,8 +255,8 @@ class CoreGuard(private val lessons: File?, val maxSame: Int = SAME, val maxFail
         if (!endDue()) return null
         nudges++; nudgedAt = changeN
         val l = last
-        return if (l != null && !l.ok && !dirty) "[CoreCode] The last check failed and is not fixed: ${l.first}\nDo not say the work is done. Fix it and run the check again, or, if you cannot, give the honest report (the real error, the files, what you tried, what to do next)."
-        else "[CoreCode] You changed code but no real build or test passed after your last change. Run the project's real build or tests now (they have a hard timeout), read the real log and fix what fails. If this project truly has no build or tests, say so plainly and call the work not verified; never call it done."
+        return if (l != null && !l.ok && !dirty) "[$name] The last check failed and is not fixed: ${l.first}\nDo not say the work is done. Fix it and run the check again, or, if you cannot, give the honest report (the real error, the files, what you tried, what to do next)."
+        else "[$name] You changed code but no real build or test passed after your last change. Run the project's real build or tests now (they have a hard timeout), read the real log and fix what fails. If this project truly has no build or tests, say so plainly and call the work not verified; never call it done."
     }
 
     /** the lessons about a file, the first time this run touches it (1 to 3 lines; empty when there are none) */

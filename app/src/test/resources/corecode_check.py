@@ -188,6 +188,22 @@ try:
         "mutates": [es._core_mutates(c) for c in ("sed -i s/a/b/ x.kt", "cat > x.kt <<E", "./gradlew build 2>&1 | tail", "ls > /dev/null", "git checkout x")],
         "errors": es._core_lines("BUILD FAILED\n0 errors\nwarning: x\ne: Main.kt:1:1 Unresolved reference: y\n[exit 1]"),
     }
+    # Core Killer's 2-strike rule: the same error twice puts every changed file back to the start of the task (no check passed yet)
+    kd = os.path.join(d, "killer"); os.makedirs(kd, exist_ok=True)
+    kf, knew = os.path.join(kd, "k.py"), os.path.join(kd, "new.py")
+    open(kf, "w").write("x = 1\n")
+    kg = es.CoreGuard("killer-unit", strike=2, name="Core Killer")
+    klog = "Traceback:\n  File \"k.py\", line %d\nNameError: name 'y' is not defined\n[exit 1]"
+    def kw(path, content):   # a write_file through the guard, as a task makes it
+        def raw(n, aj, t):
+            open(json.loads(aj)["path"], "w").write(json.loads(aj)["content"]); return "ok", False
+        return kg.run("write_file", json.dumps({"path": path, "content": content}), None, raw)
+    kw(kf, "x = y\n")
+    k1 = kg.on_check("python3 -m pytest", klog % 1, True)
+    kw(kf, "x = y + 1\n"); kw(knew, "z = 2\n")
+    k2 = kg.on_check("python3 -m pytest", klog % 2, True)
+    out["killer"] = {"first": k1, "second": k2, "file": read(kf), "new_exists": os.path.exists(knew), "stopped": kg.stopped,
+                     "rollbacks": kg.rollbacks, "plain_strike": es.CoreGuard("plain-unit").strike}
     out["backups_left"] = os.path.isdir(os.path.join(d, ".aura", "corecode")) and any(os.listdir(os.path.join(d, ".aura", "corecode")))
 finally:
     srv.kill(); srv_mock.shutdown()

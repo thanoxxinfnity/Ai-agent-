@@ -47,8 +47,42 @@ object CoreCode {
         return if (ceo != null) app.store.coreCode.value && supports(ceo.second) else on(app.store, Teams.active(app))
     }
 
-    /** the effort a run uses: CoreCode while it is on, else the level the user picked */
-    fun mode(app: App): ThinkMode = if (on(app)) ThinkMode.CORE else app.store.thinkMode.value
+    /** Core Killer picked in the effort row: it works with any model and is stricter than CoreCode, so it wins when both are on */
+    fun killer(store: Store): Boolean = store.thinkMode.value == ThinkMode.KILLER
+
+    /** the effort a run uses: Core Killer when it is picked, else CoreCode while it is on, else the level the user picked */
+    fun mode(app: App): ThinkMode = if (killer(app.store)) ThinkMode.KILLER else if (on(app)) ThinkMode.CORE else app.store.thinkMode.value
+
+    /** the same for a run on the sandbox, where the team lead's model decides CoreCode */
+    fun mode(store: Store, team: AiTeam?): ThinkMode = if (killer(store)) ThinkMode.KILLER else if (on(store, team)) ThinkMode.CORE else store.thinkMode.value
+
+    /** whether a run in this mode is guarded (backups, rollback, hard brakes, lessons, a review) */
+    fun guarded(mode: ThinkMode): Boolean = mode == ThinkMode.CORE || mode == ThinkMode.KILLER
+
+    /** the guard for a run in this mode, or null when it has none; Core Killer adds the 2-strike rollback */
+    fun guard(mode: ThinkMode, lessons: File?): CoreGuard? = when (mode) {
+        ThinkMode.KILLER -> CoreGuard(lessons, strike = KILLER_STRIKE, name = KILLER_NAME)
+        ThinkMode.CORE -> CoreGuard(lessons)
+        else -> null
+    }
+
+    const val KILLER_NAME = "Core Killer"
+    /** failed checks of one error before Core Killer rolls back to the last good version */
+    const val KILLER_STRIKE = 2
+
+    val KILLER_PROMPT get() = """
+CORE KILLER is on: deep logic and bug destroyer. Use it on every task, small or large. There is no step limit, but the hard limits below are enforced.
+1. Root cause in three layers before you write or change any code. Layer 1: the symptom, exactly as the user, the log or the test shows it. Layer 2: the mechanism, the code path that produces it, found by reading the real code. Layer 3: the root cause, the first wrong assumption, state or input in that path. Break the problem into its smallest parts and fix the cause, never only the symptom.
+2. Dry run and edge cases. Before you run anything, trace it in your head with real inputs: the normal case, empty and null values, wrong types, the largest sizes, loops that may never end, recursion depth, and errors from the network, files and APIs. Keep memory low: the code must also run on a device with 4 GB of RAM, so stream or page large data instead of loading it all.
+3. Line-by-line self-audit. Before any output, re-read every line you wrote or changed: logic, off-by-one, null safety, types, error handling, resources that must be closed, and every caller of what you changed.
+4. The 2-strike rule. When the same error or bug comes back twice, stop at once: do not guess a third patch. Aura then rolls every file you changed back to its last good version by itself (restore_file does it by hand). Go back to layer 1 and build new logic from the root.
+5. Zero assumptions. Never assume an API, a file, a version, a value or a result: read it, run it or check it. The work is not done until every condition passes with a real build, test or run after your last change. When something is missing or uncertain, say so plainly.
+6. Honest report. When a limit is reached or you are stuck, stop and report: the real error log, the root cause as far as you found it, the files involved, what you tried and what should be done next.
+
+The CoreCode rules below apply as well; where they differ, the stricter Core Killer rule above wins.
+
+$PROMPT
+""".trim()
 
     val PROMPT = """
 CORECODE is on: maximum precision and zero traps. The user wants code with as few bugs as possible, and a run that never gets stuck in a loop. There is no step limit, but the hard limits below are enforced.
@@ -86,8 +120,8 @@ CORECODE is on: maximum precision and zero traps. The user wants code with as fe
         },
     )
 
-    /** the CoreCode tools, offered while it is on */
-    fun defs(app: App): List<ToolDef> = if (on(app)) listOf(RESTORE, LESSON) else emptyList()
+    /** the CoreCode tools, offered while CoreCode or Core Killer is on */
+    fun defs(app: App): List<ToolDef> = if (guarded(mode(app))) listOf(RESTORE, LESSON) else emptyList()
 
     /** where this project's lessons are kept on the phone (the sandbox keeps a LESSONS.md in the project itself) */
     fun lessonsFile(app: App, key: String): File =

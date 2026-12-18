@@ -142,7 +142,7 @@ class AgentRunner(private val app: App) {
         val extraRepos = dao.chat(chatId)?.allRepos().orEmpty().filter { it != activeRepo }
         // CoreCode while it is on and the model can do it: no step limit but hard brakes, backups, rollback, lessons and a review before the end
         val mode = CoreCode.mode(app)
-        state.core = if (mode == ThinkMode.CORE) CoreGuard(CoreCode.lessonsFile(app, Handoff.keyFor(app, activeRepo, chatId))) else null
+        state.core = CoreCode.guard(mode, CoreCode.lessonsFile(app, Handoff.keyFor(app, activeRepo, chatId)))
         val plan = app.extras.planOn(chatId)
         fun mk(emit: (String) -> Unit): ToolCtx {
             val ref = arrayOfNulls<ToolCtx>(1)
@@ -262,7 +262,7 @@ class AgentRunner(private val app: App) {
     }
 
     /** CoreCode: changes no review has seen yet (a second review only when the first one led to more changes), never over a failed check */
-    internal fun needsReview(s: RunState, mode: ThinkMode) = mode == ThinkMode.CORE && s.changes > s.reviewedChanges && s.reviews < CoreCode.MAX_REVIEWS &&
+    internal fun needsReview(s: RunState, mode: ThinkMode) = CoreCode.guarded(mode) && s.changes > s.reviewedChanges && s.reviews < CoreCode.MAX_REVIEWS &&
         s.core?.reviewOk() != false
 
     private fun needsVerify(s: RunState, mode: ThinkMode) =
@@ -697,9 +697,9 @@ class AgentRunner(private val app: App) {
     }
 
     /** Window mode: the same instructions Aura always has, plus which tools exist when the sandbox itself runs the task. */
-    fun windowPrompt(github: Boolean = false, team: com.aura.agent.data.AiTeam? = null, tasks: String = ""): String = systemPrompt(team = team, mode = if (CoreCode.on(store, team)) ThinkMode.CORE else ThinkMode.DEFAULT) + (if (tasks.isNotBlank()) "\n\n" + tasks else "") + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
+    fun windowPrompt(github: Boolean = false, team: com.aura.agent.data.AiTeam? = null, tasks: String = ""): String = systemPrompt(team = team, mode = CoreCode.mode(store, team)) + (if (tasks.isNotBlank()) "\n\n" + tasks else "") + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
         "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check, watch, watch_stop, send_file, use_skill, task_create, task_update, task_list, browser_open, browser_handoff" + (if (team != null) ", ${Teams.TOOL}" else "") + (if (Company.on(app)) ", ${Company.RUN}, ${Company.STATUS}" else "") +
-        (if (CoreCode.on(store, team)) ", restore_file, lesson_save" else "") +
+        (if (CoreCode.guarded(CoreCode.mode(store, team))) ", restore_file, lesson_save" else "") +
         (if (github) ", plus github_list_runs, github_wait_run, github_run_logs, github_latest_release, github_run_workflow and github_api" else "") + ". " +
         "For current facts, news, prices or versions call research (free live search across the web, news, Wikipedia and developer sites that also reads the best pages). " +
         "Anything that keeps running or takes long (a dev server, a watcher, a long build) goes to bash with background true; then job_output reads it and can wait for a line like 'ready', and job_stop ends it. " +
