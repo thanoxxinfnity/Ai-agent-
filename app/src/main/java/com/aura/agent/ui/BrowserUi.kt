@@ -14,7 +14,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
@@ -188,7 +187,7 @@ internal fun LiveBrowserSheet(vm: MainVM, chatId: String, onDismiss: () -> Unit)
                         }
                     }
                 } else Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {
-                    if (b != null) CircularProgressIndicator(color = A.accent, strokeWidth = 2.dp, modifier = Modifier.size(22.dp))
+                    if (b != null) PixelTiger(height = 22.dp)
                     else Text("The browser closed with the task.", color = A.dim, fontSize = 13.sp)
                 }
             }

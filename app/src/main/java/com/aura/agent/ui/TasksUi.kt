@@ -81,7 +81,7 @@ internal fun SheetHeading(title: String, sub: String? = null, subTag: String? = 
 private fun TaskMark(t: ChatTask, running: Boolean, size: Dp = 18.dp) {
     when {
         t.done -> Box(Modifier.size(size).clip(CircleShape).background(A.accent), contentAlignment = Alignment.Center) { AIcon(R.drawable.ic_check, tint = A.onAccent, size = size * 0.62f) }
-        t.working && running -> CircularProgressIndicator(color = A.accent, strokeWidth = 2.dp, modifier = Modifier.size(size))
+        t.working && running -> PixelTiger(height = size / 2)   // as wide as the other marks
         t.working -> Box(Modifier.size(size).clip(CircleShape).border(2.dp, A.accent, CircleShape), contentAlignment = Alignment.Center) {
             Box(Modifier.size(size * 0.4f).clip(CircleShape).background(A.accent))
         }

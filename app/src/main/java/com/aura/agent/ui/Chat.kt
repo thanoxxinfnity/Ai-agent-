@@ -882,7 +882,7 @@ private fun AssistantText(text: String, showActions: Boolean, restoreCount: Int?
             IconBtn(R.drawable.ic_copy, { clip.setText(AnnotatedString(text)) }, tint = A.dim, size = 36.dp)
             val vs = voice?.value
             val mine = vs != null && vs.id == msgId
-            if (mine && vs!!.loading) Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(16.dp), color = A.accent, strokeWidth = 2.dp) }
+            if (mine && vs!!.loading) Box(Modifier.size(36.dp), contentAlignment = Alignment.Center) { PixelTiger(height = 16.dp) }
             else IconBtn(if (mine) R.drawable.ic_stop else R.drawable.ic_speaker, onSpeak, tint = if (mine) A.accent else A.dim, size = 36.dp, modifier = Modifier.testTag("speak"))
             if (restoreCount != null) {
                 Spacer(Modifier.width(4.dp))
@@ -922,7 +922,7 @@ private fun ToolStep(m: MessageEntity, live: State<Map<String, String>>, onShare
         Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable { open = !open }.padding(horizontal = 2.dp, vertical = 6.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (running) CircularProgressIndicator(Modifier.size(14.dp), color = A.accent, strokeWidth = 2.dp)
+            if (running) PixelTiger(height = 14.dp)
             else AIcon(if (m.isError) R.drawable.ic_close else R.drawable.ic_terminal, tint = if (m.isError) A.danger else A.dim, size = 15.dp)
             Spacer(Modifier.width(10.dp))
             val detail = remember(m.toolArgs) { Tools.detail(m.toolName.orEmpty(), m.toolArgs) }
@@ -1061,30 +1061,10 @@ private fun StatusLine(text: String, modifier: Modifier = Modifier, color: andro
     }
 }
 
-/**
- * Three small bubbles that keep moving while the AI thinks: they spread into a row, gather into a turning triangle
- * and spread out again. One small canvas, so it costs nothing on a slow phone.
- */
+/** What shows while the AI thinks or works: the pixel tiger ([PixelTiger]), walking on the spot. */
 @Composable
 fun ThinkingBubbles(modifier: Modifier = Modifier, color: androidx.compose.ui.graphics.Color = A.text, size: androidx.compose.ui.unit.Dp = 22.dp) {
-    val t = rememberInfiniteTransition(label = "bubbles")
-    val spin by t.animateFloat(0f, 360f, infiniteRepeatable(tween(2600, easing = LinearEasing)), label = "spin")
-    val morph by t.animateFloat(0f, 1f, infiniteRepeatable(tween(1300, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "morph")
-    androidx.compose.foundation.Canvas(modifier.size(size).testTag("thinking-bubbles")) {
-        val unit = this.size.minDimension
-        val c = center
-        for (i in 0 until 3) {
-            val rowX = (i - 1) * unit * 0.3f
-            val a = Math.toRadians((spin + i * 120f).toDouble())
-            val triX = kotlin.math.cos(a).toFloat() * unit * 0.26f
-            val triY = kotlin.math.sin(a).toFloat() * unit * 0.26f
-            val x = rowX + (triX - rowX) * morph
-            val y = triY * morph
-            // each bubble swells and fades a little in turn
-            val beat = ((kotlin.math.sin(Math.toRadians((spin * 2 + i * 120f).toDouble())) + 1) / 2).toFloat()
-            drawCircle(color.copy(alpha = 0.55f + 0.45f * beat), radius = unit * (0.085f + 0.035f * beat), center = androidx.compose.ui.geometry.Offset(c.x + x, c.y + y))
-        }
-    }
+    PixelTiger(modifier, height = size, label = "Working", tag = "thinking-bubbles")
 }
 
 // ---------------------------------------------------------------- empty state
@@ -1331,7 +1311,7 @@ private fun Composer(
                 Spacer(Modifier.weight(0.01f))
                 // "Improve prompt": the same request, written clearer by the AI, back in the box to check before sending
                 if (improving) Box(Modifier.requiredSize(40.dp).testTag("improve-busy"), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = A.accent, strokeWidth = 2.dp, modifier = Modifier.size(18.dp))
+                    PixelTiger(height = 18.dp)
                 } else if (value.trim().length >= 6) IconBtn(R.drawable.ic_sparkle, onImprove, tint = A.accent, size = 40.dp, modifier = Modifier.requiredSize(40.dp).testTag("improve-prompt"))
                 IconBtn(R.drawable.ic_mic, onMic, tint = if (micState == com.aura.agent.agent.DictationState.Listening) A.onAccent else if (micState == com.aura.agent.agent.DictationState.Polishing) A.accent else A.dim, size = 40.dp,
                     bg = if (micState == com.aura.agent.agent.DictationState.Listening) A.accent else androidx.compose.ui.graphics.Color.Transparent, modifier = Modifier.requiredSize(40.dp).testTag("mic"))
@@ -1550,7 +1530,7 @@ private fun RepoPicker(vm: MainVM, attach: Boolean = false, createFirst: Boolean
                         }
                     }
                     if (state == "loading") Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        CircularProgressIndicator(Modifier.size(16.dp), color = A.accent, strokeWidth = 2.dp); Spacer(Modifier.width(10.dp)); Text("Loading repositories", color = A.dim, fontSize = 14.sp)
+                        PixelTiger(height = 16.dp); Spacer(Modifier.width(10.dp)); Text("Loading repositories", color = A.dim, fontSize = 14.sp)
                     } else if (state == MainVM.GITHUB_EXPIRED) Column(Modifier.padding(12.dp).testTag("github-expired")) {
                         Text("GitHub no longer accepts your login (it was revoked, or replaced by a newer sign-in). Sign in again and your repositories will load.", color = A.danger, fontSize = 13.sp, lineHeight = 18.sp)
                         Spacer(Modifier.height(10.dp))

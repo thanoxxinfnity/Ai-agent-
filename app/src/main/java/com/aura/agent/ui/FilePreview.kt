@@ -24,7 +24,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -159,7 +158,7 @@ private fun CannotPreview(name: String, label: String, size: Long, why: String, 
 }
 
 @Composable
-private fun Spinner() { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = A.accent, strokeWidth = 2.dp) } }
+private fun Spinner() { Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) { PixelTiger(height = 36.dp) } }
 
 /**
  * A 3D model in the viewer bundled with the app (assets/viewer3d, three.js): drag to turn, pinch to zoom, two fingers to move, double
@@ -411,7 +410,7 @@ private fun PdfBody(file: File, onFail: (String) -> Unit) {
                 }
             }
             Box(Modifier.fillMaxWidth().heightIn(min = 120.dp).background(A.bubble), contentAlignment = Alignment.Center) {
-                page?.let { Image(it.asImageBitmap(), "Page ${i + 1}", contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth()) } ?: CircularProgressIndicator(color = A.accent, strokeWidth = 2.dp)
+                page?.let { Image(it.asImageBitmap(), "Page ${i + 1}", contentScale = ContentScale.FillWidth, modifier = Modifier.fillMaxWidth()) } ?: PixelTiger(height = 36.dp)
             }
         }
         if (o.first.pageCount > count) item { Text("Showing the first $count of ${o.first.pageCount} pages. Download the file to read the rest.", color = A.dim, fontSize = 12.sp) }

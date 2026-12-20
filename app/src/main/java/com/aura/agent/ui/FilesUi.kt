@@ -4,7 +4,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -190,7 +189,7 @@ private fun DriveSetup(
                 PillButton("Copy code", { clipboard.setText(androidx.compose.ui.text.AnnotatedString(c.user)) }, primary = false)
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
-                CircularProgressIndicator(Modifier.size(14.dp), color = A.accent, strokeWidth = 2.dp)
+                PixelTiger(height = 14.dp)
                 Spacer(Modifier.width(8.dp))
                 Text("Waiting for Google...", color = A.dim, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 Text("Cancel", color = A.accent, fontSize = 13.sp, modifier = Modifier.clickable { job?.cancel(); code = null; busy = false }.padding(6.dp))

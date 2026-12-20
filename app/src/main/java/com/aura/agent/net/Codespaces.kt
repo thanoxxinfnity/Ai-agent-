@@ -19,7 +19,9 @@ class TaskGone : Exception("the sandbox does not know this task (it probably res
 class AgentPoll(val events: List<JsonObject>, val done: Boolean, val next: Int, val live: String = "", val unread: List<String> = emptyList(),
                 val asks: List<RelayAsk> = emptyList(),
                 /** whether the task needs this phone now (it keeps itself awake for it only then); null = an older sandbox that does not say */
-                val phone: Boolean? = null)
+                val phone: Boolean? = null,
+                /** the task's browser needs this phone to carry its traffic to sites the sandbox cannot reach ([PhoneTunnel]) */
+                val tunnel: Boolean = false)
 
 /**
  * Something a sandbox task waits for this phone to do: a model call it cannot make itself (it cannot reach the provider; [url] is the
@@ -216,7 +218,7 @@ class CloudClient(
                     val id = j["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
                     RelayAsk(id, j["url"]?.jsonPrimitive?.contentOrNull.orEmpty(), j["kind"]?.jsonPrimitive?.contentOrNull ?: "model",
                         j["name"]?.jsonPrimitive?.contentOrNull.orEmpty(), j["args"] as? JsonObject, j["call"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                }, (o["phone"] as? JsonPrimitive)?.booleanOrNull)
+                }, (o["phone"] as? JsonPrimitive)?.booleanOrNull, (o["tunnel"] as? JsonPrimitive)?.booleanOrNull == true)
         }
     }
 
@@ -230,6 +232,19 @@ class CloudClient(
             AppJsonLenient.parseToJsonElement(t).jsonObject
         }
     }
+
+    /** what the sandbox's browser wants this phone to carry now (waits up to [wait] seconds); null from an older sandbox without it */
+    suspend fun tunnelPull(wait: Int): JsonObject? = withContext(Dispatchers.IO) {
+        client(wait + 20L).newCall(req("/tunnel/pull?wait=$wait").get().build()).execute().use { r ->
+            if (r.code == 404) return@use null
+            val t = r.body?.string().orEmpty()
+            if (!r.isSuccessful) throw LlmError("Cloud ${r.code}: ${t.take(300)}", r.code)
+            AppJsonLenient.parseToJsonElement(t).jsonObject
+        }
+    }
+
+    /** what this phone did for the sandbox's browser: connections it opened, bytes from the sites, connections that closed */
+    suspend fun tunnelPush(body: JsonObject) { json("/tunnel/push", body, 60) }
 
     /** the provider's answer (status and body as it came) or why the phone could not get one */
     suspend fun llmAnswer(task: String, id: String, code: Int, text: String?, error: String?, err: Boolean = false): Boolean =

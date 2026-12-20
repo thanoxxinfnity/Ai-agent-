@@ -129,7 +129,7 @@ private fun TimelineRow(m: MessageEntity, liveText: String?, first: Boolean, las
                 contentAlignment = Alignment.Center,
             ) {
                 when {
-                    running -> CircularProgressIndicator(Modifier.size(16.dp), color = A.accent, strokeWidth = 2.dp)
+                    running -> PixelTiger(height = 16.dp)
                     m.isError -> AIcon(R.drawable.ic_close, tint = A.danger, size = 18.dp)
                     else -> AIcon(markIcon(StepView.mark(m.toolName.orEmpty())), tint = A.text, size = 18.dp)
                 }

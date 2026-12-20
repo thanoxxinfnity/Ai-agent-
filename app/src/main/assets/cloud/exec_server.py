@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "33"
+VERSION = "34"
 
 import base64, hashlib, hmac, json, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -15,7 +15,11 @@ AURA_PASS = os.environ.get("AURA_PASS", "")
 HOME = os.path.expanduser("~")
 OUT = os.path.join(HOME, "aura-out")
 os.makedirs(OUT, exist_ok=True)
-MCP_CMD = os.environ.get("AURA_MCP_CMD", "npx -y @playwright/mcp@latest --headless --no-sandbox")
+# the browser server; set AURA_MCP_CMD to run another one. By default Playwright MCP, pointed at a browser this machine has
+# (it looks for Google Chrome on its own, which many Linux machines do not have), and Chromium is installed once when there is none
+MCP_CMD = os.environ.get("AURA_MCP_CMD", "")
+MCP_DEFAULT = "npx -y @playwright/mcp@latest --headless --no-sandbox"
+BROWSER_INSTALL_TIMEOUT = 900
 LIVE_SHOT = os.path.join(os.path.expanduser("~"), ".aura", "aura-live.jpeg")   # the live view's picture, written over each time
 MAX_OUT = 20000
 MAX_JOB_BUF = 5_000_000
@@ -134,12 +138,35 @@ class Mcp:
         if self.proc and self.proc.poll() is None:
             return
         self.cwd = os.getcwd()   # where it writes the files it names
-        self.proc = subprocess.Popen(MCP_CMD, shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=self.cwd,
+        cmd = _mcp_cmd()
+        self.cmd = cmd
+        self.proc = subprocess.Popen(cmd, shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE, cwd=self.cwd, start_new_session=True,
                                      stderr=open("/tmp/aura-mcp.log", "a"), text=True, bufsize=1)
         threading.Thread(target=self._reader, daemon=True).start()
         self._rpc("initialize", {"protocolVersion": "2024-11-05", "capabilities": {},
                                  "clientInfo": {"name": "aura", "version": VERSION}}, timeout=300)
         self._rpc("notifications/initialized", {}, notify=True)
+
+    def stop(self):
+        """ends the browser server and its browser (all of its process group), so the next call starts it again"""
+        with self.lock:
+            p, self.proc = self.proc, None
+            self.cached = None
+            if p is None:
+                return
+            try:
+                os.killpg(p.pid, signal.SIGTERM)
+            except (OSError, ProcessLookupError):
+                pass
+            try:
+                p.wait(timeout=10)
+            except Exception:
+                try:
+                    os.killpg(p.pid, signal.SIGKILL)
+                except (OSError, ProcessLookupError):
+                    pass
+
+    cmd = None
 
     def tools(self):
         with self.lock:
@@ -223,6 +250,87 @@ class Mcp:
         return (m.group(1), m.group(2)) if m else ("", "")
 
 
+# ---------- which browser the browser server runs ----------
+# Playwright MCP asks for Google Chrome by default, so on a machine with only Chromium (Debian, Ubuntu, ARM machines, most
+# sandboxes) every page failed with "Chromium distribution 'chrome' is not found". It now gets a browser this machine has.
+_BROWSERS = ("/opt/google/chrome/chrome", "/usr/lib/chromium/chromium", "/usr/lib/chromium-browser/chromium-browser", "/usr/bin/chromium",
+             "/usr/bin/chromium-browser", "/usr/bin/google-chrome", "/usr/bin/google-chrome-stable", "/snap/bin/chromium")
+_BROWSER_BROKEN = ("is not found at", "executable doesn't exist", "executable does not exist", "failed to launch", "error while loading shared libraries",
+                   "browsertype.launch", "please run the following command to download new browsers", "install chrome", "install chromium")
+
+
+def _pw_chromium():
+    """the newest Chromium that Playwright downloaded on this machine, or None"""
+    import glob
+    roots = [r for r in (os.environ.get("PLAYWRIGHT_BROWSERS_PATH"), os.path.join(HOME, ".cache", "ms-playwright")) if r and r != "0"]
+    found = []
+    for r in roots:
+        for exe in glob.glob(os.path.join(r, "chromium-*", "chrome-linux*", "chrome")):
+            m = re.search(r"chromium-(\d+)", exe)
+            if m and os.access(exe, os.X_OK):
+                found.append((int(m.group(1)), exe))
+    return max(found)[1] if found else None
+
+
+def _browser_exe():
+    """a browser this machine can run: Playwright's own Chromium first, then Chrome or the system's Chromium; None when there is none"""
+    exe = _pw_chromium()
+    if exe:
+        return exe
+    for p in _BROWSERS:
+        if os.path.isfile(p) and os.access(p, os.X_OK):
+            return p
+    return None
+
+
+# how the browser is started: many sandboxes block QUIC (HTTP/3 over UDP), and Chromium then fails every such site with
+# ERR_QUIC_PROTOCOL_ERROR, so it only speaks HTTP/1 and HTTP/2; the shared memory of containers is small, so it uses /tmp
+BROWSER_ARGS = ["--disable-quic", "--disable-dev-shm-usage"]
+MCP_CONFIG = os.path.join(HOME, ".aura", "playwright-mcp.json")
+
+
+def _mcp_cmd():
+    if MCP_CMD:
+        return MCP_CMD
+    exe = _browser_exe()
+    port = _proxy_start()
+    # through this machine's proxy: a site this machine cannot reach goes through the phone
+    launch = {"args": BROWSER_ARGS + (["--proxy-server=http://127.0.0.1:%d" % port] if port else [])}
+    if exe:
+        launch["executablePath"] = exe
+    try:
+        os.makedirs(os.path.dirname(MCP_CONFIG), exist_ok=True)
+        with open(MCP_CONFIG, "w") as f:
+            json.dump({"browser": {"browserName": "chromium", "launchOptions": launch}}, f)
+        conf = " --config " + _sh_quote(MCP_CONFIG)
+    except OSError:
+        conf = ""
+    return MCP_DEFAULT + conf + (" --executable-path " + _sh_quote(exe) if exe else "")
+
+
+def _sh_quote(s):
+    return "'" + str(s).replace("'", "'\\''") + "'"
+
+
+def _browser_broken(text):
+    t = (text or "").lower()
+    return any(w in t for w in _BROWSER_BROKEN)
+
+
+def _browser_install(deps=False):
+    """Downloads Playwright's Chromium (and, with deps, the system libraries it needs, when this user may install them). Returns (ok, log)."""
+    if not shutil.which("npx"):
+        return False, "Node.js (npx) is not installed"
+    can_root = os.geteuid() == 0 or subprocess.call("sudo -n true", shell=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL) == 0
+    cmd = "npx -y playwright@latest install " + ("--with-deps " if deps and can_root else "") + "chromium"
+    try:
+        p = subprocess.run(cmd, shell=True, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+                           timeout=BROWSER_INSTALL_TIMEOUT, start_new_session=True)
+        return p.returncode == 0 and _browser_exe() is not None, (p.stdout or "")[-1500:]
+    except subprocess.TimeoutExpired:
+        return False, "the download took longer than %d minutes" % (BROWSER_INSTALL_TIMEOUT // 60)
+
+
 MCP = Mcp()
 
 
@@ -244,6 +352,15 @@ def _browser_tool(name, a, task):
         if not shutil.which("npx"):
             return "ERROR: the browser needs Node.js (npx) on this machine. Install Node.js first (for example: apt-get install -y nodejs npm), then call browser_open again.", True
         task["live"] = "Starting the browser"
+        if not MCP_CMD and _browser_exe() is None:
+            # no browser on this machine yet: Chromium is downloaded once (a few minutes), then it is there for every task
+            task["live"] = "Installing the browser (one time)"
+            ok, log = _browser_install(deps=True)
+            if not ok:
+                return ("ERROR: there is no browser on this machine and installing Chromium failed: %s\nInstall it by hand with: "
+                        "npx -y playwright install --with-deps chromium (or: sudo apt-get install -y chromium), then call browser_open again." % log[-600:]), True
+            MCP.stop()
+            task["live"] = "Starting the browser"
         try:
             MCP.cached = MCP.tools()
         except Exception as e:
@@ -253,13 +370,32 @@ def _browser_tool(name, a, task):
             if t["name"] not in have:
                 task["tools"].append({"type": "function", "function": {"name": t["name"], "description": t["description"],
                                                                         "parameters": t.get("inputSchema") or {"type": "object", "properties": {}}}})
+        _wait_handoff(task)
+        url = str(a.get("url") or "about:blank")
+        out = MCP.call("browser_navigate", {"url": url})
+        if out.startswith("TOOL ERROR") and _browser_broken(out) and not MCP_CMD:
+            # the browser itself could not start (missing, or missing system libraries): install Playwright's Chromium and try once more
+            task["live"] = "Installing the browser (one time)"
+            ok, log = _browser_install(deps=True)
+            MCP.stop()
+            task["live"] = "Starting the browser"
+            if ok:
+                out = MCP.call("browser_navigate", {"url": url})
+            else:
+                out += "\n\nInstalling Chromium failed too: " + log[-600:]
+        if out.startswith("TOOL ERROR"):
+            if re.search(r"net::ERR_(CONNECTION_(CLOSED|RESET|REFUSED|TIMED_OUT)|TUNNEL_CONNECTION_FAILED|PROXY_CONNECTION_FAILED|EMPTY_RESPONSE|TIMED_OUT)", out):
+                return ("ERROR: the browser works, but this machine's network did not let it reach %s (some sandbox hosts let only a few "
+                        "sites through). %s\n%s" % (_host(url) or url,
+                        "Aura's phone app carries such sites for it while it is open: ask the user to keep Aura open on the phone, then try again."
+                        if _root(task).get("relay") else "Try a site this machine can reach, or run the task on another sandbox.", out[:600])), True
+            return ("ERROR: the browser could not open the page.\n%s\nIf the browser itself did not start, install it with: "
+                    "npx -y playwright install --with-deps chromium (or: sudo apt-get install -y chromium), then call browser_open again." % out), True
         if not task.get("browser"):
             task["browser"] = True
             _agent_event(task, {"t": "browser", "on": True})
-        _wait_handoff(task)
-        out = MCP.call("browser_navigate", {"url": str(a.get("url") or "about:blank")})
         return ("The browser is open and the user can watch it live in the app. Its tools: %s\n\n%s"
-                % (", ".join(sorted(MCP.names())), out)), out.startswith("TOOL ERROR")
+                % (", ".join(sorted(MCP.names())), out)), False
     if name == "browser_handoff":
         if not task.get("browser"):
             return "ERROR: open the browser first with browser_open", True
@@ -2533,6 +2669,8 @@ def _needs_phone(t):
         return False
     if _asks(t):
         return True
+    if t.get("relay") and _tun_wanted():
+        return True
     now = time.time()
     if any(now - RELAY_HOSTS.get(h, 0) < RELAY_FOR for h in (t.get("relay_hosts") or [])):
         return True
@@ -2573,6 +2711,342 @@ def _model_post(url, headers, payload, task):
     RELAY_FAILS.pop(h, None)
     sys.stderr.write("aura: this machine cannot reach %s (%s); the phone makes the model calls\n" % (h, why[:200]))
     return _relay(root, task, url, payload)
+
+
+# ---------- the browser's way out through the phone ----------
+# Some sandboxes let only a few sites through (package registries, GitHub, model providers) and reset every other connection,
+# so their browser could open no page at all. The browser goes through a small proxy on this machine: a site this machine
+# reaches is opened directly; any other is opened by the phone, which carries the bytes (TLS stays end to end, the phone only
+# passes them on). Only web ports, only public addresses (the phone checks), and only while a task from an app that can do
+# this is running.
+TUN_LOCK = threading.Condition()
+TUN = {}                 # stream id -> _TunStream
+TUN_NEW = []             # streams the phone should open
+TUN_SEQ = [0]
+TUN_DIRECT = {}          # host -> (this machine reaches it itself, when that was checked)
+TUN_DIRECT_FOR = 600
+TUN_PORTS = (80, 443, 8080, 8443)
+TUN_OPEN_WAIT = 45       # how long a page waits for the phone to open its connection
+TUN_IDLE = 300           # a stream nothing went through for this long is dropped
+TUN_PULL_MAX = 768 * 1024
+TUN_WANTED = [0.0]       # when a stream through the phone was last asked for
+TUN_PHONE = [0.0]        # when the phone last came for streams
+TUN_HOLD = 180           # after that, the phone stays ready this long for the next page
+PROXY_PORT = [0]
+
+
+class _TunStream(object):
+    def __init__(self, sid, host, port):
+        self.sid, self.host, self.port = sid, host, port
+        self.up = bytearray()        # to the site (the phone sends it)
+        self.down = bytearray()      # from the site
+        self.up_end = False          # the browser closed its side
+        self.up_end_sent = False
+        self.down_end = False        # the site (or the phone) closed its side
+        self.opened = None           # True, or why the phone could not open it
+        self.at = time.time()
+
+
+def _tun_allowed():
+    """the phone may carry the browser's traffic: a running task came from an app that can do it"""
+    with AGENTS_LOCK:
+        return any(t.get("relay") and not t["done"] for t in AGENTS.values())
+
+
+def _tun_wanted():
+    return time.time() - TUN_WANTED[0] < TUN_HOLD
+
+
+def _local_host(host):
+    h = host.strip("[]").lower()
+    return h in ("localhost", "0.0.0.0", "::1") or h.endswith(".localhost") or h.startswith(("127.", "10.", "192.168.", "169.254.")) or \
+        bool(re.match(r"^172\.(1[6-9]|2\d|3[01])\.", h))
+
+
+def _reaches(host, port):
+    """whether this machine reaches the site itself: a finished TLS handshake (a firewall resets it) or, for plain web, a TCP connection"""
+    import socket
+    import ssl
+    key = "%s:%d" % (host, 443 if port in (80, 443) else port)
+    hit = TUN_DIRECT.get(key)
+    if hit and time.time() - hit[1] < TUN_DIRECT_FOR:
+        return hit[0]
+    ok = False
+    try:
+        if port in (80, 443, 8443):
+            raw = socket.create_connection((host, 443 if port == 80 else port), timeout=6)
+            ctx = ssl.create_default_context()
+            ctx.check_hostname, ctx.verify_mode = False, ssl.CERT_NONE
+            try:
+                s = ctx.wrap_socket(raw, server_hostname=host)
+                s.close()
+                ok = True
+            except ssl.SSLError:
+                ok = True   # the site answered in TLS (a firewall resets instead)
+            finally:
+                try:
+                    raw.close()
+                except OSError:
+                    pass
+        else:
+            socket.create_connection((host, port), timeout=6).close()
+            ok = True
+    except OSError:
+        ok = False
+    TUN_DIRECT[key] = (ok, time.time())
+    return ok
+
+
+def _tun_open(host, port):
+    with TUN_LOCK:
+        TUN_SEQ[0] += 1
+        st = _TunStream("s%d" % TUN_SEQ[0], host, port)
+        TUN[st.sid] = st
+        TUN_NEW.append(st.sid)
+        TUN_WANTED[0] = time.time()
+        TUN_LOCK.notify_all()
+        end = time.time() + TUN_OPEN_WAIT
+        while st.opened is None and time.time() < end:
+            TUN_LOCK.wait(end - time.time())
+        if st.opened is not True:
+            TUN.pop(st.sid, None)
+            if st.sid in TUN_NEW:
+                TUN_NEW.remove(st.sid)
+            why = st.opened or ("your phone did not answer (keep Aura open on the phone while the browser works)"
+                                if time.time() - TUN_PHONE[0] > 30 else "your phone could not open it in time")
+            raise OSError(why)
+        return st
+
+
+def _tun_close(st):
+    with TUN_LOCK:
+        st.up_end = True
+        TUN_LOCK.notify_all()
+
+
+def _pipe_phone(c, st, first):
+    """the browser's connection <-> the stream the phone carries"""
+    def upward():
+        try:
+            while True:
+                b = c.recv(65536)
+                if not b:
+                    break
+                with TUN_LOCK:
+                    st.up.extend(b)
+                    st.at = time.time()
+                    TUN_LOCK.notify_all()
+                    # the phone is slower than the browser: wait while a lot is still on its way
+                    while len(st.up) > 4 * 1024 * 1024 and not st.down_end:
+                        TUN_LOCK.wait(1)
+        except OSError:
+            pass
+        _tun_close(st)
+
+    if first:
+        with TUN_LOCK:
+            st.up.extend(first)
+            TUN_LOCK.notify_all()
+    threading.Thread(target=upward, daemon=True).start()
+    try:
+        while True:
+            with TUN_LOCK:
+                while not st.down and not st.down_end:
+                    if time.time() - st.at > TUN_IDLE:
+                        st.down_end = True
+                        break
+                    TUN_LOCK.wait(5)
+                data, st.down = bytes(st.down), bytearray()
+                end = st.down_end
+            if data:
+                c.sendall(data)
+            if end and not data:
+                break
+    except OSError:
+        pass
+    finally:
+        # shut it down, not only close it: the browser must see the end even while the other thread still waits on its reads
+        try:
+            c.shutdown(2)
+        except OSError:
+            pass
+        _tun_close(st)
+        with TUN_LOCK:
+            st.down_end = True
+            if st.up_end_sent or not st.up:
+                TUN.pop(st.sid, None)
+            TUN_LOCK.notify_all()
+
+
+def _pipe_direct(c, s):
+    def one_way(a, b):
+        try:
+            while True:
+                x = a.recv(65536)
+                if not x:
+                    break
+                b.sendall(x)
+        except OSError:
+            pass
+        for z in (a, b):
+            try:
+                z.shutdown(2)
+            except OSError:
+                pass
+    t = threading.Thread(target=one_way, args=(s, c), daemon=True)
+    t.start()
+    one_way(c, s)
+    t.join(5)
+
+
+def _proxy_conn(c):
+    import socket
+    try:
+        c.settimeout(60)
+        buf = b""
+        while b"\r\n\r\n" not in buf and len(buf) < 65536:
+            b = c.recv(8192)
+            if not b:
+                return
+            buf += b
+        head, _, rest = buf.partition(b"\r\n\r\n")
+        lines = head.decode("latin-1").split("\r\n")
+        parts = lines[0].split(" ")
+        if len(parts) < 3:
+            return
+        method, target, ver = parts[0], parts[1], parts[2]
+        if method == "CONNECT":
+            host, _, p = target.rpartition(":")
+            port, first = int(p or 443), rest
+        else:
+            u = urlparse(target)
+            if u.scheme != "http" or not u.hostname:
+                c.sendall(b"HTTP/1.1 400 Bad Request\r\nContent-Length: 0\r\n\r\n")
+                return
+            host, port = u.hostname, u.port or 80
+            path = (u.path or "/") + ("?" + u.query if u.query else "")
+            keep = [l for l in lines[1:] if not l.lower().startswith(("proxy-connection:", "proxy-authorization:"))]
+            first = ("%s %s %s\r\n" % (method, path, ver) + "\r\n".join(keep) + "\r\n\r\n").encode("latin-1") + rest
+        host = host.strip("[]")
+        c.settimeout(None)
+        if port not in TUN_PORTS and not _local_host(host):
+            c.sendall(b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\n\r\n")
+            return
+        if _local_host(host) or not _tun_allowed() or _reaches(host, port):
+            try:
+                s = socket.create_connection((host, port), timeout=15)
+            except OSError:
+                c.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Length: 0\r\n\r\n")
+                return
+            if method == "CONNECT":
+                c.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+            if first:
+                s.sendall(first)
+            return _pipe_direct(c, s)
+        try:
+            st = _tun_open(host, port)
+        except OSError as e:
+            msg = ("This sandbox cannot reach %s, and the phone could not open it for it: %s" % (host, e)).encode()
+            c.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nContent-Length: %d\r\n\r\n" % len(msg) + msg)
+            return
+        if method == "CONNECT":
+            c.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
+        _pipe_phone(c, st, first)
+    except Exception as e:
+        sys.stderr.write("aura: proxy: %s\n" % e)
+    finally:
+        try:
+            c.close()
+        except OSError:
+            pass
+
+
+def _proxy_start():
+    """the browser's proxy on this machine only (127.0.0.1); its port, or 0 when it could not start"""
+    import socket
+    if PROXY_PORT[0]:
+        return PROXY_PORT[0]
+    try:
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(128)
+    except OSError as e:
+        sys.stderr.write("aura: the browser's proxy did not start: %s\n" % e)
+        return 0
+
+    def serve():
+        while True:
+            try:
+                c, _ = srv.accept()
+            except OSError:
+                continue
+            threading.Thread(target=_proxy_conn, args=(c,), daemon=True).start()
+    threading.Thread(target=serve, daemon=True).start()
+    PROXY_PORT[0] = srv.getsockname()[1]
+    return PROXY_PORT[0]
+
+
+def _tun_pull(wait):
+    """what the phone should do now: streams to open, bytes to send, sides that closed; waits up to wait seconds for something"""
+    wait = max(0.0, min(float(wait), 25.0))
+    with TUN_LOCK:
+        TUN_PHONE[0] = time.time()
+        end = time.time() + wait
+
+        def ready():
+            return TUN_NEW or any(st.up or (st.up_end and not st.up_end_sent) for st in TUN.values() if st.opened is True)
+        while not ready() and time.time() < end:
+            TUN_LOCK.wait(max(0.05, end - time.time()))
+        opens = [{"sid": s, "host": TUN[s].host, "port": TUN[s].port} for s in TUN_NEW if s in TUN]
+        del TUN_NEW[:]
+        data, closes, size = [], [], 0
+        for st in list(TUN.values()):
+            if st.opened is not True:
+                continue
+            if st.up and size < TUN_PULL_MAX:
+                n = min(len(st.up), TUN_PULL_MAX - size)
+                data.append({"sid": st.sid, "b": base64.b64encode(bytes(st.up[:n])).decode()})
+                del st.up[:n]
+                size += n
+            if st.up_end and not st.up and not st.up_end_sent:
+                st.up_end_sent = True
+                closes.append(st.sid)
+                if st.down_end:
+                    TUN.pop(st.sid, None)
+            if time.time() - st.at > TUN_IDLE * 2:
+                TUN.pop(st.sid, None)
+        TUN_LOCK.notify_all()
+        return {"opens": opens, "data": data, "closes": closes, "active": bool(TUN) or _tun_wanted()}
+
+
+def _tun_push(d):
+    """what the phone did: streams it opened (or why not), bytes from the sites, sites that closed"""
+    with TUN_LOCK:
+        for s in d.get("opened") or []:
+            st = TUN.get(str(s))
+            if st is not None:
+                st.opened, st.at = True, time.time()
+        for f in d.get("failed") or []:
+            st = TUN.get(str((f or {}).get("sid")))
+            if st is not None:
+                st.opened = str((f or {}).get("error") or "the phone could not open it")[:300]
+        for x in d.get("data") or []:
+            st = TUN.get(str((x or {}).get("sid")))
+            if st is not None:
+                try:
+                    st.down.extend(base64.b64decode(str(x.get("b") or "")))
+                except Exception:
+                    st.down_end = True
+                st.at = time.time()
+        for s in d.get("closes") or []:
+            st = TUN.get(str(s))
+            if st is not None:
+                st.down_end = True
+                if st.up_end_sent:
+                    TUN.pop(st.sid, None)
+        TUN_LOCK.notify_all()
+    return {"ok": True}
 
 
 def _llm_answer(data):
@@ -6006,6 +6480,9 @@ class H(BaseHTTPRequestHandler):
                     return self._send(200, f.read(), "application/octet-stream")
             if u.path == "/mcp/tools":
                 return self._send(200, MCP.tools())
+            if u.path == "/tunnel/pull":
+                # the phone carries the browser's traffic to sites this machine cannot reach
+                return self._send(200, _tun_pull((q.get("wait") or ["20"])[0]))
             if u.path == "/agent/llm_req":
                 with AGENTS_LOCK:
                     t = AGENTS.get((q.get("task") or [""])[0])
@@ -6022,7 +6499,8 @@ class H(BaseHTTPRequestHandler):
                     if t is None:
                         return self._send(404, {"error": "unknown task (the server may have restarted)"})
                     return self._send(200, {"events": t["events"][after:], "done": t["done"], "next": len(t["events"]),
-                                            "live": t.get("live") or "", "asks": [] if t["done"] else _asks(t), "phone": _needs_phone(t), "unread": [x.get("text", "") if isinstance(x, dict) else x for x in (t.get("inbox") or [])] if t["done"] else []})
+                                            "live": t.get("live") or "", "asks": [] if t["done"] else _asks(t), "phone": _needs_phone(t),
+                                            "tunnel": bool(not t["done"] and t.get("relay") and (_tun_wanted() or TUN_NEW)), "unread": [x.get("text", "") if isinstance(x, dict) else x for x in (t.get("inbox") or [])] if t["done"] else []})
             if u.path == "/agent/screen":
                 # the live view: the browser's page now, and whether the user has it
                 with AGENTS_LOCK:
@@ -6137,6 +6615,8 @@ class H(BaseHTTPRequestHandler):
             data = json.loads(body or b"{}")
             if u.path == "/agent/start":
                 return self._send(200, {"task": _agent_start(data)})
+            if u.path == "/tunnel/push":
+                return self._send(200, _tun_push(data))
             if u.path == "/agent/llm_answer":
                 return self._send(200, {"ok": _llm_answer(data)})
             if u.path == "/agent/handoff":

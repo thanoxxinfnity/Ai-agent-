@@ -88,7 +88,7 @@ fun PillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
             .clickable(enabled = enabled && !loading, onClick = onClick).padding(horizontal = 20.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
-        if (loading) CircularProgressIndicator(Modifier.size(16.dp), color = fg, strokeWidth = 2.dp).also { Spacer(Modifier.width(8.dp)) }
+        if (loading) PixelTiger(height = 16.dp).also { Spacer(Modifier.width(8.dp)) }
         if (icon != null) { AIcon(icon, tint = fg, size = 18.dp); Spacer(Modifier.width(8.dp)) }
         Text(text, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
     }
@@ -375,7 +375,7 @@ fun DeviceCard(vm: MainVM, d: com.aura.agent.net.GhOAuth.Device) {
         GithubButtonLabel(stringResource(R.string.device_copy_open)) { clip.setText(androidx.compose.ui.text.AnnotatedString(d.userCode)); runCatching { uri.openUri(d.uri) } }
         Spacer(Modifier.height(14.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
-            CircularProgressIndicator(Modifier.size(14.dp), color = A.accent, strokeWidth = 2.dp)
+            PixelTiger(height = 14.dp)
             Spacer(Modifier.width(8.dp))
             Text(stringResource(R.string.device_waiting), color = A.dim, fontSize = 13.sp)
         }

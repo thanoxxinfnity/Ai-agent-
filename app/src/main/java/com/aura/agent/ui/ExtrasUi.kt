@@ -100,7 +100,7 @@ fun FreeProvidersSection(vm: MainVM) {
                 Text(e.name, color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                 Text(if (busy == e.id) "Connecting..." else if (on) "Connected - ${FreeCatalog.connected(e, providers)?.models?.size ?: 0} models" else e.blurb, color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
             }
-            if (busy == e.id) CircularProgressIndicator(Modifier.size(22.dp).padding(end = 6.dp), color = A.accent, strokeWidth = 2.dp)
+            if (busy == e.id) PixelTiger(Modifier.padding(end = 6.dp), height = 22.dp)
             else AuraSwitch(on, "free-${e.id}") { want ->
                 msg = ""
                 if (!want) vm.disconnectFree(e.id) else {
@@ -190,7 +190,7 @@ fun McpScreen(vm: MainVM) {
                             }
                         }
                     }
-                    if (st is McpStatus.Connecting) CircularProgressIndicator(Modifier.size(22.dp).padding(end = 6.dp), color = A.accent, strokeWidth = 2.dp)
+                    if (st is McpStatus.Connecting) PixelTiger(Modifier.padding(end = 6.dp), height = 22.dp)
                     else AuraSwitch(s.enabled && st !is McpStatus.Failed, "mcp-switch") { want ->
                         if (want) scope.launch { vm.connectMcp(s) } else vm.disconnectMcp(s.id)
                     }
@@ -709,7 +709,7 @@ fun FolderBrowserScreen(vm: MainVM) {
         if (error.isNotBlank()) Text(error, color = A.danger, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp).testTag("browse-error"))
         val list = entries
         when {
-            list == null -> Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(color = A.accent, strokeWidth = 2.dp) }
+            list == null -> Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { PixelTiger(height = 36.dp) }
             list.isEmpty() && error.isBlank() -> Text("This folder is empty.", color = A.dim, fontSize = 15.sp, modifier = Modifier.padding(24.dp).testTag("browse-empty"))
             else -> LazyColumn(Modifier.weight(1f).testTag("browse-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
                 items(list, key = { (if (it.isDir) "d/" else "f/") + it.name }) { e ->

@@ -330,6 +330,7 @@ class SandboxWindow(private val app: App) {
                 "error" -> failedText = s("d")
             }
         }
+        if (p.tunnel && !p.done) tunnel(chatId)
         if (p.asks.isNotEmpty() && !p.done) relay(chatId, id, p.asks)
         else if (p.phone == true && !p.done) follow(chatId)   // its model is reached only through this phone: be ready for the next call
         val live = LiveStatus.fromServer(p.live).ifBlank { WORKING }
@@ -467,6 +468,18 @@ class SandboxWindow(private val app: App) {
             catch (e: kotlinx.coroutines.CancellationException) { throw e }
             catch (_: Exception) { kotlinx.coroutines.delay(3000L * (i + 1)) }
         }
+    }
+
+    /** per sandbox: the phone carrying its browser's traffic to sites the sandbox cannot reach */
+    private val tunnels = ConcurrentHashMap<String, kotlinx.coroutines.Job>()
+
+    private fun tunnel(chatId: String) {
+        val key = sandboxOf(chatId)?.id ?: chatId
+        if (tunnels[key]?.isActive == true) return
+        val c = client(chatId)
+        relayNote.value = "Your sandbox cannot reach some websites, so its browser goes through your phone"
+        tunnels[key] = app.launch { try { com.aura.agent.net.PhoneTunnel(c).run() } finally { tunnels.remove(key) } }
+        follow(chatId)
     }
 
     /** keeps reading this chat's task while it needs the phone, also when another chat (or no chat) is open */
