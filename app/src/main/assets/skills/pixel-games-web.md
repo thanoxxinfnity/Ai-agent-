@@ -19,6 +19,13 @@ ply2d (npm `ply2d`, MIT licence) draws small voxel models as shaded, outlined pi
 - Put every number a designer would tune in one `CONFIG` object at the top.
 - Before you say it works, run the browser test in section 8.
 
+## 1b. Where to make it: sandbox or phone
+
+- **A sandbox is set:** write the game there, serve it and run the browser test (section 8), fix what fails, then hand it over.
+- **No sandbox (only the phone):** make the game on the phone. Write the whole `index.html` in one go and give it with `send_file` (name `index.html`, the HTML as `content`): the user taps Preview and plays it inside the app. You cannot run the browser test here, so read your code once more for typos, missing imports and wrong names before you send it, and ask the user what they see.
+- **As an app (APK), with or without a sandbox:** call `make_game_apk` with the game's name and the HTML (`content`, a phone folder file, or `cloud_path` on the sandbox). It runs on the phone, takes a few seconds and needs no build tools. The APK opens the game full screen and works offline: `ply2d@0.1.1` from the CDN is swapped for a copy inside the app. The user taps Download, then opens the file to install it. Keep the `package_id` it reports and pass it again for the next version, so it installs over the old one.
+- The app holds only the one HTML file: make every picture and sound in code, as this skill does anyway.
+
 ## 2. Models (voxels)
 
 Axes: x = right, y = back (y = 0 is the FRONT, where the face goes), z = up. Coordinates in `fillBox` are inclusive.

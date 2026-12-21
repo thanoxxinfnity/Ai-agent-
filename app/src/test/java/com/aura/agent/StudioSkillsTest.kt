@@ -36,7 +36,7 @@ class StudioSkillsTest {
     @Test fun the_pixel_game_skills_carry_the_tested_code_and_traps() {
         val web = StudioSkills.GENERAL.single { it.name == "pixel-games-web" }.instructions
         for (must in listOf("ply2d@0.1.1", "type=\"importmap\"", "createVolume(", ".mirrorX()", "createScene(", "createLoop(", "resolveOverlaps2D(",
-                "createFxBuffer(", "splatFxDiscZ(", "compositeFxZ(", "shadows: false", "scene.stage.buf32", "setPointerCapture", "AudioContext", "localStorage", "npm pack ply2d@0.1.1"))
+                "createFxBuffer(", "splatFxDiscZ(", "compositeFxZ(", "shadows: false", "scene.stage.buf32", "setPointerCapture", "AudioContext", "localStorage", "npm pack ply2d@0.1.1", "make_game_apk", "No sandbox", "send_file"))
             assertTrue("pixel-games-web has $must", must in web)
         val godot = StudioSkills.ALL.single { it.name == "godot-pixel-25d" }.instructions
         for (must in listOf("class_name VoxelArt", "class_name StackSprite", "func mirror_x()", "ImageTexture.create_from_image", "y_sort_enabled = true",
@@ -45,7 +45,10 @@ class StudioSkillsTest {
         // the tested GDScript uses tabs, never spaces, for indents
         val code = Regex("```gdscript\\n([\\s\\S]*?)```").findAll(godot).joinToString("\n") { it.groupValues[1] }
         assertTrue(code.lines().none { it.startsWith(" ") })
-        assertTrue(StudioSkills.GENERAL.all { it.instructions.length < 30_000 })
+        val video = StudioSkills.GENERAL.single { it.name == "create-pixel-art-video" }.instructions
+        for (must in listOf(".mp4", "ffmpeg-static@5.2.0", "ply2d@0.1.1", "flags=neighbor", "libx264", "yuv420p", "+faststart", "VIDEO OK", "send_file", "cloud_path", "soundtrack"))
+            assertTrue("create-pixel-art-video has $must", must in video)
+                assertTrue(StudioSkills.GENERAL.all { it.instructions.length < 30_000 })
     }
 
     @Test fun the_skills_carry_what_was_learned_on_a_real_studio() {

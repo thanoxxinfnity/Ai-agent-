@@ -18,6 +18,7 @@ object StudioSkills {
         Meta("blender-models", "Make 3D models with Blender's Python on the 3D studio: shapes, materials, animation, low-poly for games, preview images, .glb export, and the editor's tools (UV unwrap, baking, geometry nodes, 3D text, curves, shape keys, physics). Load it before any Blender work."),
         Meta("godot-ads", "Add ads (AdMob banner, interstitial, rewarded) to a Godot Android game: what it needs, test ads first, and the rules that keep the user's ad account safe."),
         Meta("godot-pixel-25d", "Make a 2.5D pixel-art Godot game where characters look like little 3D models seen from above (sprite stacking): voxel models made in GDScript, outlines, cel shading, shadows, sway and bounce. Load it with godot-games."),
+        Meta("create-pixel-art-video", "Create a pixel-art video (Reels, Shorts, a story, an intro) with voxel characters, effects, camera moves, a title and a soundtrack made in code, rendered on the sandbox with ply2d and ffmpeg, and always given to the user as an .mp4.", needsStudio = false),
         Meta("pixel-games-web", "Make a 2.5D pixel-art browser game in one HTML file with the ply2d library: voxel characters made in code, top-down camera, effects, phone touch controls, sound, and a browser test.", needsStudio = false),
     )
 

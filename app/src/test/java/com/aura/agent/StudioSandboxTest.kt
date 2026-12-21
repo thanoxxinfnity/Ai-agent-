@@ -168,7 +168,7 @@ class StudioSandboxAppTest {
             assertEquals("https://studio.example.com", st["base"]!!.jsonPrimitive.content)
             assertFalse(st["same"]!!.jsonPrimitive.boolean)
             // the tools still go along: the model needs them, and the phone runs one only when the sandbox cannot reach the studio
-            assertEquals(listOf("studio_blender", "studio_godot", "studio_shell", "studio_send_file"),
+            assertEquals(listOf("studio_blender", "studio_godot", "studio_shell", "studio_send_file", "make_game_apk"),
                 body["phone_tools"]!!.jsonArray.map { it.jsonObject["function"]!!.jsonObject["name"]!!.jsonPrimitive.content })
         } finally {
             s.shutdown(); app.extras.setStudio("", "", ""); app.extras.setWindowMode(true)

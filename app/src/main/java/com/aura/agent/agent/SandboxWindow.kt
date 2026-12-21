@@ -195,7 +195,9 @@ class SandboxWindow(private val app: App) {
                 }
                 try { app.mcp.ensureConnected(waitMs = 4000) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
             }
-            (app.studio.defs() + (if (mcp.isNotEmpty()) app.mcp.sandboxDefs() else emptyList())).takeIf { it.isNotEmpty() }?.let { put("phone_tools", StudioHub.forWindow(it)) }
+            // make_game_apk always goes with the task: the phone packs a game the sandbox wrote into an installable app
+            (app.studio.defs() + (if (mcp.isNotEmpty()) app.mcp.sandboxDefs() else emptyList()) + LocalTools.defs.filter { it.name in PHONE_PACKS })
+                .let { put("phone_tools", StudioHub.forWindow(it)) }
             app.extras.activeImage()?.let { ep ->
                 putJsonObject("image") { put("name", ep.name); put("base", ep.baseUrl); put("key", ep.key); put("model", ep.model) }
             }
@@ -450,10 +452,27 @@ class SandboxWindow(private val app: App) {
         }
     }
 
+    /** phone tools a sandbox task may always ask for */
+    private val PHONE_PACKS = setOf("make_game_apk")
+
     /** a tool the sandbox task asked this phone to run (a 3D studio or MCP server it cannot reach); a file goes on that step's card */
     private suspend fun toolFor(chatId: String, c: CloudClient, task: String, a: RelayAsk) {
         val files = ArrayList<com.aura.agent.data.Attachment>()
         val (text, err) = when {
+            a.name in PHONE_PACKS -> {
+                // the game file is read from this task's sandbox by the phone, then packed here
+                var args = a.args ?: JsonObject(emptyMap())
+                val path = (args["cloud_path"] as? JsonPrimitive)?.contentOrNull
+                val read = if (path != null && args["content"] == null) runCatching { String(c.download(path), Charsets.UTF_8) } else null
+                if (read?.isFailure == true) ("ERROR: the phone could not read $path from the sandbox: ${read.exceptionOrNull()?.message}" to true)
+                else {
+                    read?.getOrNull()?.let { html -> args = JsonObject(args - "cloud_path" + ("content" to JsonPrimitive(html))) }
+                    val ctx = ToolCtx(app, chatId, "window", app.newCloudSession(), java.io.File(app.filesDir, "generated"))
+                    val out = LocalTools.run(ctx, a.name, args)
+                    files += ctx.produced
+                    out to out.startsWith("ERROR")
+                }
+            }
             a.name in StudioHub.NAMES -> app.studio.run(a.name, a.args ?: JsonObject(emptyMap())) { files += it }
             app.mcp.owns(a.name) -> app.mcp.runFor(a.name, a.args ?: JsonObject(emptyMap()))
             else -> "ERROR: this app cannot run ${a.name}" to true

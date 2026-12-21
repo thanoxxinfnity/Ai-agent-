@@ -51,8 +51,18 @@ android {
     }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
+    // the game player template (module gameplayer) travels inside Aura as assets/gameplayer/template.apk (GameApk.kt)
+    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/gameplayer-assets"))
     testOptions { unitTests { isIncludeAndroidResources = true; isReturnDefaultValues = true; all { it.setForkEvery(1); it.jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED") } } }
 }
+
+val copyGamePlayer = tasks.register<Copy>("copyGamePlayer") {
+    dependsOn(":gameplayer:assembleRelease")
+    from(project(":gameplayer").layout.buildDirectory.file("outputs/apk/release/gameplayer-release-unsigned.apk"))
+    into(layout.buildDirectory.dir("generated/gameplayer-assets/gameplayer"))
+    rename { "template.apk" }
+}
+tasks.matching { it.name.contains("Assets") || it.name.startsWith("lint") }.configureEach { dependsOn(copyGamePlayer) }
 
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.06.00")
@@ -77,6 +87,7 @@ dependencies {
     implementation("org.jetbrains.kotlinx:kotlinx-serialization-json:1.6.3")
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1")
     implementation("androidx.security:security-crypto:1.1.0-alpha06")
+    implementation("com.android.tools.build:apksig:8.5.2")
 
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.robolectric:robolectric:4.13")

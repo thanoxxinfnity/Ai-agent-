@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "Aura"
-include(":app")
+include(":app", ":gameplayer")

@@ -117,7 +117,7 @@ class SandboxMcpAppTest {
             assertEquals("Bearer T-12345", m["headers"]!!.jsonObject["Authorization"]!!.jsonPrimitive.content)
             // their tools as this phone knows them, for the ones the sandbox cannot reach
             val phone = body["phone_tools"]!!.jsonArray.map { it.jsonObject["function"]!!.jsonObject["name"]!!.jsonPrimitive.content }
-            assertEquals(listOf("mcp__docs_hub__echo", "mcp__docs_hub__add", "mcp__docs_hub__boom"), phone)
+            assertEquals(listOf("mcp__docs_hub__echo", "mcp__docs_hub__add", "mcp__docs_hub__boom", "make_game_apk"), phone)
             val img = body["image"]!!.jsonObject
             assertEquals("https://img.example.com/v1", img["base"]!!.jsonPrimitive.content); assertEquals("img-key-12345", img["key"]!!.jsonPrimitive.content)
             assertEquals("img-1", img["model"]!!.jsonPrimitive.content)

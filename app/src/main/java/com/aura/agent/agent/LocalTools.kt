@@ -46,6 +46,23 @@ object LocalTools {
             ToolDef("clipboard_copy", "Put text on the phone's clipboard so the user can paste it anywhere (a command, an address, a reply). Tell them it is copied.", schema(listOf("text"), "text" to prop("string", "The text to copy"))),
             "Copying to the clipboard", readOnly = false,
         ) { ctx, a -> copy(ctx.app, a.s("text").orEmpty()) },
+        Tool(
+            ToolDef(
+                "make_game_apk",
+                "Turn a one-file HTML game (or any one-page web app) into an Android app, right here on the phone: no sandbox, no build tools. " +
+                    "The APK opens the page full screen and works offline (ply2d@0.1.1 from the CDN is swapped for a copy inside the app). " +
+                    "It appears in the chat as a file the user downloads and opens to install. Give the HTML as content, or read it from a phone folder or the sandbox. " +
+                    "Building the same game again with the same package_id installs over the old version.",
+                schema(listOf("name"),
+                    "name" to prop("string", "The app's name under its icon, up to 30 characters, e.g. Ember Run"),
+                    "content" to prop("string", "The whole HTML file"),
+                    "folder" to prop("string", "A connected phone folder to read the HTML from"),
+                    "folder_path" to prop("string", "Path of the HTML file inside that phone folder"),
+                    "cloud_path" to prop("string", "Absolute path of the HTML file on the sandbox"),
+                    "package_id" to prop("string", "Optional Android package such as com.aura.game.emberrun; reuse the one from the last build to update the same app")),
+            ),
+            "Packing the game into an app", readOnly = false,
+        ) { ctx, a -> gameApk(ctx, a) },
     )
 
     val NAMES: Set<String> = all.map { it.name }.toSet()
@@ -118,6 +135,39 @@ object LocalTools {
         out += "Local time: " + java.text.SimpleDateFormat("EEEE d MMMM yyyy, HH:mm", java.util.Locale.ENGLISH).format(java.util.Date()) + " (${tz.id})"
         out += "Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}), ${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL}"
         return out.joinToString("\n")
+    }
+
+    private suspend fun gameApk(ctx: ToolCtx, a: JsonObject): String {
+        val name = a.s("name")?.let(GameApk::cleanTitle).orEmpty()
+        if (name.isEmpty()) return "ERROR: give the app a name (the title under its icon)."
+        val bytes: ByteArray = try {
+            when {
+                a.s("content") != null -> a.s("content")!!.toByteArray()
+                a.s("folder_path") != null -> {
+                    val (f, fs) = ToolsFolders.resolve(ctx, a.s("folder")) ?: return "ERROR: pass folder with the name of a connected phone folder (folder_list shows them)."
+                    fs.read(a.s("folder_path")!!, GameApk.MAX_HTML + 1) ?: return "ERROR: ${a.s("folder_path")} does not exist in ${f.name}."
+                }
+                a.s("cloud_path") != null -> ctx.cloud.client().download(a.s("cloud_path")!!)
+                else -> return "ERROR: give the HTML as content, or folder + folder_path, or cloud_path."
+            }
+        } catch (e: java.io.IOException) { return "ERROR: could not read the game: ${e.message}" }
+        if (bytes.size > GameApk.MAX_HTML) return "ERROR: the HTML is over 8 MB. Keep the game in one small file; make images and sounds in code."
+        ctx.onStatus("Packing $name into an app")
+        val r = try {
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                GameApk.pack(ctx.app, String(bytes, Charsets.UTF_8), name, a.s("package_id"), java.io.File(ctx.app.filesDir, "generated"))
+            }
+        } catch (e: IllegalArgumentException) { return "ERROR: ${e.message}"
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            return "ERROR: could not make the app: ${e.message ?: e.javaClass.simpleName}"
+        }
+        ctx.produced += com.aura.agent.data.Attachment(r.file.name, "application/vnd.android.package-archive", r.file.length(), r.file.absolutePath, "file")
+        return "Made ${r.file.name} (${com.aura.agent.data.Attachments.human(r.file.length())}): app name \"${r.title}\", package ${r.packageId}, version ${r.versionCode}. " +
+            (if (r.offlineLibrary) "ply2d now loads from inside the app, so it works offline. " else "") +
+            "It is in the chat: the user taps Download, then opens the file (from the download notification or the Files app) to install it; " +
+            "the first time, Android asks them to allow installs from that app. To update it later, build again with package_id ${r.packageId}: " +
+            "it installs over this one because it is signed with this phone's own key."
     }
 
     private fun copy(ctx: Context, text: String): String {
