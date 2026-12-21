@@ -80,7 +80,7 @@ class App : Application() {
         tasks = com.aura.agent.data.ChatTasks(java.io.File(filesDir, "tasks"))
         com.aura.agent.agent.SlashCommands.custom = { extras.myCommands.value }
         // the Blender and Godot skills are offered only while a 3D studio is set in Settings
-        store.extraSkills = { if (extras.studio() != null) com.aura.agent.data.StudioSkills.ALL else emptyList() }
+        store.extraSkills = { (if (extras.studio() != null) com.aura.agent.data.StudioSkills.ALL else emptyList()) + com.aura.agent.data.StudioSkills.GENERAL }
         mcp = com.aura.agent.agent.McpHub(extras)
         supabase = Supabase(store)
         com.aura.agent.net.Llm.onWireLearned = { id, wire -> store.setWire(id, wire) }

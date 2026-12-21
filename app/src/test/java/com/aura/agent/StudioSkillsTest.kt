@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
 class StudioSkillsTest {
-    private val names = listOf("godot-games", "godot-editor", "blender-models", "godot-ads")
+    private val names = listOf("godot-games", "godot-editor", "blender-models", "godot-ads", "godot-pixel-25d")
 
     @Test fun the_studio_skills_show_only_while_a_studio_is_set() {
         val app = ApplicationProvider.getApplicationContext<App>()
@@ -29,6 +29,23 @@ class StudioSkillsTest {
         assertTrue(text.take(200), text.startsWith("# Making games with Godot 4"))
         app.extras.setStudio("", "", "")
         assertTrue(app.store.allSkills().none { it.name in names })
+        // the browser game skill needs no studio: always offered
+        assertTrue(app.store.enabledSkills().any { it.name == "pixel-games-web" && it.builtin })
+    }
+
+    @Test fun the_pixel_game_skills_carry_the_tested_code_and_traps() {
+        val web = StudioSkills.GENERAL.single { it.name == "pixel-games-web" }.instructions
+        for (must in listOf("ply2d@0.1.1", "type=\"importmap\"", "createVolume(", ".mirrorX()", "createScene(", "createLoop(", "resolveOverlaps2D(",
+                "createFxBuffer(", "splatFxDiscZ(", "compositeFxZ(", "shadows: false", "scene.stage.buf32", "setPointerCapture", "AudioContext", "localStorage", "npm pack ply2d@0.1.1"))
+            assertTrue("pixel-games-web has $must", must in web)
+        val godot = StudioSkills.ALL.single { it.name == "godot-pixel-25d" }.instructions
+        for (must in listOf("class_name VoxelArt", "class_name StackSprite", "func mirror_x()", "ImageTexture.create_from_image", "y_sort_enabled = true",
+                "const AROUND: Array[Vector2]", "STACK OK", "--import", "skill godot-games", "default_texture_filter=0"))
+            assertTrue("godot-pixel-25d has $must", must in godot)
+        // the tested GDScript uses tabs, never spaces, for indents
+        val code = Regex("```gdscript\\n([\\s\\S]*?)```").findAll(godot).joinToString("\n") { it.groupValues[1] }
+        assertTrue(code.lines().none { it.startsWith(" ") })
+        assertTrue(StudioSkills.GENERAL.all { it.instructions.length < 30_000 })
     }
 
     @Test fun the_skills_carry_what_was_learned_on_a_real_studio() {
