@@ -46,7 +46,7 @@ class StudioSkillsTest {
         val code = Regex("```gdscript\\n([\\s\\S]*?)```").findAll(godot).joinToString("\n") { it.groupValues[1] }
         assertTrue(code.lines().none { it.startsWith(" ") })
         val video = StudioSkills.GENERAL.single { it.name == "create-pixel-art-video" }.instructions
-        for (must in listOf(".mp4", "ffmpeg-static@5.2.0", "ply2d@0.1.1", "flags=neighbor", "libx264", "yuv420p", "+faststart", "VIDEO OK", "send_file", "cloud_path", "soundtrack"))
+        for (must in listOf(".mp4", "ffmpeg-static@5.2.0", "ply2d@0.1.1", "flags=neighbor", "libx264", "yuv420p", "+faststart", "VIDEO OK", "send_file", "cloud_path", "soundtrack", "ease.outBack", "spring(", "Hit-stop", "sliceSpread", "POSE.crouch", "arc(", "make an original one"))
             assertTrue("create-pixel-art-video has $must", must in video)
         val reach = StudioSkills.GENERAL.single { it.name == "agent-reach" }.instructions
         for (must in listOf("releases/latest/download/agent-reach.zip", "never `pip install agent-reach`", "agent-reach setup", "agent-reach channels", "agent-reach read <url>",

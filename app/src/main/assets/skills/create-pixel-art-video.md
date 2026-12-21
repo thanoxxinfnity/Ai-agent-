@@ -8,7 +8,7 @@ Makes short videos that look like a living pixel-art world: little voxel charact
 
 - It needs a sandbox (Node 18+). Work in a new folder: `mkdir -p ~/pixel-video && cd ~/pixel-video && npm init -y && npm i ply2d@0.1.1 ffmpeg-static@5.2.0`. `ffmpeg-static` brings its own ffmpeg; if `ffmpeg` is already installed you can use that instead.
 - No sandbox: say that videos need one (Settings > Sandbox), and offer a playable animation as one HTML page instead (skill pixel-games-web).
-- Do not copy real films, anime, games or their characters, names or music. Invent your own.
+- Do not copy real films, anime, games or their characters, names, signature looks, powers or music. If the user asks for a known character, say in one line that you will make an original one instead, then design your own: its own name, hair, clothes, colours and power. Never re-create a famous outfit, symbol or move with the name changed.
 
 ## 2. Plan the video first
 
@@ -29,6 +29,60 @@ Write a short shot list before any code, and say it to the user in a few lines:
 - `grade()` colours the finished frame (purple top, orange bottom, vignette, flash, fade in and out) and draws the title with a tiny 3x5 pixel font.
 - Frames are the bytes of `scene.stage.buf32` (RGBA), written to ffmpeg's stdin as raw video and upscaled with `flags=neighbor` so pixels stay sharp.
 - The soundtrack is a WAV written in code (sine drones, noise whooshes, square-wave chimes at the cue times) and muxed in by ffmpeg.
+
+## 3b. Motion that feels alive (use these in every video)
+
+Stiff motion = things moving at constant speed on straight lines and stopping dead. Fix it with these, all in the toolkit below (tested in a 9 s fight scene: dash, charge, cast, impacts, halo, title):
+- **Easing**: nothing starts or stops instantly. `tween(t, t0, t1, a, b, ease.x)` for every move: `outCubic` for arriving, `inQuad` for falling or a projectile speeding into its target, `inOutSine` for turns and camera moves, `outBack` for a dash or a pop-in that overshoots and settles.
+- **Anticipation**: before a big action, a short opposite move: crouch (a pose model), pull back, a tremble (`swayX = sin(t*60)*0.25`), energy gathering inward on spirals. 0.3 to 0.6 s.
+- **Squash and stretch**: ply2d cannot scale a model at run time. Squash = a second model in a crouched pose (`hero.volume = POSE.crouch`); stretch = `sliceSpread` above 1 (1.3 to 1.5 on release), sprung back to 1.
+- **Hit-stop**: freeze the action 2 to 5 frames on a big hit while the video keeps going (flash and shake still play). Keep a separate sim time that pauses: that is what makes hits feel heavy.
+- **Arcs**: projectiles, jumps and flying things follow curves (`arc(p0, control, p1, u)`), never straight lines. Leave a trail of sparks.
+- **Springs, overlap, follow-through**: `spring()` for anything that reacts: lean into a run (`pitch`), recoil, wobble after a hit (`roll`, low damping), landing bounce (`z`). Parts arrive one after another, not all at once (each orb follows with a different lag; the arm drops a beat after the body).
+- **Weight**: big things move slower, each footstep gives a bump, a dust puff and a low thud; small things are quick and light.
+- **Timing**: hold still moments between actions (0.3 to 1 s) so the eye can read them. Fast action, slow settle.
+- **Camera**: frame each beat with an eased target: wide for the setup, closer during the charge, follow the action, centred on the hero at the end. Shake only on impacts, short and decaying.
+- **Sound on the frame**: push a cue at the exact moment of each step, whoosh, charge, hit and chime.
+- **Size**: characters must read on a phone. For close action use `aw: 160, ah: 90, scale: 8` (1280x720) instead of 256x144.
+
+```js
+// motion toolkit: paste above update()
+const clamp01 = (x) => Math.max(0, Math.min(1, x));
+const lerp = (a, b, u) => a + (b - a) * u;
+const ease = {
+  inOutSine: (u) => 0.5 - 0.5 * Math.cos(Math.PI * u),
+  outCubic: (u) => 1 - Math.pow(1 - u, 3),
+  inQuad: (u) => u * u,
+  inBack: (u) => 2.7 * u * u * u - 1.7 * u * u,
+  outBack: (u) => 1 + 2.7 * Math.pow(u - 1, 3) + 1.7 * Math.pow(u - 1, 2),
+};
+const tween = (t, t0, t1, a, b, fn = ease.inOutSine) => lerp(a, b, fn(clamp01((t - t0) / (t1 - t0))));
+function spring(s, target, dt, stiff = 220, damp = 12) { s.vel += ((target - s.v) * stiff - s.vel * damp) * dt; s.v += s.vel * dt; return s.v; }
+const arc = (p0, c, p1, u) => [0, 1, 2].map((k) => (1 - u) * (1 - u) * p0[k] + 2 * (1 - u) * u * c[k] + u * u * p1[k]);
+
+// pose models: build the same character several times with a pose argument
+const POSE = { idle: makeHero("idle"), crouch: makeHero("crouch"), cast: makeHero("cast") };
+const lean = { v: 0, vel: 0 }, stretch = { v: 1, vel: 0 }, lift = { v: 0, vel: 0 };
+let hitStop = 0;
+
+// inside update(t, dt):
+hero.x = tween(t, 1.2, 1.85, -60, -26, ease.outBack);               // dash that overshoots and settles
+hero.pitch = spring(lean, t > 1.2 && t < 1.85 ? 0.35 : 0, dt, 200, 14); // lean into it
+if (t > 1.9 && t < 2.5) hero.volume = POSE.crouch;                   // anticipation
+if (t >= 2.5 && !update.cast) { update.cast = true; hero.volume = POSE.cast; stretch.v = 1.45; lift.vel = 90; hitStop = 5; }
+hero.sliceSpread = Math.max(1, spring(stretch, 1, dt, 260, 16));
+hero.z = Math.max(0, spring(lift, 0, dt, 180, 11));
+const p = arc(start, [midX, midY - 40, 70], [target.x, target.y, 10], ease.inQuad(u)); // projectile on an arc
+target.roll = spring(target.data.wob, 0, dt, 160, 5);                // wobble after the hit (kick it with wob.vel = 9)
+
+// render loop: video time always moves, sim time pauses in hit-stop
+let simT = 0;
+for (let f = 0; f < FRAMES; f++) {
+  const vt = f / CONFIG.fps;
+  if (hitStop > 0) hitStop--; else { simT += dt; update(simT, dt); }
+  // shake and flash decay here, then render, grade(stage, vt), push the frame
+}
+```
 
 ## 4. The tested script (render.mjs)
 
