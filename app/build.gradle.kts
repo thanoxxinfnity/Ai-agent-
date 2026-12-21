@@ -51,18 +51,25 @@ android {
     }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
-    // the game player template (module gameplayer) travels inside Aura as assets/gameplayer/template.apk (GameApk.kt)
-    sourceSets.getByName("main").assets.srcDir(layout.buildDirectory.dir("generated/gameplayer-assets"))
     testOptions { unitTests { isIncludeAndroidResources = true; isReturnDefaultValues = true; all { it.setForkEvery(1); it.jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED") } } }
 }
 
-val copyGamePlayer = tasks.register<Copy>("copyGamePlayer") {
-    dependsOn(":gameplayer:assembleRelease")
-    from(project(":gameplayer").layout.buildDirectory.file("outputs/apk/release/gameplayer-release-unsigned.apk"))
-    into(layout.buildDirectory.dir("generated/gameplayer-assets/gameplayer"))
-    rename { "template.apk" }
+/** The game player template (module gameplayer) travels inside Aura as assets/gameplayer/template.apk (GameApk.kt). */
+abstract class CopyGamePlayer : DefaultTask() {
+    @get:InputFile abstract val apk: RegularFileProperty
+    @get:OutputDirectory abstract val outputDir: DirectoryProperty
+    @TaskAction fun copy() {
+        val dir = outputDir.get().asFile.resolve("gameplayer").also { it.mkdirs() }
+        apk.get().asFile.copyTo(dir.resolve("template.apk"), overwrite = true)
+    }
 }
-tasks.matching { it.name.contains("Assets") || it.name.startsWith("lint") }.configureEach { dependsOn(copyGamePlayer) }
+val copyGamePlayer = tasks.register<CopyGamePlayer>("copyGamePlayer") {
+    dependsOn(":gameplayer:assembleRelease")
+    apk.set(project(":gameplayer").layout.buildDirectory.file("outputs/apk/release/gameplayer-release-unsigned.apk"))
+}
+androidComponents {
+    onVariants { variant -> variant.sources.assets?.addGeneratedSourceDirectory(copyGamePlayer, CopyGamePlayer::outputDir) }
+}
 
 dependencies {
     val composeBom = platform("androidx.compose:compose-bom:2024.06.00")
