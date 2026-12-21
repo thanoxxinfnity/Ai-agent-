@@ -48,7 +48,11 @@ class StudioSkillsTest {
         val video = StudioSkills.GENERAL.single { it.name == "create-pixel-art-video" }.instructions
         for (must in listOf(".mp4", "ffmpeg-static@5.2.0", "ply2d@0.1.1", "flags=neighbor", "libx264", "yuv420p", "+faststart", "VIDEO OK", "send_file", "cloud_path", "soundtrack"))
             assertTrue("create-pixel-art-video has $must", must in video)
-                assertTrue(StudioSkills.GENERAL.all { it.instructions.length < 30_000 })
+        val reach = StudioSkills.GENERAL.single { it.name == "agent-reach" }.instructions
+        for (must in listOf("releases/latest/download/agent-reach.zip", "never `pip install agent-reach`", "agent-reach setup", "agent-reach channels", "agent-reach read <url>",
+                "NEED_LOGIN", "RATE_LIMITED", "GROQ_API_KEY", "Settings > Environment variables", "Read only"))
+            assertTrue("agent-reach has $must", must in reach)
+        assertTrue(StudioSkills.GENERAL.all { it.instructions.length < 30_000 })
     }
 
     @Test fun the_skills_carry_what_was_learned_on_a_real_studio() {
