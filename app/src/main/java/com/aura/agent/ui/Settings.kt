@@ -130,10 +130,8 @@ internal fun TopBar(title: String, onBack: () -> Unit, trailing: @Composable () 
 fun GithubSignIn(vm: MainVM) {
     val token by vm.store.githubToken.collectAsState()
     val user by vm.store.githubUser.collectAsState()
-    val device by vm.device.collectAsState()
-    val msg by vm.loginMsg.collectAsState()
-    when {
-        token.isNotBlank() -> Row(
+    if (token.isNotBlank()) {
+        Row(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(A.surface).border(1.dp, A.border, RoundedCornerShape(16.dp)).padding(16.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -145,27 +143,31 @@ fun GithubSignIn(vm: MainVM) {
             }
             PillButton(stringResource(R.string.sign_out), { vm.disconnectGithub() }, primary = false, danger = true)
         }
-        device != null -> DeviceCard(vm, device!!)
-        else -> Column {
-            GithubButton(Modifier.testTag("login-button")) { vm.startGithubLogin() }
-            if (msg.isNotBlank()) Text(msg, color = A.danger, fontSize = 13.sp, modifier = Modifier.padding(top = 8.dp))
-            // when the normal sign-in cannot be reached (offline service, paused server) a token made on GitHub does the same job
-            var tokenOpen by remember { mutableStateOf(false) }
-            var tokenText by remember { mutableStateOf("") }
-            var tokenErr by remember { mutableStateOf("") }
-            var tokenBusy by remember { mutableStateOf(false) }
-            val scope = rememberCoroutineScope()
-            Text("Sign in with a token instead", color = A.accent, fontSize = 14.sp,
-                modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable { tokenOpen = !tokenOpen }.padding(vertical = 8.dp).testTag("token-signin-toggle"))
-            if (tokenOpen) Column(Modifier.testTag("token-signin")) {
-                Field("GitHub token", tokenText, { tokenText = it; tokenErr = "" }, placeholder = "ghp_...", secret = true, mono = true, tag = "token-signin-field")
-                Text("GitHub > Settings > Developer settings > Personal access tokens: create one with the repo and workflow scopes and paste it here. It stays encrypted on this phone.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(vertical = 6.dp))
-                PillButton("Sign in", { tokenBusy = true; scope.launch { vm.signInWithToken(tokenText).onFailure { tokenErr = it.message.orEmpty() }; tokenBusy = false } }, enabled = tokenText.isNotBlank(), loading = tokenBusy, modifier = Modifier.testTag("token-signin-go"))
-                if (tokenErr.isNotBlank()) Text(tokenErr, color = A.danger, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp).testTag("token-signin-error"))
-            }
+        return
+    }
+    // Sign in with a token made on GitHub: it talks to GitHub directly, so no other server has to be up for it to work
+    var tokenText by remember { mutableStateOf("") }
+    var tokenErr by remember { mutableStateOf("") }
+    var tokenBusy by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+    val uri = androidx.compose.ui.platform.LocalUriHandler.current
+    Column(Modifier.fillMaxWidth().testTag("token-signin")) {
+        Text("1. Create a token on GitHub", color = A.accent, fontSize = 14.sp,
+            modifier = Modifier.clip(RoundedCornerShape(8.dp)).clickable { runCatching { uri.openUri(TOKEN_URL) } }.padding(vertical = 8.dp).testTag("token-create"))
+        Text("It opens GitHub with the repo and workflow scopes already ticked: set an expiry, tap Generate token and copy it.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 8.dp))
+        Field("2. Paste the token", tokenText, { tokenText = it; tokenErr = "" }, placeholder = "ghp_...", secret = true, mono = true, tag = "token-signin-field")
+        Spacer(Modifier.height(10.dp))
+        GithubButton(Modifier.testTag("login-button")) {
+            if (tokenText.isBlank()) tokenErr = "Paste a token first."
+            else if (!tokenBusy) { tokenBusy = true; scope.launch { vm.signInWithToken(tokenText).onFailure { tokenErr = it.message.orEmpty() }; tokenBusy = false } }
         }
+        if (tokenBusy) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) { PixelTiger(height = 14.dp); Spacer(Modifier.width(8.dp)); Text("Checking with GitHub...", color = A.dim, fontSize = 13.sp) }
+        if (tokenErr.isNotBlank()) Text(tokenErr, color = A.danger, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp).testTag("token-signin-error"))
+        Text("The token stays encrypted on this phone and is sent only to GitHub.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 8.dp))
     }
 }
+
+private const val TOKEN_URL = "https://github.com/settings/tokens/new?scopes=repo,workflow&description=Aura"
 
 @Composable
 fun CodespaceToken(vm: MainVM) {
@@ -361,44 +363,7 @@ fun GithubButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
 }
 
 @Composable
-fun DeviceCard(vm: MainVM, d: com.aura.agent.net.GhOAuth.Device) {
-    val uri = androidx.compose.ui.platform.LocalUriHandler.current
-    val clip = androidx.compose.ui.platform.LocalClipboardManager.current
-    Column(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(A.surface).border(1.dp, A.border, RoundedCornerShape(18.dp)).padding(20.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Text(stringResource(R.string.device_enter_code), color = A.dim, fontSize = 13.sp)
-        Spacer(Modifier.height(8.dp))
-        Text(d.userCode, color = A.text, fontFamily = FontFamily.Monospace, fontSize = 34.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 4.sp)
-        Spacer(Modifier.height(16.dp))
-        GithubButtonLabel(stringResource(R.string.device_copy_open)) { clip.setText(androidx.compose.ui.text.AnnotatedString(d.userCode)); runCatching { uri.openUri(d.uri) } }
-        Spacer(Modifier.height(14.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            PixelTiger(height = 14.dp)
-            Spacer(Modifier.width(8.dp))
-            Text(stringResource(R.string.device_waiting), color = A.dim, fontSize = 13.sp)
-        }
-        Spacer(Modifier.height(10.dp))
-        Text(stringResource(R.string.cancel), color = A.dim, fontSize = 14.sp, modifier = Modifier.clip(CircleShape).clickable { vm.cancelGithubLogin() }.padding(horizontal = 14.dp, vertical = 8.dp))
-    }
-}
-
-@Composable
-private fun GithubButtonLabel(label: String, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().clip(CircleShape).background(A.text).clickable(onClick = onClick).padding(horizontal = 22.dp, vertical = 14.dp),
-        horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AIcon(R.drawable.ic_github, tint = A.bg, size = 20.dp)
-        Spacer(Modifier.width(10.dp))
-        Text(label, color = A.bg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
 fun LoginGate(vm: MainVM, onSkip: () -> Unit) {
-    val device by vm.device.collectAsState()
     Column(Modifier.fillMaxSize().background(A.bg).statusBarsPadding().navigationBarsPadding().testTag("login-screen")) {
         // the top part scrolls, so a small phone can read the whole privacy text
         Column(
@@ -416,12 +381,11 @@ fun LoginGate(vm: MainVM, onSkip: () -> Unit) {
             )
             Spacer(Modifier.height(22.dp))
             PrivacyBox(compact = false)
-            if (device != null) { Spacer(Modifier.height(20.dp)); DeviceCard(vm, device!!) }
             Spacer(Modifier.height(20.dp))
         }
         // the sign-in button and "Skip for now" stay pinned at the bottom: they are never cut off, whatever the screen size
         Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-            if (device == null) GithubSignIn(vm)
+            GithubSignIn(vm)
             Text(
                 stringResource(R.string.skip_for_now), color = A.dim, fontSize = 14.sp,
                 modifier = Modifier.padding(top = 6.dp, bottom = 10.dp).clip(CircleShape).clickable(onClick = onSkip).padding(horizontal = 16.dp, vertical = 10.dp),

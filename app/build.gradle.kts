@@ -15,8 +15,6 @@ android {
         targetSdk = 34
         versionCode = (System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1)
         versionName = "1.0.${System.getenv("GITHUB_RUN_NUMBER") ?: "0"}"
-        buildConfigField("String", "SUPABASE_URL", "\"https://otqllbuiyxspakdfxtlt.supabase.co\"")
-        buildConfigField("String", "SUPABASE_KEY", "\"sb_publishable_gtRFHoKNrG9vFE9_8zFOug__-Fg0Dvj\"")
     }
 
     signingConfigs {

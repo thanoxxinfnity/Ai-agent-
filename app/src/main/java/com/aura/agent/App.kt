@@ -18,7 +18,6 @@ import com.aura.agent.agent.CloudSession
 import com.aura.agent.data.AppDb
 import com.aura.agent.data.Store
 import com.aura.agent.net.Llm
-import com.aura.agent.net.Supabase
 import kotlinx.coroutines.*
 import java.util.concurrent.atomic.AtomicBoolean
 
@@ -48,7 +47,6 @@ class App : Application() {
     val studio: com.aura.agent.agent.StudioHub by lazy { com.aura.agent.agent.StudioHub(this) }
     /** the user's sandboxes when there is more than one: which chat works where, and the question "which sandbox?" */
     val sandboxes: com.aura.agent.agent.SandboxPool by lazy { com.aura.agent.agent.SandboxPool(this) }
-    lateinit var supabase: Supabase
     lateinit var voice: com.aura.agent.agent.Voice
     /** local full-text memory: finds the facts and past sessions that match what the user says now */
     val memoryStore: com.aura.agent.data.MemoryStore by lazy { com.aura.agent.data.MemoryStore(this) }
@@ -82,11 +80,9 @@ class App : Application() {
         // the Blender and Godot skills are offered only while a 3D studio is set in Settings
         store.extraSkills = { (if (extras.studio() != null) com.aura.agent.data.StudioSkills.ALL else emptyList()) + com.aura.agent.data.StudioSkills.GENERAL }
         mcp = com.aura.agent.agent.McpHub(extras)
-        supabase = Supabase(store)
         com.aura.agent.net.Llm.onWireLearned = { id, wire -> store.setWire(id, wire) }
         runner = AgentRunner(this)
         voice = com.aura.agent.agent.VoiceEngine(this, store, base = { geminiBase }, style = { extras.voiceStyle.value })
-        appScope.launch { supabase.loadConfig() }
         // the floating bubble comes back after a restart, but only when the user switched it on and allowed it
         if (extras.bubbleOn.value) runCatching { com.aura.agent.agent.OverlayService.sync(this) }
         // messages kept while there was no network go out as soon as there is one

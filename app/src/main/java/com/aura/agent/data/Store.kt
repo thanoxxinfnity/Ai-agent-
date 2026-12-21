@@ -4,7 +4,6 @@ import android.content.Context
 import android.content.SharedPreferences
 import androidx.security.crypto.EncryptedSharedPreferences
 import androidx.security.crypto.MasterKey
-import com.aura.agent.BuildConfig
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -170,9 +169,9 @@ class Store(ctx: Context) {
     private val _typing = MutableStateFlow(prefs.getBoolean("typingEffect", true))
     val typingEffect = _typing.asStateFlow()
     fun setTypingEffect(v: Boolean) { _typing.value = v; prefs.edit().putBoolean("typingEffect", v).apply() }
-    private val _supaUrl = MutableStateFlow(s("supaUrl", BuildConfig.SUPABASE_URL))
+    private val _supaUrl = MutableStateFlow(s("supaUrl", ""))
     val supaUrl = _supaUrl.asStateFlow()
-    private val _supaKey = MutableStateFlow(s("supaKey", BuildConfig.SUPABASE_KEY))
+    private val _supaKey = MutableStateFlow(s("supaKey", ""))
     val supaKey = _supaKey.asStateFlow()
     /** Chat backup is off: it caused needless backend traffic. Users' keys and tokens are never uploaded. */
     private val _supaSync = MutableStateFlow(false)

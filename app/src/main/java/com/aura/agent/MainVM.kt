@@ -498,47 +498,15 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     fun clearDoneTasks(chatId: String) = a.tasks.edit(chatId) { com.aura.agent.data.TaskList.clearDone(it) }
 
     // ---- settings helpers ----
-    val device = MutableStateFlow<com.aura.agent.net.GhOAuth.Device?>(null)
-    val loginMsg = MutableStateFlow("")
-    private var loginJob: kotlinx.coroutines.Job? = null
-
-    fun startGithubLogin() {
-        loginJob?.cancel()
-        loginMsg.value = ""
-        loginJob = viewModelScope.launch {
-            try {
-                if (store.githubClientId.value.isBlank()) a.supabase.loadConfig(force = true)
-                val id = store.githubClientId.value
-                if (id.isBlank()) error("GitHub sign in is not available right now. Check your internet connection and try again.")
-                val d = com.aura.agent.net.GhOAuth.start(id)
-                device.value = d
-                val token = com.aura.agent.net.GhOAuth.poll(id, d)
-                val user = GitHub(token).login()
-                store.setGithub(token, user)
-                loginMsg.value = ""
-                if (reposState.value == GITHUB_EXPIRED) { reposState.value = ""; loadRepos(force = true) }
-            } catch (e: kotlinx.coroutines.CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                loginMsg.value = e.message ?: "Sign in failed"
-            } finally {
-                device.value = null
-            }
-        }
-    }
-
-    /** Signs in with a personal access token the user made on GitHub: works even when the sign-in service cannot be reached. The token is checked with GitHub first. */
+    /** Signs in with a personal access token the user made on GitHub (the only sign-in: it needs no server of ours). The token is checked with GitHub first. */
     suspend fun signInWithToken(token: String): Result<String> = runCatching {
         val t = token.trim()
         require(t.isNotBlank()) { "Paste a token first." }
         val user = GitHub(t, a.cloudApi).login()
         store.setGithub(t, user)
-        loginMsg.value = ""
         if (reposState.value == GITHUB_EXPIRED) { reposState.value = ""; loadRepos(force = true) }
         user
     }.recoverCatching { e -> throw IllegalStateException(if (e is com.aura.agent.net.GhError && e.code == 401) "GitHub does not accept this token (401). Check that it is copied completely and has the repo and workflow scopes." else e.message ?: "Could not sign in with this token.") }
-
-    fun cancelGithubLogin() { loginJob?.cancel(); device.value = null }
 
     suspend fun connectCodespace(token: String): Result<String> = runCatching {
         val t = token.trim()

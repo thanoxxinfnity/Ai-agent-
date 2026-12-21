@@ -29,12 +29,11 @@ class TokenSignInTest : UiBase() {
         app.cloudApi = s.url("/").toString().trimEnd('/')
         app.store.setGithub("", "")
         assertTrue(text("Sign in with GitHub"))
-        click(rule.onNodeWithTag("token-signin-toggle"))
-        rule.onNodeWithTag("token-signin-field").performTextInput("fake-test-token-wrong-0000"); click(rule.onNodeWithTag("token-signin-go"))
+        rule.onNodeWithTag("token-signin-field").performTextInput("fake-test-token-wrong-0000"); click(rule.onNodeWithTag("login-button"))
         val end = System.currentTimeMillis() + 6000
         while (System.currentTimeMillis() < end && rule.onAllNodesWithTag("token-signin-error").fetchSemanticsNodes().isEmpty()) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(50); rule.waitForIdle() }
         assertTrue(text("does not accept this token")); assertEquals("", app.store.githubToken.value)
-        rule.onNodeWithTag("token-signin-field").performTextReplacement(good); click(rule.onNodeWithTag("token-signin-go"))
+        rule.onNodeWithTag("token-signin-field").performTextReplacement(good); click(rule.onNodeWithTag("login-button"))
         val end2 = System.currentTimeMillis() + 6000
         while (System.currentTimeMillis() < end2 && app.store.githubToken.value.isBlank()) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(50); rule.waitForIdle() }
         assertEquals(good, app.store.githubToken.value); assertEquals("octo-cat", app.store.githubUser.value)

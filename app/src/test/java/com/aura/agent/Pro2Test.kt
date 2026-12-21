@@ -227,16 +227,13 @@ class AttachmentsAndReposTest {
         assertTrue(runBlocking { dao.runningChats() }.none { it.id == "stuck" })
     }
 
-    @Test fun nothing_secret_is_ever_sent_to_supabase() {
+    @Test fun nothing_reaches_a_settings_server_at_start_or_sign_in() {
         val m = Mock().start(); val app = setup(m)
-        app.store.setSupabase(m.server.url("/supa").toString().trimEnd('/'), "anon-key", true)   // even if somebody enables sync
         m.script += m.text("hello")
         run(app, "hi")
-        runBlocking { app.supabase.loadConfig() }
         Thread.sleep(200)
-        val supa = m.bodies.filter { it.first.contains("/supa/") }
-        assertTrue("no secrets in any Supabase request", supa.none { it.second.contains("ghp_secret_token_123") || it.second.contains("gho_x") || it.first.contains("user_secrets") })
-        assertFalse("sync is off by default", Store(ApplicationProvider.getApplicationContext()).supaSync.value)
+        assertTrue("no request to a settings server", m.bodies.none { it.first.contains("app_config") || it.first.contains("supabase") })
+        assertEquals("", Store(ApplicationProvider.getApplicationContext()).supaUrl.value)
     }
 }
 
