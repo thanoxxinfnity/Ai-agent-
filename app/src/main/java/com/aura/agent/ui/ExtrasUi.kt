@@ -152,7 +152,7 @@ fun McpScreen(vm: MainVM) {
     val scope = rememberCoroutineScope()
     var adding by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<McpServer?>(null) }
-    Column(Modifier.fillMaxSize().background(A.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding().imePadding()) {
         TopBar("MCP servers", { vm.go(Route.Settings) }) {
             PillButton("Browse", { vm.go(Route.McpBrowse) }, primary = false, modifier = Modifier.padding(end = 10.dp).testTag("mcp-browse"))
         }
@@ -323,7 +323,7 @@ fun McpBrowseScreen(vm: MainVM) {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(A.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding().imePadding()) {
         TopBar("Browse MCP servers", { vm.go(Route.Mcp) })
         Column(Modifier.padding(horizontal = 18.dp)) {
             Field("Search", query, { query = it }, placeholder = "github, search, docs, database...", tag = "mcp-search")
@@ -701,7 +701,7 @@ fun FolderBrowserScreen(vm: MainVM) {
     val path by vm.browsePath.collectAsState()
     val entries by vm.browseEntries.collectAsState()
     val error by vm.browseError.collectAsState()
-    Column(Modifier.fillMaxSize().background(A.bg).statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding()) {
         TopBar((folder?.name ?: "Folder") + if (path.isNotBlank()) " / " + path.substringAfterLast('/') else "", { if (!vm.browseUp()) vm.go(Route.Settings) }) {
             IconBtn(R.drawable.ic_refresh, { vm.loadBrowse() }, tint = A.dim, modifier = Modifier.testTag("browse-refresh"))
         }

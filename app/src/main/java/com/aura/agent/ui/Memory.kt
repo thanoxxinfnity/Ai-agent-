@@ -38,7 +38,7 @@ fun MemoryScreen(vm: MainVM) {
     val shown = remember(items, query) { items.filter { query.isBlank() || it.key.contains(query, true) || it.value.contains(query, true) || it.category.contains(query, true) } }
     val grouped = remember(shown) { shown.groupBy { it.category }.toSortedMap() }
 
-    Column(Modifier.fillMaxSize().background(A.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding().imePadding()) {
         TopBar("Memory", { vm.go(Route.Settings) }) { IconBtn(R.drawable.ic_plus, { adding = true }, tint = A.accent, modifier = Modifier.testTag("memory-add")) }
         LazyColumn(Modifier.weight(1f).testTag("memory-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
             item {

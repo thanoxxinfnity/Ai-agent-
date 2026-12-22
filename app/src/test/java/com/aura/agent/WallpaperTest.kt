@@ -1,0 +1,96 @@
+package com.aura.agent
+
+import androidx.compose.ui.test.*
+import androidx.test.core.app.ApplicationProvider
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.aura.agent.data.Store
+import com.aura.agent.net.Weather
+import com.aura.agent.ui.DayPhase
+import com.aura.agent.ui.Scene
+import kotlinx.coroutines.runBlocking
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class WeatherTest {
+    @Test fun the_day_is_cut_into_four_skies_and_only_the_night_one_is_dark() {
+        val at = (0..23).associateWith { DayPhase.at(it) }
+        assertEquals(DayPhase.NIGHT, at[4]); assertEquals(DayPhase.MORNING, at[5]); assertEquals(DayPhase.AFTERNOON, at[11])
+        assertEquals(DayPhase.SUNSET, at[16]); assertEquals(DayPhase.NIGHT, at[19])
+        assertNull(Scene("default").dark); assertEquals(true, Scene("destroyed").dark)
+        assertEquals(true, Scene("beautiful", DayPhase.SUNSET).dark); assertEquals(false, Scene("beautiful", DayPhase.AFTERNOON).dark); assertEquals(true, Scene("beautiful", DayPhase.NIGHT).dark)
+    }
+
+    @Test fun without_the_location_permission_the_ip_address_places_the_user_and_a_dead_network_is_no_crash() {
+        val paths = mutableListOf<String>()
+        val s = MockWebServer()
+        s.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                paths += request.path.orEmpty()
+                return if (request.path!!.startsWith("/ip")) MockResponse().setBody("""{"latitude":28.61394,"longitude":77.20902,"city":"New Delhi","region":"Delhi"}""")
+                else MockResponse().setBody("""{"current":{"temperature_2m":21.6,"weather_code":61}}""")
+            }
+        }
+        s.start()
+        val app = ApplicationProvider.getApplicationContext<App>()
+        val old = Weather.forecastUrl to Weather.ipUrl
+        try {
+            Weather.forecastUrl = s.url("/forecast").toString(); Weather.ipUrl = s.url("/ip").toString()
+            val now = runBlocking { Weather.fetch(app) }!!
+            assertEquals("New Delhi, Delhi", now.place); assertEquals(Weather.Sky.RAIN, now.sky); assertEquals("Rain", now.label); assertEquals(21.6, now.temp, 0.001)
+            assertTrue(paths.toString(), paths.last().contains("latitude=28.61&longitude=77.21&current=temperature_2m,weather_code"))
+            assertEquals(now, Weather.load(now.save()))
+            s.shutdown()
+            assertNull(runBlocking { Weather.fetch(app) })
+            assertNull(Weather.load("garbage"))
+        } finally { Weather.forecastUrl = old.first; Weather.ipUrl = old.second }
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34], qualifiers = "w393dp-h852dp-xhdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class WallpaperUiTest : UiBase() {
+    private fun settle() { repeat(20) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(30); rule.waitForIdle() } }
+    private fun flip(tag: String) { rule.onNodeWithTag(tag).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle() }
+    private fun has(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun the_two_wallpapers_exclude_each_other_are_remembered_and_off_means_the_old_look() {
+        Weather.forecastUrl = "http://127.0.0.1:1/forecast"; Weather.ipUrl = "http://127.0.0.1:1/ip"
+        val out = System.getenv("AURA_SHOTS")
+        fun shot(name: String) { if (out != null) screenAll("$out/$name.png") }
+        val vm = vm(); val app = vm.appRef
+        app.store.setGithub("gho_x", "octo")
+        app.store.weatherCache = Weather.Now(22.0, 61, System.currentTimeMillis(), "New Delhi, Delhi").save()
+        assertEquals("default", app.store.bgMode.value)
+        settle(); assertFalse(has("wallpaper-beautiful")); assertFalse(has("wallpaper-destroyed")); assertFalse(has("weather-pill")); shot("default-chat")
+
+        val chat = com.aura.agent.data.Ids.id(); val now = com.aura.agent.data.Ids.now()
+        kotlinx.coroutines.runBlocking {
+            app.db.dao().upsertChat(com.aura.agent.data.ChatEntity(chat, "Nova Browser", now, now))
+            app.db.dao().upsertMessage(com.aura.agent.data.MessageEntity(com.aura.agent.data.Ids.id(), chat, "user", "Can you make a small web browser app? Call it Nova.", now))
+            app.db.dao().upsertMessage(com.aura.agent.data.MessageEntity(com.aura.agent.data.Ids.id(), chat, "assistant", "Yes. It will have a search bar, bookmarks and a private mode. Should I build the APK now?", now + 1))
+        }
+        vm.openChat(chat); settle()
+        vm.go(Route.Settings); settle()
+        settingsList().performScrollToNode(hasTestTag("bg-destroyed"))
+        flip("bg-beautiful"); settle()
+        assertEquals("beautiful", app.store.bgMode.value); assertTrue(has("wallpaper-beautiful")); shot("beautiful-settings")
+        flip("bg-destroyed"); settle()
+        assertEquals("destroyed", app.store.bgMode.value); assertTrue(has("wallpaper-destroyed")); assertFalse(has("wallpaper-beautiful")); shot("destroyed-settings")
+        rule.onNodeWithTag("bg-beautiful").assertIsOff(); rule.onNodeWithTag("bg-destroyed").assertIsOn()
+        assertEquals("kept for the next start", "destroyed", Store(ApplicationProvider.getApplicationContext()).bgMode.value)
+        vm.go(Route.Chat); settle(); Thread.sleep(500); settle(); shot("destroyed-chat")
+        app.store.setBgMode("beautiful"); settle(); assertTrue(has("weather-pill")); assertTrue(text("22°C • New Delhi")); shot("beautiful-chat")
+        app.store.setBgMode("default"); settle()
+        assertFalse(has("wallpaper-beautiful")); assertFalse(has("weather-pill"))
+    }
+}

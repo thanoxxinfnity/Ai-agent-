@@ -58,7 +58,7 @@ fun PanelsScreen(vm: MainVM) {
     val panels by vm.extras.panels.collectAsState()
     var deleting by remember { mutableStateOf<PanelMeta?>(null) }
     val app = LocalContext.current.applicationContext as App
-    Column(Modifier.fillMaxSize().background(A.bg).statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding()) {
         TopBar("Panels", { vm.go(Route.Chat) })
         LazyColumn(Modifier.weight(1f).testTag("panels-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
             item {
@@ -98,7 +98,7 @@ fun PanelViewScreen(vm: MainVM, id: String) {
     val panels by vm.extras.panels.collectAsState()
     val meta = panels.firstOrNull { it.id == id }
     val html = remember(id, meta?.updatedAt) { Panels.read(app, id) }
-    Column(Modifier.fillMaxSize().background(A.bg).statusBarsPadding().navigationBarsPadding()) {
+    Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding()) {
         TopBar(meta?.title ?: "Panel", { vm.go(Route.Panels) }) {
             PillButton("Change it", { vm.prefill.value = "Change my panel \"${meta?.title.orEmpty()}\": "; vm.go(Route.Chat) }, primary = false, modifier = Modifier.padding(end = 10.dp).testTag("panel-change"))
         }

@@ -170,6 +170,32 @@ fun GithubSignIn(vm: MainVM) {
 private const val TOKEN_URL = "https://github.com/settings/tokens/new?scopes=repo,workflow&description=Aura"
 
 @Composable
+fun StorageSection(vm: MainVM) {
+    val scope = rememberCoroutineScope()
+    var round by remember { mutableIntStateOf(0) }
+    var message by remember { mutableStateOf("") }
+    val used by produceState<com.aura.agent.agent.PhoneStorage.Usage?>(null, round) {
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { com.aura.agent.agent.PhoneStorage.usage(vm.appRef) }
+    }
+    used?.let { u ->
+        val h = com.aura.agent.data.Attachments::human
+        Text("The app itself: ${h(u.app)}\nFiles in your chats: ${h(u.chatFiles)}\nTemporary files: ${h(u.temporary)}\nChats and memory: ${h(u.chats)}",
+            color = A.text, fontSize = 14.sp, lineHeight = 22.sp, modifier = Modifier.testTag("storage-usage"))
+    }
+    Spacer(Modifier.height(10.dp))
+    PillButton("Free up space", {
+        scope.launch {
+            val freed = com.aura.agent.agent.PhoneStorage.clean(vm.appRef, tempAge = 0L)
+            message = "Freed " + com.aura.agent.data.Attachments.human(freed) + "."
+            round++
+        }
+    }, modifier = Modifier.testTag("storage-clean"))
+    if (message.isNotBlank()) Text(message, color = A.ok, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
+    Text("Removes temporary files and files of deleted chats. Your chats and their files stay. To free more, delete old chats, or keep big files outside the phone (Files Aura sends).",
+        color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 8.dp))
+}
+
+@Composable
 fun CodespaceToken(vm: MainVM) {
     val scope = rememberCoroutineScope()
     val pat by vm.store.codespacePat.collectAsState()
@@ -411,7 +437,7 @@ fun SettingsScreen(vm: MainVM) {
     var keylessMsg by remember { mutableStateOf("") }
 
 
-    Column(Modifier.fillMaxSize().background(A.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding().imePadding()) {
         SkillDialogs(vm, skillDialog, { skillDialog = null }, skillNew, { skillNew = false }, importOpen, { importOpen = false })
         TopBar(stringResource(R.string.settings_title), { vm.go(Route.Chat) })
         LazyColumn(Modifier.weight(1f).testTag("settings-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
@@ -451,6 +477,7 @@ fun SettingsScreen(vm: MainVM) {
             item { Section(stringResource(R.string.sec_free)) { FreeProvidersSection(vm) } }
             item { Section("Cloud services") { CloudServicesSection(vm) } }
             item { Section("Files Aura sends") { FilesSection(vm) } }
+            item { Section("Storage") { StorageSection(vm) } }
             item { Section("Headless Blender & Godot Studio (3D Tools)") { StudioSection(vm) } }
             item { Section("YouTube") { YouTubeSection(vm) } }
             item { Section(stringResource(R.string.sec_images)) { ImageGeneratorsSection(vm) } }
@@ -519,6 +546,8 @@ fun SettingsScreen(vm: MainVM) {
             }
             item {
                 Section(stringResource(R.string.sec_appearance)) {
+                    BackgroundThemeSettings(vm)
+                    Spacer(Modifier.height(16.dp))
                     Segmented(listOf("system" to "System", "light" to "Light", "dark" to "Dark"), theme) { vm.store.setTheme(it) }
                     val serif by vm.store.serifAnswers.collectAsState()
                     Spacer(Modifier.height(12.dp))
@@ -696,7 +725,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
 
     val filtered = remember(models, query, priceFilter, freeList, blockedMap) { models.filter { (query.isBlank() || it.contains(query, true)) && (blockedMap[it] ?: com.aura.agent.net.ModelGuard.heuristic(it)) == null && when (priceFilter) { "free" -> it in freeList; "paid" -> it !in freeList; else -> true } } }
 
-    Column(Modifier.fillMaxSize().background(A.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
+    Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding().imePadding()) {
         TopBar(if (existing == null) "New provider" else "Edit provider", { vm.go(Route.Settings) }) {
             PillButton("Import", { importOpen = true }, primary = false, modifier = Modifier.padding(end = 10.dp))
         }

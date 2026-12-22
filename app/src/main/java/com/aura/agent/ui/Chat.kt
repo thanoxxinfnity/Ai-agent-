@@ -105,14 +105,18 @@ fun MainScreen(vm: MainVM) {
     }
     var shown by remember { mutableStateOf<Route>(Route.Settings) }
     if (route != Route.Chat) shown = route
+    val scene = LocalScene.current
+    // over a wallpaper the screens are see-through, so the chat under an open screen is not drawn
+    val covered = route != Route.Chat && scene.mode != "default"
     Box(Modifier.fillMaxSize().background(A.bg)) {
-        ChatHost(vm)
+        Wallpaper(scene)
+        Box(Modifier.fillMaxSize().alpha(if (covered) 0f else 1f)) { ChatHost(vm) }
         AnimatedVisibility(
             visible = route != Route.Chat,
             enter = slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 3 } + fadeIn(tween(220)),
             exit = slideOutHorizontally(tween(220, easing = FastOutSlowInEasing)) { it / 3 } + fadeOut(tween(180)),
         ) {
-            Box(Modifier.fillMaxSize().background(A.bg)) {
+            Box(Modifier.fillMaxSize().background(A.page)) {
                 when (val r = shown) {
                     is Route.Provider -> ProviderEditor(vm, r)
                     Route.Memory -> MemoryScreen(vm)
@@ -245,7 +249,7 @@ fun ChatHost(vm: MainVM) {
             )
         },
     ) {
-        Column(Modifier.fillMaxSize().background(A.bg).statusBarsPadding().navigationBarsPadding().imePadding()) {
+        Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconBtn(R.drawable.ic_menu, { scope.launch { drawer.open() } })
                 Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
@@ -298,6 +302,7 @@ fun ChatHost(vm: MainVM) {
                     }
                 }
             }
+            WeatherPill(Modifier.align(Alignment.End).padding(end = 14.dp, bottom = 2.dp))
             val findOpen by vm.findOpen.collectAsState()
             if (findOpen) {
                 val q by vm.findQuery.collectAsState(); val at by vm.findAt.collectAsState(); val total by vm.findTotal.collectAsState()
@@ -819,7 +824,7 @@ private fun UserBubble(text: String, attachments: List<Attachment>, sentAt: Long
         if (text.isNotBlank()) Box {
             val shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)
             Box(
-                Modifier.widthIn(max = 330.dp).clip(shape).background(if (menu) A.border else A.bubble)
+                Modifier.widthIn(max = 330.dp).clip(shape).background(if (menu) A.border else A.userFill).border(1.dp, A.glassLine, shape)
                     .then(if (onAction == null) Modifier else Modifier.combinedClickable(onClick = {}, onLongClick = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true }))
                     .padding(horizontal = 16.dp, vertical = 11.dp).testTag("user-bubble")
             ) {
@@ -877,7 +882,11 @@ private fun SelectTextDialog(text: String, onDismiss: () -> Unit) {
 private fun AssistantText(text: String, showActions: Boolean, restoreCount: Int? = null, onRestore: () -> Unit = {}, msgId: String = "", voice: State<com.aura.agent.agent.VoiceState>? = null, onSpeak: () -> Unit = {}) {
     val clip = LocalClipboardManager.current
     Column(Modifier.fillMaxWidth()) {
-        if (com.aura.agent.agent.ArtifactParse.has(text)) AnswerWithArtifacts(text) else SelectionContainer { Markdown(text) }
+        // over a wallpaper an answer sits on glass, so it reads well whatever is behind it
+        val glass = RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp)
+        Column(if (A.answerFill == androidx.compose.ui.graphics.Color.Transparent) Modifier else Modifier.clip(glass).background(A.answerFill).border(1.dp, A.glassLine, glass).padding(horizontal = 14.dp, vertical = 10.dp)) {
+            if (com.aura.agent.agent.ArtifactParse.has(text)) AnswerWithArtifacts(text) else SelectionContainer { Markdown(text) }
+        }
         if (showActions) Row(Modifier.padding(top = 4.dp).offset(x = (-8).dp), verticalAlignment = Alignment.CenterVertically) {
             IconBtn(R.drawable.ic_copy, { clip.setText(AnnotatedString(text)) }, tint = A.dim, size = 36.dp)
             val vs = voice?.value
@@ -1213,7 +1222,7 @@ private fun Composer(
     var plusMenu by remember { mutableStateOf(false) }
     Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
         Column(
-            Modifier.fillMaxWidth().clip(shape).background(A.surface).border(1.dp, A.border, shape)
+            Modifier.fillMaxWidth().clip(shape).background(A.boxFill).border(1.dp, A.boxLine, shape)
                 .padding(start = 18.dp, end = 10.dp, top = 14.dp, bottom = 8.dp)
         ) {
             if (queued.isNotEmpty()) QueueStrip(queued, onQueueSendNow, onQueueRemove, onQueueEdit)

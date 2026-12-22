@@ -36,7 +36,9 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val theme by vm.store.theme.collectAsState()
-            val dark = when (theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
+            // a wallpaper decides light or dark text itself, so it can always be read
+            val scene = com.aura.agent.ui.rememberScene(vm)
+            val dark = scene.dark ?: when (theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
             val view = LocalView.current
             SideEffect {
                 WindowCompat.getInsetsController(window, view).apply {
@@ -46,8 +48,8 @@ class MainActivity : ComponentActivity() {
             }
             val serif by vm.store.serifAnswers.collectAsState()
             com.aura.agent.ui.WithAppLanguage(vm) {
-                AuraTheme(dark) {
-                    androidx.compose.runtime.CompositionLocalProvider(com.aura.agent.ui.LocalAnswerFont provides if (serif) androidx.compose.ui.text.font.FontFamily.Serif else null) { MainScreen(vm) }
+                AuraTheme(dark, wallpaper = scene.mode != "default") {
+                    androidx.compose.runtime.CompositionLocalProvider(com.aura.agent.ui.LocalScene provides scene, com.aura.agent.ui.LocalAnswerFont provides if (serif) androidx.compose.ui.text.font.FontFamily.Serif else null) { MainScreen(vm) }
                 }
             }
         }

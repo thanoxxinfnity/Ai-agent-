@@ -140,6 +140,12 @@ interface ChatDao {
     @Query("DELETE FROM chats WHERE id = :id")
     suspend fun deleteChat(id: String)
 
+    @Query("SELECT attachments FROM messages WHERE attachments IS NOT NULL")
+    suspend fun allAttachmentJson(): List<String>
+
+    @Query("SELECT attachments FROM messages WHERE chatId = :chatId AND attachments IS NOT NULL")
+    suspend fun attachmentJsonOf(chatId: String): List<String>
+
     @Query("UPDATE messages SET compacted = 1 WHERE id IN (:ids)")
     suspend fun markCompacted(ids: List<String>)
 

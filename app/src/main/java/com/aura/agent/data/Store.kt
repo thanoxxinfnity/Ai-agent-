@@ -287,6 +287,13 @@ class Store(ctx: Context) {
         prefs.edit().putString("githubToken", token).putString("githubUser", user).apply()
     }
 
+    /** the wallpaper behind the app: "default" (none), "beautiful" (sky and live weather) or "destroyed" (burning city) */
+    private val _bgMode = MutableStateFlow(s("bgMode", "default"))
+    val bgMode = _bgMode.asStateFlow()
+    fun setBgMode(v: String) { _bgMode.value = v; prefs.edit().putString("bgMode", v).apply() }
+    /** the last weather read, so the pill shows at once after a restart */
+    var weatherCache: String
+        get() = s("weatherCache"); set(v) { prefs.edit().putString("weatherCache", v).apply() }
     fun setTheme(v: String) { _theme.value = v; prefs.edit().putString("theme", v).apply() }
     fun setSupabase(url: String, key: String, sync: Boolean) {
         _supaUrl.value = url; _supaKey.value = key; _supaSync.value = sync

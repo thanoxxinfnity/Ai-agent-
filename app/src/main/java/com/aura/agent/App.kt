@@ -83,6 +83,8 @@ class App : Application() {
         com.aura.agent.net.Llm.onWireLearned = { id, wire -> store.setWire(id, wire) }
         runner = AgentRunner(this)
         voice = com.aura.agent.agent.VoiceEngine(this, store, base = { geminiBase }, style = { extras.voiceStyle.value })
+        // passing copies and files of long-gone chats do not pile up
+        appScope.launch { kotlinx.coroutines.delay(20_000); runCatching { com.aura.agent.agent.PhoneStorage.clean(this@App) } }
         // the floating bubble comes back after a restart, but only when the user switched it on and allowed it
         if (extras.bubbleOn.value) runCatching { com.aura.agent.agent.OverlayService.sync(this) }
         // messages kept while there was no network go out as soon as there is one

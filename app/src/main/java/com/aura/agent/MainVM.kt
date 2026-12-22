@@ -425,7 +425,9 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
 
     fun delete(id: String) = viewModelScope.launch(Dispatchers.IO) {
         runner.stop(id)
+        val files = dao.attachmentJsonOf(id)
         dao.deleteMessages(id); dao.deleteChat(id); a.tasks.forget(id)
+        runCatching { com.aura.agent.agent.PhoneStorage.forget(a, files) }
         if (currentId.value == id) currentId.value = null
     }
 
