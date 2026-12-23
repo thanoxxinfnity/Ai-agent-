@@ -48,7 +48,7 @@ class MainActivity : ComponentActivity() {
             }
             val serif by vm.store.serifAnswers.collectAsState()
             com.aura.agent.ui.WithAppLanguage(vm) {
-                AuraTheme(dark, wallpaper = scene.mode != "default") {
+                AuraTheme(dark, wallpaper = scene.mode != "default", fire = scene.mode == "destroyed") {
                     androidx.compose.runtime.CompositionLocalProvider(com.aura.agent.ui.LocalScene provides scene, com.aura.agent.ui.LocalAnswerFont provides if (serif) androidx.compose.ui.text.font.FontFamily.Serif else null) { MainScreen(vm) }
                 }
             }

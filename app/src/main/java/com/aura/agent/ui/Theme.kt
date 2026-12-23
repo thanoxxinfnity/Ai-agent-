@@ -39,10 +39,13 @@ class AuraColors(
     val glassLine: Color = Color.Transparent,
 ) {
     /** the same colors over a wallpaper: screens are see-through and the faint text is stronger */
-    fun overWallpaper(): AuraColors {
+    fun overWallpaper(fire: Boolean = false): AuraColors {
+        // sheets, menus and dialogs take the colour of the sky or of the fire behind them
+        val sheet = if (fire) Color(0xFF211614) else if (dark) Color(0xFF1B1C38) else Color(0xFFF3F8FD)
+        val raised = if (fire) Color(0xFF2E201C) else if (dark) Color(0xFF272850) else Color(0xFFFFFFFF)
         val glass = Color.White.copy(alpha = if (dark) 0.13f else 0.46f)
         val line = Color.White.copy(alpha = if (dark) 0.26f else 0.75f)
-        return AuraColors(bg, surface, text, if (dark) Color(0xFFE4E1D8) else Color(0xFF3B3A36), accent, onAccent, border, bubble, code, danger, dark, ok, think,
+        return AuraColors(sheet, raised, text, if (dark) Color(0xFFE4E1D8) else Color(0xFF3B3A36), accent, onAccent, border, bubble, code, danger, dark, ok, think,
             page = Color.Transparent, userFill = glass, boxFill = glass, boxLine = line, answerFill = glass, glassLine = line)
     }
 }
@@ -62,9 +65,9 @@ val LocalAura = staticCompositionLocalOf { LightAura }
 val A: AuraColors @Composable get() = LocalAura.current
 
 @Composable
-fun AuraTheme(dark: Boolean, wallpaper: Boolean = false, content: @Composable () -> Unit) {
+fun AuraTheme(dark: Boolean, wallpaper: Boolean = false, fire: Boolean = false, content: @Composable () -> Unit) {
     val base = if (dark) DarkAura else LightAura
-    val c = if (wallpaper) base.overWallpaper() else base
+    val c = if (wallpaper) base.overWallpaper(fire) else base
     val scheme = if (dark) darkColorScheme(
         primary = c.accent, onPrimary = c.onAccent, background = c.bg, onBackground = c.text,
         surface = c.surface, onSurface = c.text, surfaceVariant = c.bubble, onSurfaceVariant = c.dim,

@@ -292,6 +292,8 @@ class Store(ctx: Context) {
     val bgMode = _bgMode.asStateFlow()
     fun setBgMode(v: String) { _bgMode.value = v; prefs.edit().putString("bgMode", v).apply() }
     /** the last weather read, so the pill shows at once after a restart */
+    var weatherSpot: String
+        get() = s("weatherSpot"); set(v) { prefs.edit().putString("weatherSpot", v).apply() }
     var weatherCache: String
         get() = s("weatherCache"); set(v) { prefs.edit().putString("weatherCache", v).apply() }
     fun setTheme(v: String) { _theme.value = v; prefs.edit().putString("theme", v).apply() }

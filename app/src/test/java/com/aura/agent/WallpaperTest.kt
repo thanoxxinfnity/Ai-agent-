@@ -29,6 +29,29 @@ class WeatherTest {
         assertEquals(true, Scene("beautiful", DayPhase.SUNSET).dark); assertEquals(false, Scene("beautiful", DayPhase.AFTERNOON).dark); assertEquals(true, Scene("beautiful", DayPhase.NIGHT).dark)
     }
 
+    @Test fun a_town_typed_by_name_wins_over_the_ip_address() {
+        val paths = mutableListOf<String>()
+        val s = MockWebServer()
+        s.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                paths += request.path.orEmpty()
+                return if (request.path!!.startsWith("/search")) MockResponse().setBody("""{"results":[{"name":"Ranchi","admin1":"Jharkhand","country":"India","latitude":23.34,"longitude":85.31}]}""")
+                else MockResponse().setBody("""{"current":{"temperature_2m":18.0,"weather_code":0}}""")
+            }
+        }
+        s.start()
+        val old = Triple(Weather.forecastUrl, Weather.ipUrl, Weather.searchUrl)
+        try {
+            Weather.forecastUrl = s.url("/forecast").toString(); Weather.ipUrl = s.url("/ip").toString(); Weather.searchUrl = s.url("/search").toString()
+            val spot = runBlocking { Weather.search("ranchi") }.single()
+            assertEquals("Ranchi, Jharkhand, India", spot.place)
+            assertEquals(spot, Weather.loadSpot(spot.save())); assertNull(Weather.loadSpot(""))
+            val now = runBlocking { Weather.fetch(ApplicationProvider.getApplicationContext<App>(), spot) }!!
+            assertEquals(spot.place, now.place)
+            assertTrue(paths.toString(), paths.none { it.startsWith("/ip") } && paths.last().contains("latitude=23.34&longitude=85.31"))
+        } finally { Weather.forecastUrl = old.first; Weather.ipUrl = old.second; Weather.searchUrl = old.third; s.shutdown() }
+    }
+
     @Test fun without_the_location_permission_the_ip_address_places_the_user_and_a_dead_network_is_no_crash() {
         val paths = mutableListOf<String>()
         val s = MockWebServer()
@@ -45,7 +68,7 @@ class WeatherTest {
         try {
             Weather.forecastUrl = s.url("/forecast").toString(); Weather.ipUrl = s.url("/ip").toString()
             val now = runBlocking { Weather.fetch(app) }!!
-            assertEquals("New Delhi, Delhi", now.place); assertEquals(Weather.Sky.RAIN, now.sky); assertEquals("Rain", now.label); assertEquals(21.6, now.temp, 0.001)
+            assertEquals("New Delhi, Delhi (approx.)", now.place); assertEquals(Weather.Sky.RAIN, now.sky); assertEquals("Rain", now.label); assertEquals(21.6, now.temp, 0.001)
             assertTrue(paths.toString(), paths.last().contains("latitude=28.61&longitude=77.21&current=temperature_2m,weather_code"))
             assertEquals(now, Weather.load(now.save()))
             s.shutdown()
@@ -90,6 +113,8 @@ class WallpaperUiTest : UiBase() {
         assertEquals("kept for the next start", "destroyed", Store(ApplicationProvider.getApplicationContext()).bgMode.value)
         vm.go(Route.Chat); settle(); Thread.sleep(500); settle(); shot("destroyed-chat")
         app.store.setBgMode("beautiful"); settle(); assertTrue(has("weather-pill")); assertTrue(text("22°C • New Delhi")); shot("beautiful-chat")
+        rule.onRoot().performTouchInput { swipeRight() }; settle(); shot("beautiful-drawer")
+        rule.onRoot().performTouchInput { swipeLeft() }; settle()
         app.store.setBgMode("default"); settle()
         assertFalse(has("wallpaper-beautiful")); assertFalse(has("weather-pill"))
     }

@@ -246,6 +246,8 @@ fun ChatHost(vm: MainVM) {
                 onFilter = { projectFilter = it; vm.pendingProject.value = it },
                 onNewProject = { projectDialog = com.aura.agent.data.ProjectInfo("", "") },
                 onEditProject = { projectDialog = it },
+                // the wallpaper is drawn here only while the drawer is on screen
+                showWallpaper = drawer.currentValue != DrawerValue.Closed || drawer.targetValue != DrawerValue.Closed,
             )
         },
     ) {
@@ -302,7 +304,7 @@ fun ChatHost(vm: MainVM) {
                     }
                 }
             }
-            WeatherPill(Modifier.align(Alignment.End).padding(end = 14.dp, bottom = 2.dp))
+            WeatherPill(vm, Modifier.align(Alignment.End).padding(end = 14.dp, bottom = 2.dp))
             val findOpen by vm.findOpen.collectAsState()
             if (findOpen) {
                 val q by vm.findQuery.collectAsState(); val at by vm.findAt.collectAsState(); val total by vm.findTotal.collectAsState()
@@ -1583,7 +1585,7 @@ private fun DrawerContent(
     onRename: (String, String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onPanels: () -> Unit = {},
     projects: List<com.aura.agent.data.ProjectInfo> = emptyList(), chatProject: Map<String, String> = emptyMap(), filter: String? = null,
     onFilter: (String?) -> Unit = {}, onNewProject: () -> Unit = {}, onEditProject: (com.aura.agent.data.ProjectInfo) -> Unit = {},
-    pinned: Set<String> = emptySet(), onPin: (String, Boolean) -> Unit = { _, _ -> },
+    pinned: Set<String> = emptySet(), onPin: (String, Boolean) -> Unit = { _, _ -> }, showWallpaper: Boolean = false,
 ) {
     var query by remember { mutableStateOf("") }
     var renaming by remember { mutableStateOf<ChatEntity?>(null) }
@@ -1592,6 +1594,12 @@ private fun DrawerContent(
     val pinnedList = remember(list, pinned) { list.filter { it.id in pinned } }
     val recentList = remember(list, pinned) { list.filter { it.id !in pinned } }
     ModalDrawerSheet(drawerContainerColor = A.bg, drawerContentColor = A.text, drawerTonalElevation = 0.dp, modifier = Modifier.widthIn(max = 330.dp)) {
+        val scene = LocalScene.current
+        Box(Modifier.fillMaxSize()) {
+        if (scene.mode != "default" && showWallpaper) {
+            Wallpaper(scene)
+            Box(Modifier.fillMaxSize().background((if (scene.dark == true) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.White).copy(alpha = 0.18f)))
+        }
         Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
             Row(Modifier.padding(top = 10.dp, bottom = 14.dp, start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 26.dp)
@@ -1609,7 +1617,7 @@ private fun DrawerContent(
             }
             Spacer(Modifier.height(10.dp))
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.bubble).padding(horizontal = 14.dp, vertical = 11.dp),
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.userFill).padding(horizontal = 14.dp, vertical = 11.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AIcon(R.drawable.ic_search, tint = A.dim, size = 18.dp)
@@ -1624,7 +1632,7 @@ private fun DrawerContent(
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 @Composable fun chip(label: String, sel: Boolean, tag: String, onLong: (() -> Unit)? = null, onClick: () -> Unit) =
                     Text(label, color = if (sel) A.onAccent else A.dim, fontSize = 13.sp, maxLines = 1,
-                        modifier = Modifier.testTag(tag).clip(CircleShape).background(if (sel) A.accent else A.bubble)
+                        modifier = Modifier.testTag(tag).clip(CircleShape).background(if (sel) A.accent else A.userFill)
                             .combinedClickable(onClick = onClick, onLongClick = onLong).padding(horizontal = 12.dp, vertical = 6.dp))
                 chip("All chats", filter == null, "project-all") { onFilter(null) }
                 projects.forEach { p -> chip(p.name, filter == p.id, "project-chip", onLong = { onEditProject(p) }) { onFilter(if (filter == p.id) null else p.id) } }
@@ -1637,7 +1645,7 @@ private fun DrawerContent(
                     var menu by remember { mutableStateOf(false) }
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
-                            .background(if (c.id == selected) A.bubble else androidx.compose.ui.graphics.Color.Transparent)
+                            .background(if (c.id == selected) A.userFill else androidx.compose.ui.graphics.Color.Transparent)
                             .clickable { onOpen(c.id) }.padding(start = 12.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -1670,6 +1678,7 @@ private fun DrawerContent(
                 Spacer(Modifier.width(12.dp))
                 Text(stringResource(R.string.settings_title), color = A.text, fontSize = 15.sp)
             }
+        }
         }
     }
     renaming?.let { c ->

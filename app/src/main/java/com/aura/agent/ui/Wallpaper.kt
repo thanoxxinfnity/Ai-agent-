@@ -9,9 +9,12 @@ import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -35,6 +38,7 @@ import com.aura.agent.R
 import com.aura.agent.net.Weather
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Calendar
 import kotlin.math.PI
@@ -83,7 +87,7 @@ fun rememberScene(vm: MainVM): Scene {
             while (true) {
                 val left = weather?.let { it.at + WEATHER_MS - System.currentTimeMillis() } ?: 0L
                 if (left > 0) delay(left)
-                val got = Weather.fetch(ctx)
+                val got = Weather.fetch(ctx, Weather.loadSpot(vm.store.weatherSpot))
                 if (got != null) { weather = got; vm.store.weatherCache = got.save() } else delay(WEATHER_RETRY_MS)
             }
         }
@@ -95,7 +99,41 @@ private const val WEATHER_MS = 30 * 60_000L
 private const val WEATHER_RETRY_MS = 5 * 60_000L
 
 /** bumped when the location permission is answered, so the weather is read again for the right place */
-object WeatherRefresh { val count = mutableIntStateOf(0) }
+object WeatherRefresh {
+    val count = mutableIntStateOf(0)
+    fun again(vm: MainVM) { vm.store.weatherCache = ""; count.intValue++ }
+}
+
+/** pick the town for the weather by name, or go back to the phone's own location */
+@Composable
+private fun PlaceDialog(vm: MainVM, onClose: () -> Unit) {
+    var query by remember { mutableStateOf("") }
+    var found by remember { mutableStateOf<List<Weather.Spot>?>(null) }
+    val scope = rememberCoroutineScope()
+    val ctx = LocalContext.current
+    fun usePhone() { vm.store.weatherSpot = ""; WeatherRefresh.again(vm); onClose() }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { usePhone() }
+    AlertDialog(
+        onDismissRequest = onClose, containerColor = A.surface,
+        title = { Text("Weather place") },
+        text = {
+            Column {
+                Field("Town or city", query, { query = it.take(60); found = null })
+                Spacer(Modifier.height(8.dp))
+                PillButton("Search", { scope.launch { found = Weather.search(query) } }, modifier = Modifier.testTag("place-search"))
+                found?.let { list ->
+                    if (list.isEmpty()) Text("Nothing found. Check the spelling or your internet.", color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
+                    list.forEach { p ->
+                        Text(p.place, color = A.text, fontSize = 15.sp, modifier = Modifier.fillMaxWidth().testTag("place-result")
+                            .clickable { vm.store.weatherSpot = p.save(); WeatherRefresh.again(vm); onClose() }.padding(vertical = 11.dp))
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton({ if (Weather.hasLocationPermission(ctx)) usePhone() else ask.launch(Weather.PERMISSIONS) }) { Text("Use my location", color = A.accent) } },
+        dismissButton = { TextButton(onClose) { Text("Cancel", color = A.dim) } },
+    )
+}
 
 // ───────── the wallpaper itself ─────────
 
@@ -149,21 +187,45 @@ private fun BeautifulSky(phase: DayPhase, sky: Weather.Sky) {
     val glow = remember(phase) { softSpot(when (phase) { DayPhase.NIGHT -> Color(0xFF9B8CFF); DayPhase.SUNSET -> Color(0xFFFFD2A0); else -> Color(0xFFFFF4D6) }) }
     // x, y, speed, length for every drop, as fractions of the screen
     val rain = remember { FloatArray(68 * 4).also { a -> val r = Random(7); for (i in 0 until 68) { a[i * 4] = r.nextFloat(); a[i * 4 + 1] = r.nextFloat(); a[i * 4 + 2] = 0.75f + r.nextFloat() * 0.55f; a[i * 4 + 3] = 0.018f + r.nextFloat() * 0.018f } } }
+    // x, y, phase for every star
+    val stars = remember { FloatArray(70 * 3).also { a -> val r = Random(5); for (i in 0 until 70) { a[i * 3] = r.nextFloat(); a[i * 3 + 1] = r.nextFloat() * 0.8f; a[i * 3 + 2] = r.nextFloat() * 6.28f } } }
     Canvas(Modifier.fillMaxSize().testTag("wallpaper-beautiful")) {
         val w = size.width; val h = size.height; val t = time.value
         drawRect(Brush.verticalGradient(phase.colors))
-        if (sky == Weather.Sky.CLEAR) {
-            val breath = 0.5f + 0.5f * sin(t * 2f * PI.toFloat() / 7f)
-            spot(glow, w * 0.8f, h * 0.14f, w * (1.15f + 0.12f * breath), w * (1.15f + 0.12f * breath), (if (night) 0.22f else if (sunset) 0.18f else 0.55f) + 0.2f * breath)
-        }
-        // evening clouds catch the light even on a clear day
-        if (sunset || sky != Weather.Sky.CLEAR) {
-            // soft clouds drifting at their own pace, coming back on the other side
-            for (i in 0 until 6) {
-                val cw = w * (0.85f + (i % 3) * 0.25f)
-                val x = ((i * 0.31f * (w + cw)) + t * (6f + i * 2.2f) * density) % (w + cw) - cw / 2
-                spot(cloud, x, h * (0.08f + i * 0.13f + (i % 2) * 0.03f), cw, cw * 0.42f, if (night) 0.3f else if (sunset) 0.55f else 0.6f)
+        val clear = sky == Weather.Sky.CLEAR
+        val breath = 0.5f + 0.5f * sin(t * 2f * PI.toFloat() / 5f)
+        if (night && sky != Weather.Sky.RAIN) {
+            for (i in 0 until 70) {
+                val twinkle = 0.5f + 0.5f * sin(t * (1.1f + (i % 5) * 0.35f) + stars[i * 3 + 2])
+                drawCircle(Color.White, (0.7f + (i % 4) * 0.35f) * density, Offset(stars[i * 3] * w, stars[i * 3 + 1] * h), alpha = (0.15f + 0.75f * twinkle) * if (clear) 1f else 0.45f)
             }
+            // every few seconds one falls
+            val cycle = t % 6f
+            if (cycle < 0.9f) {
+                val p = cycle / 0.9f
+                val n = (t / 6f).toInt()
+                val head = Offset(w * (0.35f + (n * 0.27f) % 0.6f) - p * w * 0.34f, h * (0.08f + (n * 0.17f) % 0.3f) + p * h * 0.14f)
+                drawLine(Brush.linearGradient(listOf(Color.White, Color.Transparent), head, head + Offset(w * 0.13f, -h * 0.054f)), head, head + Offset(w * 0.13f, -h * 0.054f), strokeWidth = 2f * density, cap = StrokeCap.Round, alpha = sin(p * PI.toFloat()))
+            }
+        }
+        if (clear) {
+            val r = w * (1.05f + 0.25f * breath)
+            spot(glow, w * 0.8f, h * 0.14f, r, r, (if (night) 0.2f else if (sunset) 0.2f else 0.55f) + 0.25f * breath)
+        }
+        // soft clouds drifting at their own pace, coming back on the other side; a clear sky keeps a few thin ones so it is never still
+        val count = if (clear) 4 else 7
+        val strength = when { clear && night -> 0.22f; clear && sunset -> 0.5f; clear -> 0.45f; night -> 0.34f; sunset -> 0.55f; else -> 0.65f }
+        for (i in 0 until count) {
+            val cw = w * (0.7f + (i % 3) * 0.28f)
+            val x = ((i * 0.31f * (w + cw)) + t * (16f + i * 5f) * density) % (w + cw) - cw / 2
+            val bob = sin(t * 0.45f + i * 1.7f) * 9f * density
+            spot(cloud, x, h * (0.07f + i * 0.135f) + bob, cw, cw * 0.4f, strength)
+        }
+        // small lights floating up, in every sky but rain
+        if (sky != Weather.Sky.RAIN) for (i in 0 until 14) {
+            val p = ((stars[i * 3 + 1] + t * (0.018f + (i % 4) * 0.007f)) % 1f)
+            val x = stars[i * 3] * w + sin(t * 0.6f + stars[i * 3 + 2]) * 22f * density
+            drawCircle(Color.White, (1.6f + (i % 3)) * density, Offset(x, h * (1f - p)), alpha = 0.55f * sin(p * PI.toFloat()))
         }
         if (sky == Weather.Sky.RAIN) {
             val color = if (night || sunset) Color(0xFFCBD8FF) else Color(0xFF4F6C93)
@@ -246,11 +308,13 @@ private fun DestroyedCity() {
 
 /** temperature and weather on a small see-through pill; nothing when the weather is not known */
 @Composable
-fun WeatherPill(modifier: Modifier = Modifier) {
+fun WeatherPill(vm: MainVM, modifier: Modifier = Modifier) {
     val scene = LocalScene.current
     val now = scene.weather ?: return
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing) PlaceDialog(vm) { choosing = false }
     Row(
-        modifier.clip(CircleShape).background(A.boxFill).border(1.dp, A.boxLine, CircleShape)
+        modifier.clip(CircleShape).background(A.boxFill).border(1.dp, A.boxLine, CircleShape).clickable { choosing = true }
             .padding(horizontal = 12.dp, vertical = 5.dp).testTag("weather-pill"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -267,17 +331,23 @@ fun WeatherPill(modifier: Modifier = Modifier) {
 fun BackgroundThemeSettings(vm: MainVM) {
     val mode by vm.store.bgMode.collectAsState()
     val ctx = LocalContext.current
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted -> if (granted) { vm.store.weatherCache = ""; WeatherRefresh.count.intValue++ } }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got -> if (got.values.any { it }) WeatherRefresh.again(vm) }
+    var choosing by remember { mutableStateOf(false) }
+    if (choosing) PlaceDialog(vm) { choosing = false }
     Text("Background theme", color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 2.dp, bottom = 8.dp))
     CardRow {
         Column(Modifier.weight(1f)) {
             Text("Beautiful UI", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("A soft sky that follows the time of day, with live weather; text turns light or dark with it. Your rough location goes to Open-Meteo for the weather and to Android for the place name; without the permission, ipapi.co places you by IP address.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+            Text("A soft sky that follows the time of day, with live weather; text turns light or dark with it. Your location (rounded to about 1 km) goes to Open-Meteo for the weather and to Android for the place name; without the permission, ipapi.co places you by IP address.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
         }
         AuraSwitch(mode == "beautiful", "bg-beautiful") { on ->
             vm.store.setBgMode(if (on) "beautiful" else "default")
-            if (on && !Weather.hasLocationPermission(ctx)) runCatching { ask.launch(Manifest.permission.ACCESS_COARSE_LOCATION) }
+            if (on && !Weather.hasLocationPermission(ctx)) runCatching { ask.launch(Weather.PERMISSIONS) }
         }
+    }
+    if (mode == "beautiful") {
+        Spacer(Modifier.height(8.dp))
+        PillButton("Change weather place", { choosing = true }, modifier = Modifier.testTag("weather-place"))
     }
     Spacer(Modifier.height(10.dp))
     CardRow {
