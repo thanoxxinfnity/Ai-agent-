@@ -857,6 +857,21 @@ fun CloudServicesSection(vm: MainVM) {
 
 // ------------------------------------------------------------------ YouTube
 
+@Composable
+fun SkillLibrarySection(vm: MainVM) {
+    val on by vm.extras.skillLibrary.collectAsState()
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val count = remember { com.aura.agent.data.SkillLibrary.entries(ctx).size }
+    CardRow {
+        Column(Modifier.weight(1f)) {
+            Text("Find skills by itself", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text("$count public skills for design, web, apps, games, 3D, video, slides, documents, code and more. The AI looks for the one that fits your task and works by it, you do not need to ask. " +
+                "A skill is fetched from its own GitHub repository when it is picked, and only the exact listed version is accepted.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        AuraSwitch(on, "skill-library") { vm.extras.setSkillLibrary(it) }
+    }
+}
+
 /** Reading YouTube links: on or off, an optional Data API key, and a test with any link. */
 @Composable
 fun YouTubeSection(vm: MainVM) {

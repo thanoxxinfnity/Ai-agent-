@@ -143,9 +143,9 @@ class ExtrasUiTest : UiBase() {
         assertTrue("connects", waitFor { text("Connected - 3 tools") }); assertTrue(ex.cloudMcpOn.value)
         assertTrue(ex.mcpServers.value.isEmpty())
         assertTrue("its tools reach the AI", hub.defs().any { it.name.startsWith("mcp__cloud_browser__") })
-        rule.onNodeWithTag("mcp-list").performScrollToNode(hasText("clipboard_copy")); rule.waitForIdle()
-        assertTrue(text("On this phone")); assertTrue(text("phone_status")); assertTrue(text("clipboard_copy"))
-        rule.onNodeWithTag("mcp-list").performScrollToNode(hasText("youtube_info")); assertTrue(text("youtube_info"))
+        for (t in listOf("On this phone", "phone_status", "clipboard_copy", "youtube_info", "make_game_apk")) {
+            rule.onNodeWithTag("mcp-list").performScrollToNode(hasText(t)); rule.waitForIdle(); assertTrue(t, text(t))
+        }
         rule.onNodeWithTag("mcp-list").performScrollToNode(hasTestTag("mcp-switch")); rule.waitForIdle()
         toggle(rule.onNodeWithTag("mcp-switch").assertIsOn())
         assertTrue(waitFor { text("Disconnected") }); assertFalse(ex.cloudMcpOn.value); assertTrue(hub.defs().isEmpty())

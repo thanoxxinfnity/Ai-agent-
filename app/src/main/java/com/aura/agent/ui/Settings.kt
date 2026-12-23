@@ -480,6 +480,7 @@ fun SettingsScreen(vm: MainVM) {
             item { Section("Storage") { StorageSection(vm) } }
             item { Section("Headless Blender & Godot Studio (3D Tools)") { StudioSection(vm) } }
             item { Section("YouTube") { YouTubeSection(vm) } }
+            item { Section("Skills") { SkillLibrarySection(vm) } }
             item { Section(stringResource(R.string.sec_images)) { ImageGeneratorsSection(vm) } }
             item { Section(stringResource(R.string.sec_scheduled)) { ScheduledChecksSection(vm) } }
             item { Section(stringResource(R.string.sec_rules)) { ApprovalRulesSection(vm) } }

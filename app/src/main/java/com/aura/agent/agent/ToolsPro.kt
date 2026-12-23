@@ -96,7 +96,7 @@ object ToolsPro {
     /** Tools a worker sub-agent may use. */
     val READ_ONLY = setOf(
         "search_code", "find_files", "read_lines", "github_read_file", "github_list_files", "github_whoami", "web_search", "web_fetch",
-        "github_list_repos", "github_list_runs", "github_latest_release", "use_skill",
+        "github_list_repos", "github_list_runs", "github_latest_release", "use_skill", "find_skills",
         "folder_list", "folder_read", "folder_search", "mcp_list", "api_list",
     )
 

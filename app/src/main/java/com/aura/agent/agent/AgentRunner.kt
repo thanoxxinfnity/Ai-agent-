@@ -698,7 +698,7 @@ class AgentRunner(private val app: App) {
 
     /** Window mode: the same instructions Aura always has, plus which tools exist when the sandbox itself runs the task. */
     fun windowPrompt(github: Boolean = false, team: com.aura.agent.data.AiTeam? = null, tasks: String = ""): String = systemPrompt(team = team, mode = CoreCode.mode(store, team)) + (if (tasks.isNotBlank()) "\n\n" + tasks else "") + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
-        "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check, watch, watch_stop, send_file, use_skill, task_create, task_update, task_list, browser_open, browser_handoff" + (if (team != null) ", ${Teams.TOOL}" else "") + (if (Company.on(app)) ", ${Company.RUN}, ${Company.STATUS}" else "") +
+        "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check, watch, watch_stop, send_file, use_skill, " + (if (app.extras.skillLibrary.value) "find_skills, " else "") + "task_create, task_update, task_list, browser_open, browser_handoff" + (if (team != null) ", ${Teams.TOOL}" else "") + (if (Company.on(app)) ", ${Company.RUN}, ${Company.STATUS}" else "") +
         (if (CoreCode.guarded(CoreCode.mode(store, team))) ", restore_file, lesson_save" else "") +
         (if (github) ", plus github_list_runs, github_wait_run, github_run_logs, github_latest_release, github_run_workflow and github_api" else "") + ". " +
         "For current facts, news, prices or versions call research (free live search across the web, news, Wikipedia and developer sites that also reads the best pages). " +
@@ -726,9 +726,10 @@ class AgentRunner(private val app: App) {
             company != null -> base + "\n\n" + Company.leadPrompt(company, store)
             else -> base
         }
-        if (skills.isEmpty()) return withTeam
+        val library = if (app.extras.skillLibrary.value) com.aura.agent.data.SkillLibrary.PROMPT else ""
+        if (skills.isEmpty()) return withTeam + library
         return withTeam + "\n\nAvailable skills (call use_skill with the name to load the full instructions when the task matches):\n" +
-            skills.joinToString("\n") { "- ${it.name}: ${it.description}" }
+            skills.joinToString("\n") { "- ${it.name}: ${it.description}" } + library
     }
 
     private fun toLlm(history: List<MessageEntity>): List<LlmMsg> {

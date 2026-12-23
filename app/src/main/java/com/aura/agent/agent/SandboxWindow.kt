@@ -213,6 +213,7 @@ class SandboxWindow(private val app: App) {
             putJsonArray("skills") {
                 for (sk in app.store.enabledSkills()) add(buildJsonObject { put("name", sk.name); put("description", sk.description); put("content", sk.instructions.take(30_000)) })
             }
+            if (app.extras.skillLibrary.value) put("library", com.aura.agent.data.SkillLibrary.packed(app))
             // where the files it gives the user are kept (Settings > Files Aura sends): uploaded from there, the chat keeps a link
             FileStores.forSandbox(app)?.let { put("store", it) }
         }

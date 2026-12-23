@@ -48,6 +48,7 @@ object Tools {
             "use_skill", "Load the full instructions of one of the enabled skills listed in the system prompt. Call it before starting work that matches a skill.",
             schema(listOf("name"), "name" to prop("string", "Skill name")),
         ),
+        com.aura.agent.data.SkillLibrary.def,
         ToolDef(
             "create_skill", "Save a reusable skill (a named set of instructions) so it is available in future chats.",
             schema(
@@ -145,7 +146,7 @@ object Tools {
 
     /** the tools that only look: they still work while the user has not approved a plan */
     val PLAN_ALLOWED: Set<String> by lazy {
-        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + LocalTools.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "search_memory", "delegate", "delegate_collect", Teams.TOOL, Company.RUN, Company.STATUS, "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list", "list_panels", "read_panel", "suggest_actions")
+        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + LocalTools.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "find_skills", "search_memory", "delegate", "delegate_collect", Teams.TOOL, Company.RUN, Company.STATUS, "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list", "list_panels", "read_panel", "suggest_actions")
     }
 
     suspend fun execute(ctx: ToolCtx, name: String, argsJson: String): String {
@@ -158,8 +159,12 @@ object Tools {
         if (name == "use_skill") {
             val n = a.s("name").orEmpty()
             val sk = store.enabledSkills().firstOrNull { it.name.equals(n, true) || it.id == n }
+            if (sk == null && ctx.app.extras.skillLibrary.value) com.aura.agent.data.SkillLibrary.entries(ctx.app).firstOrNull { it.name.equals(n, true) }
+                ?.let { return com.aura.agent.data.SkillLibrary.load(ctx.app, it) }
             return sk?.instructions ?: "ERROR: no enabled skill named '$n'. Available: ${store.enabledSkills().joinToString { it.name }}"
         }
+        if (name == com.aura.agent.data.SkillLibrary.FIND) return if (!ctx.app.extras.skillLibrary.value) "The skill library is switched off in Settings; go on without it."
+            else com.aura.agent.data.SkillLibrary.listing(com.aura.agent.data.SkillLibrary.entries(ctx.app), a.s("query").orEmpty())
         if (name == "create_skill") {
             val sk = com.aura.agent.data.Skill(
                 com.aura.agent.data.Ids.id(),
@@ -532,6 +537,7 @@ object Tools {
         Company.STATUS, "company_status" -> "Checking the Aurion board"
         "delegate_collect" -> "Collecting research"
         "use_skill" -> "Loading skill"
+        "find_skills" -> "Looking for a skill"
         "create_skill" -> "Saving skill"
         "github_whoami" -> "Checking GitHub account"
         "github_list_repos" -> "Listing repositories"

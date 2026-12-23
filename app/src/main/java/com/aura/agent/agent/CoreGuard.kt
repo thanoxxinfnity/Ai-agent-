@@ -289,7 +289,7 @@ class CoreGuard(
         const val RERUNS = 3
         const val AFTER_STOP = 3
         val READERS = setOf("read_lines", "search_code", "find_files", "github_read_file", "github_list_files", "folder_read", "folder_list", "folder_search",
-            "web_search", "web_fetch", "use_skill", "task_list", "task_create", "task_update", "restore_file", "lesson_save", "search_memory", "cloud_download")
+            "web_search", "web_fetch", "use_skill", "find_skills", "task_list", "task_create", "task_update", "restore_file", "lesson_save", "search_memory", "cloud_download")
 
         private val CHECK = Regex(
             "(gradlew?\\b[^|;&]*\\b(assemble|build|test|check|compile|lint|bundle)\\w*|\\b(npm|yarn|pnpm|bun)\\s+(run\\s+)?(build|test|lint|typecheck|check)\\b" +

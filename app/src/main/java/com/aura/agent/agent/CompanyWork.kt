@@ -34,8 +34,8 @@ class CompanyWork(private val app: App) {
     companion object {
         /** projects whose company runs right now on this phone */
         private val busy: MutableSet<String> = ConcurrentHashMap.newKeySet()
-        val WRITE_TOOLS = setOf("cloud_exec", "cloud_upload", "cloud_edit_file", "cloud_download", "read_lines", "search_code", "find_files", "web_search", "web_fetch", "use_skill", "restore_file", "lesson_save")
-        val READ_TOOLS = setOf("cloud_exec", "cloud_download", "read_lines", "search_code", "find_files", "web_search", "web_fetch", "use_skill")
+        val WRITE_TOOLS = setOf("cloud_exec", "cloud_upload", "cloud_edit_file", "cloud_download", "read_lines", "search_code", "find_files", "web_search", "web_fetch", "use_skill", "find_skills", "restore_file", "lesson_save")
+        val READ_TOOLS = setOf("cloud_exec", "cloud_download", "read_lines", "search_code", "find_files", "web_search", "web_fetch", "use_skill", "find_skills")
         val FILE_TOOLS = setOf("cloud_upload", "cloud_edit_file")
         private val BACKGROUND = Regex("(^|[^&])&\\s*$|\\bnohup\\b|\\bsetsid\\b|\\bdisown\\b")
 

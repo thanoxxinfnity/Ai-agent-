@@ -314,6 +314,10 @@ class Extras(ctx: Context) {
     fun setYoutubeKey(k: String) { _ytKey.value = k.trim(); prefs.edit().putString("youtubeKey", _ytKey.value).apply() }
     private val _ytAuto = MutableStateFlow(prefs.getBoolean("youtubeAuto", true))
     val youtubeAuto: StateFlow<Boolean> = _ytAuto.asStateFlow()
+    private val _skillLib = MutableStateFlow(prefs.getBoolean("skillLibrary", true))
+    /** the AI may look for a fitting skill in the public library by itself */
+    val skillLibrary: StateFlow<Boolean> = _skillLib.asStateFlow()
+    fun setSkillLibrary(on: Boolean) { _skillLib.value = on; prefs.edit().putBoolean("skillLibrary", on).apply() }
     private val _ytWatch = MutableStateFlow(prefs.getBoolean("youtubeWatch", true))
     /** also watch the picture, with the user's Gemini key */
     val youtubeWatch: StateFlow<Boolean> = _ytWatch.asStateFlow()
