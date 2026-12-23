@@ -29,6 +29,21 @@ class WeatherTest {
         assertEquals(true, Scene("beautiful", DayPhase.SUNSET).dark); assertEquals(false, Scene("beautiful", DayPhase.AFTERNOON).dark); assertEquals(true, Scene("beautiful", DayPhase.NIGHT).dark)
     }
 
+    @Test fun every_weather_code_gets_its_own_sky_and_lightning_comes_at_any_time_in_any_shape() {
+        fun sky(code: Int) = Weather.Now(20.0, code, 0).sky
+        assertEquals(listOf(Weather.Sky.CLEAR, Weather.Sky.CLOUDY, Weather.Sky.FOG, Weather.Sky.RAIN, Weather.Sky.SNOW, Weather.Sky.STORM), listOf(0, 3, 45, 63, 73, 95).map(::sky))
+        assertTrue(Weather.Now(20.0, 51, 0).heavy < Weather.Now(20.0, 65, 0).heavy)
+        assertEquals("a dark sky takes light text", true, Scene("beautiful", DayPhase.AFTERNOON, preview = Weather.Sky.STORM).dark)
+        // five minutes of storm: every kind comes, the waits differ, and it never flashes more than three times in a second (unsafe for some people)
+        val storm = com.aura.agent.ui.Storm(kotlin.random.Random(4)); val kinds = HashSet<Any>(); val starts = sortedSetOf<Float>()
+        val light = (0 until 300 * 60).map { val b = storm.strike(it / 60f, 1080f, 2340f); kinds += b.kind; starts += b.at; b.light(it / 60f - b.at) }
+        assertEquals(com.aura.agent.ui.Flash.entries.size, kinds.size)
+        val peaks = (1 until light.size - 1).filter { light[it] > 0.15f && light[it] > light[it - 1] && light[it] >= light[it + 1] }
+        assertTrue(peaks.all { p -> peaks.count { it in p until p + 60 } <= 3 })
+        val waits = starts.zipWithNext { a, b -> b - a }
+        assertTrue(waits.toString(), waits.size > 25 && waits.min() < 3f && waits.max() > 8f && waits.map { (it * 10).toInt() }.distinct().size > waits.size / 2)
+    }
+
     @Test fun a_town_typed_by_name_wins_over_the_ip_address() {
         val paths = mutableListOf<String>()
         val s = MockWebServer()

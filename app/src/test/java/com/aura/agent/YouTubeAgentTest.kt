@@ -40,6 +40,34 @@ class YouTubeAgentTest {
         assertEquals("It explains how rockets work.", r.lastAssistant.content)
     }
 
+    @Test fun with_a_gemini_key_the_video_is_watched_and_every_model_gets_what_was_seen() {
+        val m = Mock().start(); val app = Env.setup(m); yt.use(); app.store.setVoiceKey("gem-key")
+        val asked = java.util.concurrent.CopyOnWriteArrayList<Triple<String, String?, String>>()
+        val g = okhttp3.mockwebserver.MockWebServer()
+        g.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): okhttp3.mockwebserver.MockResponse {
+                asked += Triple(request.path.orEmpty(), request.getHeader("x-goog-api-key"), request.body.readUtf8())
+                // the first model is over its limit: the lighter one watches instead
+                return if (asked.size == 1) okhttp3.mockwebserver.MockResponse().setResponseCode(429).setBody("{}")
+                else okhttp3.mockwebserver.MockResponse().setBody("""{"candidates":[{"content":{"parts":[{"text":"hmm","thought":true},{"text":"[0:05] A red rocket stands on a beach."}]}}]}""")
+            }
+        }
+        g.start(); val old = com.aura.agent.net.VideoWatch.base; com.aura.agent.net.VideoWatch.base = g.url("/v1beta").toString(); com.aura.agent.net.VideoWatch.clearCache()
+        try {
+            m.script += m.text("It is red.")
+            val r = Env.run(app, "what colour is the rocket? https://youtu.be/dQw4w9WgXcQ")
+            val step = r.tools.single().content
+            assertTrue(step, step.contains("A red rocket stands on a beach") && step.contains("Rockets push gas") && !step.contains("hmm"))
+            assertTrue("the chat's own model reads the notes", bodies(m)[0].contains("A red rocket stands on a beach"))
+            val (path, key, body) = asked[1]
+            assertTrue(path, path.endsWith(":generateContent") && path != asked[0].first); assertEquals("gem-key", key)
+            assertTrue(body, body.contains("\"fileUri\":\"https://www.youtube.com/watch?v=dQw4w9WgXcQ\"") && body.contains("what colour is the rocket?"))
+            app.extras.setYoutubeWatch(false); asked.clear()
+            assertFalse(runBlocking { com.aura.agent.agent.LocalTools.youtube(app, "https://youtu.be/dQw4w9WgXcQ") }.contains("red rocket")); assertTrue(asked.isEmpty())
+        } finally { com.aura.agent.net.VideoWatch.base = old; g.shutdown() }
+        assertEquals("the newer kind of answer is read too", "Hi", com.aura.agent.net.VideoWatch.textOf("""{"steps":[{"type":"model_output","content":[{"type":"text","text":"Hi"}]}]}"""))
+    }
+
     @Test fun switched_off_nothing_is_read_but_the_ai_can_still_call_the_tool() {
         val m = Mock().start(); val app = Env.setup(m); yt.use(); app.extras.setYoutubeAuto(false)
         m.script += m.tool("youtube_info", """{"url":"https://www.youtube.com/watch?v=dQw4w9WgXcQ"}""")

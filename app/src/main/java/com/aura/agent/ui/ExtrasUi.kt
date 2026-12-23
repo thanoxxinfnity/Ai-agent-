@@ -879,6 +879,16 @@ fun YouTubeSection(vm: MainVM) {
             }
             AuraSwitch(auto, "youtube-auto") { vm.extras.setYoutubeAuto(it) }
         }
+        CardRow {
+            val watch by vm.extras.youtubeWatch.collectAsState()
+            vm.store.providers.collectAsState().value; vm.store.voiceKeyOwn.collectAsState().value
+            Column(Modifier.weight(1f)) {
+                Text("Watch the picture too", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text((if (vm.store.voiceKey().isBlank()) "Needs a Gemini API key (free at aistudio.google.com): add Google Gemini as a provider. " else "Your Gemini key is ready. ") +
+                    "Gemini opens the public video and notes scenes, actions and text on the screen, so any model can answer about them. Google gets the link and your question. It can take up to a minute; of long videos the first ${com.aura.agent.net.VideoWatch.MAX_SECONDS / 60} minutes are watched.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+            AuraSwitch(watch, "youtube-watch") { vm.extras.setYoutubeWatch(it) }
+        }
         if (key.isNotBlank()) CardRow {
             AIcon(R.drawable.ic_check, tint = A.ok, size = 18.dp)
             Spacer(Modifier.width(10.dp))
@@ -907,7 +917,8 @@ fun YouTubeSection(vm: MainVM) {
                 val r = vm.testYoutube(link)
                 bad = r.startsWith("ERROR")
                 note = if (bad) r.removePrefix("ERROR:").trim() else r.lineSequence().take(3).joinToString("\n") + "\n" +
-                    (r.lineSequence().firstOrNull { it.startsWith("Transcript (") }?.let { "Transcript: " + it.removePrefix("Transcript (").substringBeforeLast("):") } ?: "No transcript for this video.")
+                    (r.lineSequence().firstOrNull { it.startsWith("Transcript (") }?.let { "Transcript: " + it.removePrefix("Transcript (").substringBeforeLast("):") } ?: "No transcript for this video.") +
+                    (if (com.aura.agent.net.YouTube.SEEN in r) "\nWatched: yes, picture and sound." else "\n" + r.lineSequence().last())
                 busy = ""
             }
         }, primary = false, enabled = link.isNotBlank(), loading = busy == "test", modifier = Modifier.testTag("youtube-test"))

@@ -134,7 +134,7 @@ class ExtrasUiTest : UiBase() {
 
     @Test fun the_cloud_browser_from_cloud_services_and_the_phone_tools_are_listed_in_the_mcp_screen() {
         openSettings(); ex.setCloudMcpUrl(mcp.url); ex.setCloudMcpOn(false)
-        scrollTo("mcp-entry"); assertTrue("the entry counts the phone tools", text("3 tools run on this phone"))
+        scrollTo("mcp-entry"); assertTrue("the entry counts the phone tools", text("4 tools run on this phone"))
         rule.onNodeWithTag("mcp-entry").performClick(); rule.waitForIdle()
         assertTrue(text("Cloud browser")); assertTrue(text("Your browser server from Cloud services"))
         assertFalse("not saved as a server of its own", text("Nothing added yet"))

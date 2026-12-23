@@ -47,6 +47,8 @@ class YtException(msg: String, val network: Boolean = false) : Exception(msg)
  */
 object YouTube {
     const val MAX_TRANSCRIPT = 24_000
+    /** the most the AI gets about one video: the transcript, what was seen in it and the details */
+    const val MAX_FOR_MODEL = MAX_TRANSCRIPT + VideoWatch.MAX_NOTES + 2000
     private const val MAX_BODY = 3 * 1024 * 1024
     private const val CACHE = 12
     private const val CACHE_MS = 30 * 60_000L
@@ -346,8 +348,10 @@ object YouTube {
         return v
     }
 
+    const val SEEN = "Seen in the video (Aura watched it, picture and sound):"
+
     /** The text the AI reads. */
-    fun describe(v: YtVideo, maxDescription: Int = 600): String = buildString {
+    fun describe(v: YtVideo, maxDescription: Int = 600, seen: String = ""): String = buildString {
         append("YouTube video: ").append(v.title.ifBlank { "(title unknown)" }).append('\n')
         append("Channel: ").append(v.channel.ifBlank { "(unknown)" }).append('\n')
         append("Link: ").append(v.link).append('\n')
@@ -355,6 +359,7 @@ object YouTube {
         if (facts.isNotEmpty()) append(facts.joinToString(" | ")).append('\n')
         val d = v.description.trim()
         if (d.isNotBlank()) append("Description: ").append(if (d.length > maxDescription) d.take(maxDescription) + "..." else d).append('\n')
+        if (seen.isNotBlank()) append("\n").append(SEEN).append("\n").append(seen).append("\n")
         if (v.transcript.isNotBlank()) {
             val words = v.transcript.split(Regex("\\s+")).count { it.isNotBlank() && !it.startsWith("[") }
             append("\nTranscript (").append(listOf(v.transcriptLang.ifBlank { "captions" }, if (v.autoCaptions && !v.transcriptLang.contains("auto", true)) "auto-generated" else null).filterNotNull().joinToString(", "))

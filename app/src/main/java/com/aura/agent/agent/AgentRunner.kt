@@ -744,7 +744,7 @@ class AgentRunner(private val app: App) {
                 "assistant" -> LlmMsg("assistant", it.content, parseCalls(it.toolCalls), thinking = it.thinking.orEmpty(), thinkSig = it.thinkSig.orEmpty())
                 "tool" -> if (LinkReader.isAuto(it)) LlmMsg("user", LinkReader.forModel(it)) else LlmMsg(
                     "tool",
-                    if (i < recent && it.content.length > 1500) it.content.take(1500) + "\n...[older output trimmed]" else it.content.take(if (it.toolName == "youtube_info") YouTube.MAX_TRANSCRIPT + 2000 else 6000),
+                    if (i < recent && it.content.length > 1500) it.content.take(1500) + "\n...[older output trimmed]" else it.content.take(if (it.toolName == "youtube_info") YouTube.MAX_FOR_MODEL else 6000),
                     toolCallId = it.toolCallId, toolName = it.toolName,
                 )
                 "user" -> userMsg(it, i in recentUsers)

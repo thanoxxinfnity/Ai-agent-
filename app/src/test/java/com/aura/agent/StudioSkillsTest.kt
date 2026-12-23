@@ -55,6 +55,15 @@ class StudioSkillsTest {
         assertTrue(StudioSkills.GENERAL.all { it.instructions.length < 30_000 })
     }
 
+    @Test fun the_adapted_skills_are_offered_name_their_licence_and_only_point_to_skills_that_exist() {
+        val app = ApplicationProvider.getApplicationContext<App>()
+        val names = StudioSkills.GENERAL.map { it.name }
+        val ecc = StudioSkills.GENERAL.filter { "github.com/affaan-m/ECC" in it.instructions }
+        assertEquals(12, ecc.size); assertTrue(ecc.all { it.instructions.startsWith("# ") && "MIT License" in it.instructions })
+        ecc.forEach { s -> Regex("[Ss]kill:? `?([a-z]+-[a-z-]+)").findAll(s.instructions).forEach { assertTrue(s.name + " points to " + it.groupValues[1], it.groupValues[1] in names) } }
+        assertEquals("no two skills share a name", app.store.allSkills().size, app.store.allSkills().map { it.name }.distinct().size)
+    }
+
     @Test fun the_skills_carry_what_was_learned_on_a_real_studio() {
         val all = StudioSkills.ALL.associateBy { it.name }
         val godot = all.getValue("godot-games").instructions

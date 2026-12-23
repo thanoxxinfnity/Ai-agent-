@@ -17,10 +17,12 @@ import kotlin.coroutines.resume
 
 /** The weather behind the "Beautiful UI" wallpaper: Open-Meteo for the weather (free, no key), the phone's rough location or else the IP address for the place. */
 object Weather {
-    enum class Sky { CLEAR, CLOUDY, RAIN }
+    enum class Sky { CLEAR, CLOUDY, FOG, RAIN, STORM, SNOW }
 
     data class Now(val temp: Double, val code: Int, val at: Long, val place: String = "") {
-        val sky: Sky get() = when (code) { 0, 1 -> Sky.CLEAR; in 51..67, in 80..82, in 95..99 -> Sky.RAIN; else -> Sky.CLOUDY }
+        val sky: Sky get() = when (code) { 0, 1 -> Sky.CLEAR; in 95..99 -> Sky.STORM; in 51..67, in 80..82 -> Sky.RAIN; in 71..77, 85, 86 -> Sky.SNOW; 45, 48 -> Sky.FOG; else -> Sky.CLOUDY }
+        /** how hard it falls, 0 (drizzle) to 1 (downpour) */
+        val heavy: Float get() = when (code) { in 51..57 -> 0.1f; 61, 66, 71, 80, 85 -> 0.4f; 65, 67, 75, 82, 86, 96, 97, 99 -> 1f; else -> 0.7f }
         val label: String get() = when (code) {
             0, 1 -> "Clear"; 2 -> "Partly cloudy"; 3 -> "Cloudy"; 45, 48 -> "Fog"; in 51..57 -> "Drizzle"
             in 61..67, in 80..82 -> "Rain"; in 71..77, 85, 86 -> "Snow"; in 95..99 -> "Storm"; else -> "Cloudy"

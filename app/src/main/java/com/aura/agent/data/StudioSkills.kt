@@ -20,6 +20,19 @@ object StudioSkills {
         Meta("godot-pixel-25d", "Make a 2.5D pixel-art Godot game where characters look like little 3D models seen from above (sprite stacking): voxel models made in GDScript, outlines, cel shading, shadows, sway and bounce. Load it with godot-games."),
         Meta("create-pixel-art-video", "Create a pixel-art video (Reels, Shorts, a story, an intro) with voxel characters, effects, camera moves, a title and a soundtrack made in code, rendered on the sandbox with ply2d and ffmpeg, and always given to the user as an .mp4.", needsStudio = false),
         Meta("agent-reach", "Search and read content from many platforms with the read-only Agent Reach tool on the sandbox: web pages, YouTube subtitles, GitHub, Reddit, X, Bilibili, LinkedIn jobs, stock quotes and more, with install steps and what each error means. Load it when your own web tools fail or miss what the user needs.", needsStudio = false),
+        // adapted from ECC (MIT, see assets/licenses-ecc.txt); every text was read and cut to what Aura can do
+        Meta("frontend-design-direction", "Give a website, dashboard or app screen a clear design direction instead of a generic look: purpose, tone, hierarchy, content states, and a check of the rendered page. Load it before building or restyling UI.", needsStudio = false),
+        Meta("make-interfaces-feel-better", "Small details that make a UI feel polished: radius, alignment, shadows, text wrapping, motion, touch targets. Load it when a UI feels flat, cramped or unfinished.", needsStudio = false),
+        Meta("compose-multiplatform-patterns", "Jetpack Compose and Compose Multiplatform: screen state, navigation, theming, recomposition and performance. Load it for Compose UI work.", needsStudio = false),
+        Meta("kotlin-coroutines-flows", "Kotlin coroutines and Flow on Android: scopes, StateFlow, cancellation, errors, testing. Load it for async Kotlin code or concurrency bugs.", needsStudio = false),
+        Meta("android-clean-architecture", "Structure an Android or Kotlin Multiplatform project: modules, use cases, repositories, Room, Ktor, dependency injection.", needsStudio = false),
+        Meta("security-review", "Security checklist with code for logins, user input, uploads, secrets, API endpoints, payments and database rules. Load it before shipping anything with accounts, data or money.", needsStudio = false),
+        Meta("error-handling", "Solid error handling in TypeScript, Python and Go: typed errors, retries with backoff, error boundaries, messages users understand.", needsStudio = false),
+        Meta("postgres-patterns", "PostgreSQL and Supabase: schema, indexes, slow queries, row level security, pagination, queues.", needsStudio = false),
+        Meta("click-path-audit", "Find why a button does nothing or ends in the wrong state: trace every handler and state change in order. Load it when the code looks right but the UI misbehaves.", needsStudio = false),
+        Meta("seo", "Improve a site's search visibility: crawling, titles, structured data, Core Web Vitals, keywords.", needsStudio = false),
+        Meta("content-engine", "Write posts, threads, video scripts and content calendars made for each platform from the user's own material, without filler.", needsStudio = false),
+        Meta("short-video-distribution", "Get a finished vertical video ready for YouTube Shorts, Instagram Reels and TikTok: check the file, captions per platform, privacy and disclosure, the user's yes, then posting.", needsStudio = false),
         Meta("pixel-games-web", "Make a 2.5D pixel-art browser game in one HTML file with the ply2d library: voxel characters made in code, top-down camera, effects, phone touch controls, sound, and a browser test.", needsStudio = false),
     )
 
@@ -39,7 +52,7 @@ object StudioSkills {
             return load(metas).also { if (it.size == metas.size) cache = it }
         }
 
-    /** the game skills that need no studio (browser games run on any sandbox), always offered */
+    /** the skills that need no studio, always offered */
     val GENERAL: List<Skill>
         get() {
             always.takeIf { it.isNotEmpty() }?.let { return it }

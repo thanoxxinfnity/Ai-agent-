@@ -39,7 +39,12 @@ object LinkReader {
             for (vid in YouTube.links(u.content)) {
                 val id = callId(u.id, vid)
                 if (id in done || out.any { it.id == id }) continue
-                out += ToolCall(id, "youtube_info", buildJsonObject { put("url", "https://www.youtube.com/watch?v=$vid") }.toString())
+                out += ToolCall(id, "youtube_info", buildJsonObject {
+                    put("url", "https://www.youtube.com/watch?v=$vid")
+                    // what the user wants to know, so the right things in the picture are looked at
+                    val ask = u.content.replace(Regex("\\S*youtu\\S*"), " ").replace(Regex("\\s+"), " ").trim().take(500)
+                    if (ask.isNotBlank()) put("question", ask)
+                }.toString())
             }
         }
         return out.take(MAX_PER_TURN)
@@ -49,11 +54,11 @@ object LinkReader {
     fun forModel(m: MessageEntity): String =
         if (m.isError || m.content.startsWith("ERROR")) "[Aura tried to read the YouTube link in the message above before your answer, but could not: " +
             m.content.removePrefix("ERROR:").trim().take(600) + " You may call youtube_info once more, or answer without it and say so.]"
-        else "[Aura read the YouTube link in the message above before your answer. Use this; do not call youtube_info for this video again.]\n" +
-            m.content.take(YouTube.MAX_TRANSCRIPT + 2000)
+        else "[Aura read the YouTube link in the message above before your answer. Use this; do not call youtube_info for this video again, unless the user asks about something in the picture that is not covered here: then call it with that question.]\n" +
+            m.content.take(YouTube.MAX_FOR_MODEL)
 
-    private fun urlOf(c: ToolCall) = runCatching {
-        ((kotlinx.serialization.json.Json.parseToJsonElement(c.args) as JsonObject)["url"] as? JsonPrimitive)?.contentOrNull
+    private fun arg(c: ToolCall, k: String) = runCatching {
+        ((kotlinx.serialization.json.Json.parseToJsonElement(c.args) as JsonObject)[k] as? JsonPrimitive)?.contentOrNull
     }.getOrNull().orEmpty()
 
     /**
@@ -71,7 +76,7 @@ object LinkReader {
             dao.upsertMessage(ph)
             app.runner.live.update { it + (ph.id to "") }
             try {
-                val res = LocalTools.youtube(app, urlOf(c)) { line -> app.runner.live.update { m -> if (ph.id in m) m + (ph.id to line) else m } }
+                val res = LocalTools.youtube(app, arg(c, "url"), question = arg(c, "question")) { line -> app.runner.live.update { m -> if (ph.id in m) m + (ph.id to line) else m } }
                 val done = ph.copy(content = res, isError = res.startsWith("ERROR"))
                 dao.upsertMessage(done)
                 texts += forModel(done)

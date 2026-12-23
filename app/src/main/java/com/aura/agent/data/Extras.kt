@@ -314,6 +314,10 @@ class Extras(ctx: Context) {
     fun setYoutubeKey(k: String) { _ytKey.value = k.trim(); prefs.edit().putString("youtubeKey", _ytKey.value).apply() }
     private val _ytAuto = MutableStateFlow(prefs.getBoolean("youtubeAuto", true))
     val youtubeAuto: StateFlow<Boolean> = _ytAuto.asStateFlow()
+    private val _ytWatch = MutableStateFlow(prefs.getBoolean("youtubeWatch", true))
+    /** also watch the picture, with the user's Gemini key */
+    val youtubeWatch: StateFlow<Boolean> = _ytWatch.asStateFlow()
+    fun setYoutubeWatch(on: Boolean) { _ytWatch.value = on; prefs.edit().putBoolean("youtubeWatch", on).apply() }
     fun setYoutubeAuto(on: Boolean) { _ytAuto.value = on; prefs.edit().putBoolean("youtubeAuto", on).apply() }
 
     // ---- the user's own sandbox: a tunnel (ngrok/cloudflared/...) to a machine running the app's exec_server.py.

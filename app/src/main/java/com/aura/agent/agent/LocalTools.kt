@@ -4,6 +4,7 @@ import android.content.ClipData
 import android.content.Context
 import com.aura.agent.App
 import com.aura.agent.net.ToolDef
+import com.aura.agent.net.VideoWatch
 import com.aura.agent.net.YouTube
 import com.aura.agent.net.YtException
 import kotlinx.serialization.json.*
@@ -30,14 +31,15 @@ object LocalTools {
         Tool(
             ToolDef(
                 "youtube_info",
-                "Read a YouTube video: its title, channel, length, description and the full transcript of what is said in it (from its captions). " +
-                    "Use it whenever the user mentions a YouTube video you have not read yet, then answer from the transcript (quote the [m:ss] times). " +
+                "Read and watch a YouTube video without a browser: its title, channel, length, description, the full transcript of what is said in it, and, when the user has a Gemini key, notes on what is seen in it (scenes, actions, text on the screen). " +
+                    "Use it whenever the user mentions a YouTube video you have not read yet, then answer from the result (quote the [m:ss] times). " +
                     "Links in the user's message are usually read for you already: look for the result above before calling this.",
                 schema(listOf("url"), "url" to prop("string", "The video link (youtube.com/watch?v=..., youtu.be/..., /shorts/...) or its 11-character id"),
+                    "question" to prop("string", "What to look for in the picture and sound, for example: which tools does he use at 2:10 (optional)"),
                     "language" to prop("string", "Preferred caption language code, for example hi or en (optional)")),
             ),
             "Reading the YouTube video", readOnly = true,
-        ) { ctx, a -> youtube(ctx.app, a.s("url").orEmpty(), a.s("language"), ctx.onStatus) },
+        ) { ctx, a -> youtube(ctx.app, a.s("url").orEmpty(), a.s("language"), a.s("question").orEmpty(), ctx.onStatus) },
         Tool(
             ToolDef("phone_status", "This phone right now: battery level and charging, free storage, free memory (RAM), network (Wi-Fi, mobile data, offline), local time and time zone, Android version and model.", schema(emptyList())),
             "Checking the phone", readOnly = true,
@@ -89,14 +91,23 @@ object LocalTools {
     fun ytLangs(app: App, asked: String? = null): List<String> =
         listOfNotNull(asked?.trim()?.lowercase()?.takeIf { it.matches(Regex("[a-z]{2,3}(-[a-z0-9]+)?")) }, app.extras.language.value, "en").distinct()
 
-    suspend fun youtube(app: App, url: String, language: String? = null, onStatus: (String) -> Unit = {}): String {
+    suspend fun youtube(app: App, url: String, language: String? = null, question: String = "", onStatus: (String) -> Unit = {}): String {
         val id = YouTube.videoId(url) ?: return "ERROR: that is not a YouTube video link. Give a link like https://www.youtube.com/watch?v=... or https://youtu.be/..."
-        return try {
-            val v = YouTube.read(id, YouTube.Options(app.extras.youtubeKey.value, ytLangs(app, language), ytGateway(app), onStatus))
-            YouTube.describe(v)
-        } catch (e: YtException) {
-            "ERROR: could not read the YouTube video $id: ${e.message}" + if (e.network) " (the network looks slow or offline; it can be tried again)" else ""
+        val read = runCatching { YouTube.read(id, YouTube.Options(app.extras.youtubeKey.value, ytLangs(app, language), ytGateway(app), onStatus)) }
+            .onFailure { if (it !is YtException) throw it }
+        val key = app.store.voiceKey()
+        val e = read.exceptionOrNull() as YtException?
+        var seen = ""
+        val note = when {
+            !app.extras.youtubeWatch.value -> "Aura did not watch the picture (switched off in Settings > YouTube), so what is only seen is not known."
+            key.isBlank() -> "Aura only read the words. To also watch the picture it needs a Gemini API key (free at aistudio.google.com, saved in Settings as the Google Gemini provider)."
+            else -> try { seen = VideoWatch.watch(key, id, question, read.getOrNull()?.durationSec, onStatus); "" }
+                catch (w: VideoWatch.WatchException) { "Aura could not watch the picture: ${w.message}" }
         }
+        val v = read.getOrNull()
+        if (v == null) return if (seen.isNotBlank()) "YouTube video: https://www.youtube.com/watch?v=$id\n\n${YouTube.SEEN}\n$seen"
+            else "ERROR: could not read the YouTube video $id: ${e?.message}" + if (e?.network == true) " (the network looks slow or offline; it can be tried again)" else ""
+        return YouTube.describe(v, seen = seen) + if (note.isNotBlank()) "\n$note" else ""
     }
 
     // ------------------------------------------------------------ the phone
