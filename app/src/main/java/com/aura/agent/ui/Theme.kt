@@ -45,7 +45,13 @@ class AuraColors(
         val raised = if (fire) Color(0xFF2E201C) else if (dark) Color(0xFF272850) else Color(0xFFFFFFFF)
         val glass = Color.White.copy(alpha = if (dark) 0.13f else 0.46f)
         val line = Color.White.copy(alpha = if (dark) 0.26f else 0.75f)
-        return AuraColors(sheet, raised, text, if (dark) Color(0xFFE4E1D8) else Color(0xFF3B3A36), accent, onAccent, border, bubble, code, danger, dark, ok, think,
+        return AuraColors(sheet, raised, text, if (dark) Color(0xFFE4E1D8) else Color(0xFF3B3A36),
+            accent = if (dark) Color(0xFFF2A081) else Color(0xFFB04E2C), onAccent = onAccent,
+            // lines, chips and code take the same tint, so nothing beige or grey sticks out of a blue or red sheet
+            border = if (dark) Color.White.copy(alpha = 0.22f) else Color(0xFF17324E).copy(alpha = 0.18f),
+            bubble = if (fire) Color(0xFF3B2A25) else if (dark) Color(0xFF32345F) else Color(0xFFE2ECF5),
+            code = if (fire) Color(0xFF19100E) else if (dark) Color(0xFF13142B) else Color(0xFFEAF1F8),
+            danger = danger, dark = dark, ok = ok, think = think,
             page = Color.Transparent, userFill = glass, boxFill = glass, boxLine = line, answerFill = glass, glassLine = line)
     }
 }

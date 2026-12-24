@@ -97,6 +97,7 @@ class SandboxWindow(private val app: App) {
     suspend fun submit(chatId: String) {
         // a YouTube link in the message is read on the phone first, so the sandbox model gets the video with the message
         runCatching { LinkReader.readNow(app, chatId) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
+        closeBrowser(chatId)   // the finished browser card belongs to the task before
         val row = MessageEntity(Ids.id(), chatId, "switch", SENDING, Ids.now() + 1, toolName = WINDOW, toolArgs = "0")
         dao.upsertMessage(row)
         nameChat(chatId)
@@ -334,6 +335,7 @@ class SandboxWindow(private val app: App) {
                 "error" -> failedText = s("d")
             }
         }
+        p.web?.let { w -> browsers.update { it + (chatId to LiveBrowser.of(id, w)) } }
         if (p.tunnel && !p.done) tunnel(chatId)
         if (p.asks.isNotEmpty() && !p.done) relay(chatId, id, p.asks)
         else if (p.phone == true && !p.done) follow(chatId)   // its model is reached only through this phone: be ready for the next call
@@ -384,7 +386,28 @@ class SandboxWindow(private val app: App) {
     }
 
     /** a browser a sandbox task is using: the live view reads it from [task]; [ask] = what the agent asked the user to do in it */
-    data class LiveBrowser(val task: String, val ask: String = "")
+    data class LiveBrowser(
+        val task: String, val ask: String = "",
+        /** the step now: "Opening github.com", why the AI does it, and whether it uses the browser, reads a page or searches */
+        val act: String = "", val why: String = "", val url: String = "", val kind: String = "browser",
+        val steps: List<WebStep> = emptyList(),
+        /** the task ended: the last picture and the steps stay until the next message or until the user closes the card */
+        val done: Boolean = false,
+    ) {
+        companion object {
+            private fun JsonObject.s(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
+            fun of(task: String, w: JsonObject) = LiveBrowser(task, w.s("ask"), w.s("act"), w.s("why"), w.s("url"), w.s("kind").ifBlank { "browser" },
+                (w["steps"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.map { WebStep(it.s("act"), it.s("why"), it.s("kind")) })
+        }
+    }
+
+    data class WebStep(val act: String, val why: String, val kind: String)
+
+    /** the user closed the card of a finished task */
+    fun closeBrowser(chatId: String) { browsers.update { if (it[chatId]?.done == true) it - chatId else it } }
+
+    /** the last picture the card showed */
+    fun lastScreen(chatId: String): com.aura.agent.net.LiveScreen? = browsers.value[chatId]?.let { lastScreens["$chatId|${it.task}"] }
 
     /** chats whose sandbox task has a browser open, shown live above the message box until the task ends */
     val browsers = MutableStateFlow<Map<String, LiveBrowser>>(emptyMap())
@@ -627,7 +650,9 @@ class SandboxWindow(private val app: App) {
 
     /** Everything was read: show the end of the task, remove the task (and its key) from the sandbox, and tell the user if the app is closed. */
     private suspend fun deliver(row: MessageEntity, taskId: String, error: String?) {
-        browsers.update { it - row.chatId }; lastScreens.keys.removeIf { it.startsWith("${row.chatId}|") }
+        // the picture of where it ended is read once more before the task is removed from the sandbox
+        if (browsers.value[row.chatId]?.kind != "search") runCatching { kotlinx.coroutines.withTimeout(4_000) { screen(row.chatId) } }
+        browsers.update { m -> m[row.chatId]?.takeIf { it.steps.isNotEmpty() }?.let { m + (row.chatId to it.copy(done = true, ask = "")) } ?: (m - row.chatId) }
         if (error != null) dao.upsertMessage(MessageEntity("w-$taskId-end", row.chatId, "assistant", error, row.createdAt + 1, isError = true))
         dao.deleteMessage(row.id)
         resumes.remove(row.id)

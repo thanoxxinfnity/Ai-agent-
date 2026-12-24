@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "36"
+VERSION = "37"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -470,13 +470,166 @@ def _wait_handoff(task):
         raise Cancelled()
 
 
+# ---------- what the agent does on the web, for the card in the chat: the site, the step, why, and a picture of the page ----------
+WEB_STEPS = 12
+WHY = {"type": "string", "description": "One short sentence for the user, in the user's language: why you do this step. Never a password or key."}
+
+
+def _web_act(name, a):
+    """one browser step in plain words. What is typed is never shown: it can be a password."""
+    def short(x, n=50):
+        x = " ".join(str(x or "").split())
+        return x if len(x) <= n else x[:n - 3] + "..."
+    what = short(a.get("element"))
+    if name in ("browser_open", "browser_navigate", "browser_tab_new"):
+        return "Opening " + (_host(str(a.get("url") or "")) or "a page")
+    if name == "browser_click":
+        return "Clicking " + (what or "on the page")
+    if name in ("browser_type", "browser_fill", "browser_fill_form"):
+        return "Typing into " + what if what else "Filling in the page"
+    if name == "browser_press_key":
+        k = str(a.get("key") or "")
+        return "Pressing " + k if len(k) > 1 else "Typing on the page"
+    if name in ("browser_select_option", "browser_hover"):
+        return ("Choosing in " if name == "browser_select_option" else "Pointing at ") + (what or "the page")
+    if name in ("browser_navigate_back", "browser_back"):
+        return "Going back"
+    if name == "browser_scroll":
+        return "Scrolling the page"
+    if name.startswith("browser_wait"):
+        return "Waiting for the page"
+    if name == "browser_file_upload":
+        return "Uploading a file"
+    if name == "browser_close":
+        return "Closing the page"
+    if name == "browser_handoff":
+        return "Waiting for you in the browser"
+    if name in ("browser_take_screenshot", "browser_screenshot"):
+        return "Looking at the page"
+    return "Reading the page"
+
+
+def _web_step(task, name, a):
+    """notes a step on the web before it runs; the app reads the notes with every poll (GET /agent/events, "web")"""
+    if name.startswith("browser_"):
+        kind, act = "browser", _web_act(name, a)
+    elif name == "fetch_url":
+        kind, act = "read", "Reading " + (_host(str(a.get("url") or "")) or "a page")
+    elif name in ("web_search", "research"):
+        kind, act = "search", ("Searching the web: " if name == "web_search" else "Researching: ") + " ".join(str(a.get("query") or a.get("question") or "").split())[:90]
+    else:
+        return
+    root = _root(task)
+    secrets = _task_secrets(root)
+    why = " ".join(str(a.get("why") or "").split())[:200]
+    if not why:
+        # what the agent said just before the step, when it said something
+        with AGENTS_LOCK:
+            last = root["events"][-4:]
+        said = next((e.get("d") or "" for e in reversed(last) if e.get("t") == "text"), "")
+        said = [x.strip(" *#>-`") for x in said.strip().splitlines() if x.strip(" *#>-`")]
+        why = said[-1][:200] if said else ""
+    url = str(a.get("url") or "") if name in ("browser_open", "browser_navigate", "browser_tab_new", "fetch_url") else ""
+    with AGENTS_LOCK:
+        w = root.get("web") or {"steps": []}
+        if not url and kind == "browser":
+            url = root.get("web_page") or ""
+        if kind == "browser" and url:
+            root["web_page"] = url
+        step = {"act": _hide(act, secrets), "why": _hide(why, secrets), "url": _hide(url, secrets)[:400], "kind": kind}
+        root["web"] = dict(step, steps=(w["steps"] + [step])[-WEB_STEPS:])
+    if kind == "read" and url.startswith(("http://", "https://")):
+        _web_shot(root, url)
+
+
+def _web_shot(root, url):
+    """a picture of a page the agent reads without the browser, made on the side: the reading never waits for it"""
+    with AGENTS_LOCK:
+        root["web_shot_want"] = url
+        if root.get("web_shot_on"):
+            return   # the picture being made is followed by the newest one asked for
+        root["web_shot_on"] = True
+
+    def work():
+        done = None
+        while True:
+            with AGENTS_LOCK:
+                want = root.get("web_shot_want")
+                if want == done or root.get("done") or root.get("cancel"):
+                    root["web_shot_on"] = False
+                    return
+            done = want
+            data = _page_picture(want)
+            if data:
+                root["web_shot"] = (base64.b64encode(data).decode(), time.time(), want)
+    threading.Thread(target=work, daemon=True).start()
+
+
+def _page_picture(url):
+    """the top of a page as a small picture (JPEG when this machine can make one, else PNG), or None"""
+    import tempfile
+    light, full = _obscura_exe(), None
+    if not light:
+        try:
+            full = _browser_exe()
+        except Exception:
+            full = None
+        if not full:
+            return None
+    d = tempfile.mkdtemp(prefix="aura-pic-")
+    png, jpg = os.path.join(d, "p.png"), os.path.join(d, "p.jpg")
+    try:
+        if light:
+            cmd = _obscura_args(light) + ["fetch", url, "--timeout", "20", "--screenshot", png]
+        else:
+            port = _proxy_start()
+            cmd = [full, "--headless", "--no-sandbox", "--disable-gpu", "--hide-scrollbars", "--window-size=1280,720", "--timeout=15000",
+                   "--user-data-dir=" + os.path.join(d, "u"), "--screenshot=" + png] + (["--proxy-server=http://127.0.0.1:%d" % port] if port else []) + [url]
+        p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
+        try:
+            p.wait(timeout=35)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+        if not os.path.isfile(png):
+            return None
+        if os.path.getsize(png) > 120000:
+            try:
+                try:
+                    from PIL import Image
+                    Image.open(png).convert("RGB").save(jpg, quality=72)
+                except ImportError:
+                    if shutil.which("ffmpeg"):
+                        subprocess.run(["ffmpeg", "-y", "-loglevel", "quiet", "-i", png, "-q:v", "6", jpg], stdin=subprocess.DEVNULL, timeout=15)
+            except Exception:
+                pass
+        out = jpg if os.path.isfile(jpg) and os.path.getsize(jpg) else png
+        if os.path.getsize(out) > 3000000:
+            return None
+        with open(out, "rb") as f:
+            return f.read()
+    except Exception:
+        return None
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+
+
+def _web_now(t):
+    """what the app's card shows, or None when the task has not used the web"""
+    w = t.get("web")
+    if not w:
+        return None
+    h = t.get("handoff") or {}
+    return dict(w, ask=h.get("reason", "") if h.get("by") == "agent" else "", user=bool(h))
+
+
 def _browser_opened(task, out):
     """the open browser's tools join the task, and the app shows the live view"""
     have = {(t.get("function") or {}).get("name") for t in task["tools"]}
     for t in MCP.cached:
         if t["name"] not in have:
             task["tools"].append({"type": "function", "function": {"name": t["name"], "description": t["description"],
-                                                                    "parameters": t.get("inputSchema") or {"type": "object", "properties": {}}}})
+                                                                    "parameters": _with_why(t.get("inputSchema"))}})
     if not task.get("browser"):
         task["browser"] = True
         _agent_event(task, {"t": "browser", "on": True})
@@ -485,8 +638,15 @@ def _browser_opened(task, out):
                ", ".join(sorted(MCP.names())), out)), False
 
 
+def _with_why(schema):
+    s = dict(schema or {"type": "object"})
+    s["properties"] = dict(s.get("properties") or {}, why=WHY)
+    return s
+
+
 def _browser_tool(name, a, task):
     """browser_open, browser_handoff and the browser server's own tools. None for any other tool."""
+    a.pop("why", None)   # for the user's card only; the browser server does not know it
     if name == "browser_open":
         kind = str(a.get("browser") or "").lower()
         busy = _browser_in_use(task)
@@ -746,7 +906,7 @@ AGENT_TOOLS = [
     _fn("research", "Live research for free: searches the web, news, Wikipedia and developer sites, reads the best pages and returns the "
         "relevant parts with their addresses. Use it for current facts, news, prices, versions and anything after your training.",
         {"question": {"type": "string"}}, ["question"]),
-    _fn("fetch_url", "Download a web page or file (http/https GET) and return its text.", {"url": {"type": "string"}}, ["url"]),
+    _fn("fetch_url", "Download a web page or file (http/https GET) and return its text.", {"url": {"type": "string"}, "why": WHY}, ["url"]),
 ]
 
 
@@ -1086,14 +1246,8 @@ def _activity(name, a):
         return "Working in your 3D studio: " + short(a.get("command"), 40)
     if name == "studio_send_file":
         return "Sending " + (os.path.basename(str(a.get("path") or "")) or "a file") + " from your 3D studio"
-    if name in ("browser_open", "browser_navigate"):
-        return "Opening " + (urllib.parse.urlparse(str(a.get("url") or "")).netloc or "the browser")
-    if name == "browser_handoff":
-        return "Waiting for you in the browser"
-    if name in ("browser_click", "browser_type", "browser_press_key", "browser_select_option", "browser_fill_form", "browser_hover"):
-        return "Using the page: " + short(a.get("element") or a.get("text") or a.get("key") or "", 40)
     if name.startswith("browser_"):
-        return "Looking at the page"
+        return _web_act(name, a)
     if name == "watch":
         return "Starting a watch: " + short(a.get("description") or a.get("command"), 45)
     if name == "watch_stop":
@@ -3909,9 +4063,10 @@ BROWSER_TOOLS = [
         "forms, read pages that need JavaScript, take screenshots. The user watches it live in the app and can take over. Once it is open the "
         "browser_* tools (browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_take_screenshot and more) are "
         "yours: take a browser_snapshot to see the page and the refs to click. When a site needs the user (a login, a one-time code, a captcha, a "
-        "payment), call browser_handoff and say what they should do. Leave browser empty normally; light is a small fast browser for reading and "
+        "payment), call browser_handoff and say what they should do. Use this, not browser scripts of your own in bash: the user sees only this one. "
+        "Give why with your steps: the user reads it next to the live picture. Leave browser empty normally; light is a small fast browser for reading and "
         "ordinary forms, full is Chromium, for uploads, video, games and checking exactly how a page looks.",
-        {"url": {"type": "string"}, "browser": {"type": "string", "enum": ["light", "full"]}}, ["url"]),
+        {"url": {"type": "string"}, "browser": {"type": "string", "enum": ["light", "full"]}, "why": WHY}, ["url"]),
     _fn("browser_handoff", "Hand the browser to the user and wait until they hand it back: for a login, a one-time code, a captcha or a choice only "
         "they can make. Say exactly what they should do. Returns when they are done; then take a browser_snapshot to see the page.",
         {"reason": {"type": "string"}}, ["reason"]),
@@ -6028,6 +6183,12 @@ def _company_status(task, a):
 
 
 def _agent_tool(name, args_json, task):
+    if name.startswith("browser_") or name in ("fetch_url", "web_search", "research"):
+        try:
+            a = json.loads(args_json or "{}")
+            _web_step(task, name, a if isinstance(a, dict) else {})
+        except Exception:
+            pass   # the card is a help for the user, never a reason for a step to fail
     cc = task.get("cc")
     if cc is None:
         return _agent_tool_raw(name, args_json, task)
@@ -6741,7 +6902,7 @@ class H(BaseHTTPRequestHandler):
                     if t is None:
                         return self._send(404, {"error": "unknown task (the server may have restarted)"})
                     return self._send(200, {"events": t["events"][after:], "done": t["done"], "next": len(t["events"]),
-                                            "live": t.get("live") or "", "asks": [] if t["done"] else _asks(t), "phone": _needs_phone(t),
+                                            "live": t.get("live") or "", "web": _web_now(t), "asks": [] if t["done"] else _asks(t), "phone": _needs_phone(t),
                                             "tunnel": bool(not t["done"] and t.get("relay") and (_tun_wanted() or TUN_NEW)), "unread": [x.get("text", "") if isinstance(x, dict) else x for x in (t.get("inbox") or [])] if t["done"] else []})
             if u.path == "/agent/screen":
                 # the live view: the browser's page now, and whether the user has it
@@ -6749,10 +6910,19 @@ class H(BaseHTTPRequestHandler):
                     t = AGENTS.get((q.get("task") or [""])[0])
                 if t is None:
                     return self._send(404, {"error": "unknown task (the server may have restarted)"})
-                if not t.get("browser"):
+                w = t.get("web") or {}
+                if not t.get("browser") and not w:
                     return self._send(200, {"on": False})
-                got = MCP.shot()
-                url, title = MCP.page() if (q.get("page") or ["1"])[0] == "1" else ("", "")
+                if w and w.get("kind") != "browser":
+                    # pages read without the browser: the picture made of the last one
+                    pic = t.get("web_shot")
+                    got = pic if pic else (MCP.last_shot if t.get("browser") else None)
+                    url, title = (pic[2] if pic else w.get("url") or ""), ""
+                else:
+                    got = MCP.shot()
+                    url, title = MCP.page() if (q.get("page") or ["1"])[0] == "1" else ("", "")
+                    if url:
+                        t["web_page"] = url
                 h = t.get("handoff") or {}
                 # a picture the app already has is not sent again (a page that does not change costs almost nothing on a slow network)
                 img = got[0] if got else ""

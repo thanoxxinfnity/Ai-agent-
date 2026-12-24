@@ -15,6 +15,8 @@ def script(path, text):
 FAKE = r'''#!%s
 import json, sys
 if "--version" in sys.argv: print("obscura test"); sys.exit(0)
+if "--screenshot" in sys.argv:
+    open(sys.argv[sys.argv.index("--screenshot") + 1], "wb").write(b"\x89PNG picture of the page"); sys.exit(0)
 if "fetch" in sys.argv: print("# Shop\n\nMade by JavaScript: 42 apples\n" + "Fresh fruit every day. " * 20); sys.exit(0)
 title = ["Shop"]
 T = %r
@@ -44,8 +46,8 @@ os.makedirs(os.path.join(d, "bin"), exist_ok=True); script(os.path.join(d, "bin"
 PAGE = b"""<html><head><title>Shop</title></head><body style="margin:0"><button style="width:600px;height:600px" onclick="document.title='Clicked'">Go</button>
 <div id=x></div><script>document.getElementById('x').textContent='Made by JavaScript: '+(6*7)+' apples. '+'Fresh fruit every day. '.repeat(20)</script></body></html>"""
 WEB = free_port()
-SCRIPT = [("fetch_url", {"url": "http://127.0.0.1:%d/" % WEB}), ("browser_open", {"url": "http://127.0.0.1:%d/" % WEB, "browser": "light"}),
-          ("browser_handoff", {"reason": "tap Go"}), ("browser_snapshot", {}), ("browser_open", {"url": "http://127.0.0.1:%d/" % WEB, "browser": "full"}),
+SCRIPT = [("fetch_url", {"url": "http://127.0.0.1:%d/" % WEB, "why": "To see the price"}), ("browser_open", {"url": "http://127.0.0.1:%d/" % WEB, "browser": "light"}),
+          ("browser_handoff", {"reason": "tap Go"}), ("browser_snapshot", {"why": "To check the title"}), ("browser_open", {"url": "http://127.0.0.1:%d/" % WEB, "browser": "full"}),
           ("browser_open", {"url": "http://127.0.0.1:%d/" % WEB, "browser": "light"})]
 tools, results = [], []
 class H(BaseHTTPRequestHandler):
@@ -59,6 +61,7 @@ class H(BaseHTTPRequestHandler):
         if "tools" not in b: return send({"content": "**Goal** test"}, "stop")
         done = [m for m in b["messages"] if m["role"] == "tool"]
         tools.append(sorted(t["function"]["name"] for t in b["tools"] if t["function"]["name"].startswith("browser_"))); results[:] = [str(m["content"]) for m in done]
+        if len(done) == 1: time.sleep(2.5)   # the model thinks: the picture of the page that was read is made meanwhile
         if len(done) < len(SCRIPT):
             n, a = SCRIPT[len(done)]
             return send({"tool_calls": [{"index": 0, "id": "c%d" % len(done), "function": {"name": n, "arguments": json.dumps(a)}}]}, "tool_calls")
@@ -77,9 +80,11 @@ try:
         except Exception: time.sleep(0.2)
     tid = call("/agent/start", {"spec": {"url": "http://127.0.0.1:%d/v1" % WEB, "model": "m", "headers": {}}, "system": "s", "light": True,
                                 "messages": [{"role": "user", "content": "look at the shop"}], "chat": "c"})["task"]
-    cur, evs, t0, screen, after, p = 0, [], time.time(), {}, {}, {}
+    cur, evs, t0, screen, after, p, notes, read = 0, [], time.time(), {}, {}, {}, [], {}
     while time.time() - t0 < 60:
         p = call("/agent/events?task=%s&after=%d" % (tid, cur)); evs += p["events"]; cur = p["next"]
+        if p.get("web"): notes.append(p["web"])
+        if not read.get("img") and p.get("web") and p["web"]["kind"] == "read": read = call("/agent/screen?task=" + tid)
         if not screen and any(e["t"] == "browser" and e.get("ask") for e in evs):
             screen = call("/agent/screen?task=" + tid); call("/agent/screen_input", {"task": tid, "kind": "click", "x": 0.1, "y": 0.1})
             after = call("/agent/screen?task=" + tid); call("/agent/handoff", {"task": tid, "on": False})
@@ -88,6 +93,7 @@ try:
     names = [e["t"] for e in evs]
     print(json.dumps({"done": p.get("done"), "read": results[0][:400], "opened": results[1][:300], "img": bool(screen.get("img")), "title": screen.get("title"),
                       "after": after.get("title"), "snapshot": results[3][:200], "full": results[4][:90], "again": results[5][:120],
+                      "web": notes[-1], "asked": next((w["ask"] for w in notes if w["ask"]), ""), "read_img": len(read.get("img") or ""), "read_url": read.get("url"),
                       "light_tools": tools[2], "full_tools": tools[5], "again_tools": tools[6]}))
 finally:
     srv.kill(); web.shutdown()

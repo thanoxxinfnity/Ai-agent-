@@ -57,27 +57,38 @@ enum class DayPhase(val colors: List<Color>) {
 
     companion object {
         fun at(hour: Int) = when (hour) { in 5..10 -> MORNING; in 11..15 -> AFTERNOON; in 16..18 -> SUNSET; else -> NIGHT }
-        fun now() = at(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
+        fun now() = clockOverride ?: at(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
     }
 }
 
+/** the time of day a test looks at */
+internal var clockOverride: DayPhase? = null
+
 /** what is behind the app right now; [dark] is null when the user's own light / dark choice applies */
 @Immutable
-data class Scene(val mode: String = "default", val phase: DayPhase = DayPhase.MORNING, val weather: Weather.Now? = null, val preview: Weather.Sky? = null) {
+data class Scene(val mode: String = "default", val phase: DayPhase = DayPhase.MORNING, val weather: Weather.Now? = null, val preview: Weather.Sky? = null,
+    /** the user chose dark (or their phone is dark): the sky by day is dimmed for it, never the other way round */
+    val wantDark: Boolean = false) {
     val sky: Weather.Sky get() = preview ?: weather?.sky ?: Weather.Sky.CLEAR
     /** how hard it rains or snows, 0 to 1 */
     val heavy: Float get() = if (preview != null) 0.8f else weather?.heavy ?: 0.6f
     val dark: Boolean? get() = when (mode) {
         "destroyed" -> true
-        "beautiful" -> phase == DayPhase.SUNSET || phase == DayPhase.NIGHT || sky == Weather.Sky.RAIN || sky == Weather.Sky.STORM || sky == Weather.Sky.SNOW
+        "beautiful" -> wantDark || phase == DayPhase.SUNSET || phase == DayPhase.NIGHT || sky == Weather.Sky.RAIN || sky == Weather.Sky.STORM || sky == Weather.Sky.SNOW
         else -> null
+    }
+    /** a bright sky under light text: how much night is laid over it */
+    val dim: Float get() = when {
+        mode != "beautiful" || !wantDark || phase == DayPhase.NIGHT -> 0f
+        phase == DayPhase.SUNSET -> 0.35f
+        else -> 0.62f
     }
 }
 
 val LocalScene = compositionLocalOf { Scene() }
 
 @Composable
-fun rememberScene(vm: MainVM): Scene {
+fun rememberScene(vm: MainVM, wantDark: Boolean = false): Scene {
     val mode by vm.store.bgMode.collectAsState()
     var phase by remember { mutableStateOf(DayPhase.now()) }
     val owner = LocalLifecycleOwner.current
@@ -101,7 +112,7 @@ fun rememberScene(vm: MainVM): Scene {
             }
         }
     }
-    return Scene(mode, phase, weather.takeIf { mode == "beautiful" }, WeatherRefresh.preview.value.takeIf { mode == "beautiful" })
+    return Scene(mode, phase, weather.takeIf { mode == "beautiful" }, WeatherRefresh.preview.value.takeIf { mode == "beautiful" }, wantDark)
 }
 
 private const val WEATHER_MS = 30 * 60_000L
@@ -151,7 +162,10 @@ private fun PlaceDialog(vm: MainVM, onClose: () -> Unit) {
 @Composable
 fun Wallpaper(scene: Scene) {
     when (scene.mode) {
-        "beautiful" -> BeautifulSky(scene.phase, scene.sky, scene.heavy)
+        "beautiful" -> {
+            BeautifulSky(scene.phase, scene.sky, scene.heavy)
+            if (scene.dim > 0f) Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(Color(0xFF0A0F2A).copy(alpha = scene.dim), Color(0xFF12132E).copy(alpha = scene.dim + 0.12f)))))
+        }
         "destroyed" -> DestroyedCity()
     }
 }
@@ -291,7 +305,7 @@ fun BackgroundThemeSettings(vm: MainVM) {
     CardRow {
         Column(Modifier.weight(1f)) {
             Text("Beautiful UI", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("A soft sky that follows the time of day, with live weather; text turns light or dark with it. Your location (rounded to about 1 km) goes to Open-Meteo for the weather and to Android for the place name; without the permission, ipapi.co places you by IP address.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+            Text("A soft sky that follows the time of day, with live weather; text turns light or dark with it, and in dark mode the day sky is dimmed. Your location (rounded to about 1 km) goes to Open-Meteo for the weather and to Android for the place name; without the permission, ipapi.co places you by IP address.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
         }
         AuraSwitch(mode == "beautiful", "bg-beautiful") { on ->
             vm.store.setBgMode(if (on) "beautiful" else "default")

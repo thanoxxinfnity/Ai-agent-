@@ -37,8 +37,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             val theme by vm.store.theme.collectAsState()
             // a wallpaper decides light or dark text itself, so it can always be read
-            val scene = com.aura.agent.ui.rememberScene(vm)
-            val dark = scene.dark ?: when (theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
+            val wantDark = when (theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
+            val scene = com.aura.agent.ui.rememberScene(vm, wantDark)
+            val dark = scene.dark ?: wantDark
             val view = LocalView.current
             SideEffect {
                 WindowCompat.getInsetsController(window, view).apply {

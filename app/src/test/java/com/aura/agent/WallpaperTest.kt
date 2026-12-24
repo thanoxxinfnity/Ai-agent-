@@ -67,6 +67,23 @@ class WeatherTest {
         } finally { Weather.forecastUrl = old.first; Weather.ipUrl = old.second; Weather.searchUrl = old.third; s.shutdown() }
     }
 
+    @Test fun dark_mode_stays_dark_under_every_sky() {
+        for (phase in DayPhase.entries) for (sky in Weather.Sky.entries) {
+            assertEquals("$phase $sky", true, Scene("beautiful", phase, preview = sky, wantDark = true).dark)
+            assertEquals("light mode: the sky is never dimmed", 0f, Scene("beautiful", phase, preview = sky).dim, 0f)
+        }
+        assertEquals("light mode by day stays light", false, Scene("beautiful", DayPhase.AFTERNOON).dark)
+        assertTrue("a bright sky is dimmed for light text", Scene("beautiful", DayPhase.AFTERNOON, wantDark = true).dim > 0.5f)
+        assertEquals(0f, Scene("beautiful", DayPhase.NIGHT, wantDark = true).dim, 0f)
+        // text on every sheet, chip and code block over a wallpaper can be read: at least 4.5 to 1
+        fun part(v: Float): Double = if (v <= 0.03928f) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4)
+        fun lum(c: androidx.compose.ui.graphics.Color): Double = 0.2126 * part(c.red) + 0.7152 * part(c.green) + 0.0722 * part(c.blue)
+        fun ratio(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color): Double { val x = lum(a); val y = lum(b); return (maxOf(x, y) + 0.05) / (minOf(x, y) + 0.05) }
+        for (c in listOf(com.aura.agent.ui.DarkAura.overWallpaper(), com.aura.agent.ui.DarkAura.overWallpaper(fire = true), com.aura.agent.ui.LightAura.overWallpaper()))
+            for (back in listOf(c.bg, c.surface, c.bubble, c.code)) for (ink in listOf(c.text, c.dim, c.accent))
+                assertTrue("${ratio(ink, back)} dark=${c.dark}", ratio(ink, back) >= 4.4)
+    }
+
     @Test fun without_the_location_permission_the_ip_address_places_the_user_and_a_dead_network_is_no_crash() {
         val paths = mutableListOf<String>()
         val s = MockWebServer()

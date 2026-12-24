@@ -1148,53 +1148,150 @@ private fun EmptyState(hasModel: Boolean, onSuggest: (String) -> Unit, onSetup: 
 @Composable
 private fun LiveTyping(target: String, modifier: Modifier = Modifier) {
     var shown by remember { mutableStateOf("") }
+    // the newest letters fade in; once the typing has caught up they become as solid as the rest
+    val fresh = remember { androidx.compose.animation.core.Animatable(0f) }
     LaunchedEffect(target) {
         shown = target.take(shown.commonPrefixWith(target).length)
+        if (shown.length < target.length) fresh.snapTo(1f)
         while (shown.length < target.length) {
             val backlog = target.length - shown.length
             kotlinx.coroutines.delay((1000.0 / Typewriter.speed(backlog)).toLong().coerceAtLeast(8))
             shown = target.take(Typewriter.safeCut(target, shown.length + 1))
         }
+        fresh.animateTo(0f, androidx.compose.animation.core.tween(380))
     }
     val blink by androidx.compose.animation.core.rememberInfiniteTransition(label = "caret").animateFloat(
-        1f, 0f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(520), androidx.compose.animation.core.RepeatMode.Reverse), label = "caret",
+        1f, 0.15f, androidx.compose.animation.core.infiniteRepeatable(androidx.compose.animation.core.tween(560), androidx.compose.animation.core.RepeatMode.Reverse), label = "caret",
     )
-    val accent = A.accent
+    val accent = A.accent; val ink = A.text
     Text(
         androidx.compose.ui.text.buildAnnotatedString {
-            append(shown)
+            val n = 9
+            val solid = Typewriter.safeCut(shown, (shown.length - n).coerceAtLeast(0))
+            append(shown.substring(0, solid))
+            // the tail as one run per letter would split Hindi letters from their vowel signs: it goes in whole pieces
+            val cut = java.text.BreakIterator.getCharacterInstance().apply { setText(shown) }
+            var at = solid
+            while (at < shown.length) {
+                val next = cut.following(at).let { if (it == java.text.BreakIterator.DONE) shown.length else it }
+                val k = (shown.length - at).toFloat() / n          // 1 = oldest of the tail, 0 = newest
+                val c = androidx.compose.ui.graphics.lerp(accent, ink, (k + (1f - fresh.value)).coerceIn(0f, 1f))
+                withStyle(androidx.compose.ui.text.SpanStyle(color = c.copy(alpha = 1f - 0.55f * fresh.value * (1f - k).coerceIn(0f, 1f)))) { append(shown.substring(at, next)) }
+                at = next
+            }
             withStyle(androidx.compose.ui.text.SpanStyle(color = accent.copy(alpha = blink))) { append(Typewriter.CARET) }
         },
-        color = A.text.copy(alpha = 0.8f), fontSize = 16.sp, lineHeight = 23.sp, maxLines = 4, overflow = TextOverflow.Ellipsis,
+        color = ink, fontSize = 16.sp, lineHeight = 23.sp, maxLines = 4, overflow = TextOverflow.Ellipsis,
         // a screen reader reads all that was heard, never the half-typed text or the caret
         modifier = modifier.clearAndSetSemantics { text = androidx.compose.ui.text.AnnotatedString(target) },
     )
 }
 
-/** The voice, moving: a row of rounded bars that grow with how loud the user speaks and roll from right to left; quiet is a row of dots. */
+/** what the wave shows when it appears, for a test that looks at it (test clocks do not run endless animations) */
+internal var waveStart: FloatArray? = null
+
+/** how loud the user is, smoothed: up at once, down gently. Only the drawing reads it, so the message box is not composed again for it. */
 @Composable
-private fun VoiceWave(level: Float, modifier: Modifier = Modifier) {
-    val bars = remember { androidx.compose.runtime.mutableStateListOf<Float>().apply { repeat(30) { add(0f) } } }
+private fun rememberVoice(level: Float): androidx.compose.runtime.FloatState {
     val now by rememberUpdatedState(level)
+    val out = remember { androidx.compose.runtime.mutableFloatStateOf(level) }
     LaunchedEffect(Unit) {
-        val rnd = java.util.Random()
-        while (true) {
-            kotlinx.coroutines.delay(90)
-            bars.removeAt(0)
-            bars.add((now * (0.7f + rnd.nextFloat() * 0.6f)).coerceIn(0f, 1f))
+        var last = 0L
+        while (true) androidx.compose.animation.core.withInfiniteAnimationFrameNanos { n ->
+            val dt = if (last == 0L) 0f else ((n - last) / 1e9f).coerceAtMost(0.05f)
+            last = n
+            val gap = now - out.floatValue
+            out.floatValue += gap * (1f - kotlin.math.exp(-dt * if (gap > 0) 16f else 5f))
         }
     }
-    val color = A.text
-    androidx.compose.foundation.Canvas(modifier) {
-        val n = bars.size
-        val step = size.width / n
-        val w = 3.dp.toPx()
-        bars.forEachIndexed { i, v ->
-            val h = maxOf(w, v * size.height)
-            val x = i * step + step / 2
-            drawLine(color.copy(alpha = if (v < 0.08f) 0.55f else 1f), androidx.compose.ui.geometry.Offset(x, center.y - h / 2 + w / 2),
-                androidx.compose.ui.geometry.Offset(x, center.y + h / 2 - w / 2), strokeWidth = w, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+    return out
+}
+
+/**
+ * The voice, moving: fine rounded bars glide from right to left without a jump, tall when the user is loud, a slow gentle ripple when it
+ * is quiet. The newest are in the accent color, both ends fade out, and loud ones glow a little.
+ */
+@Composable
+private fun VoiceWave(voice: androidx.compose.runtime.FloatState, modifier: Modifier = Modifier) {
+    val bars = remember { waveStart?.copyOf(96) ?: FloatArray(96) }        // a ring: bars[head] is the newest
+    val time = remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+    val head = remember { intArrayOf(0) }
+    val slide = remember { floatArrayOf(0f) }
+    LaunchedEffect(Unit) {
+        val rnd = java.util.Random()
+        var last = 0L
+        while (true) androidx.compose.animation.core.withInfiniteAnimationFrameNanos { n ->
+            val dt = if (last == 0L) 0f else ((n - last) / 1e9f).coerceAtMost(0.05f)
+            last = n
+            slide[0] += dt * 15f                     // bars a second
+            while (slide[0] >= 1f) {
+                slide[0] -= 1f
+                head[0] = (head[0] + 1) % bars.size
+                bars[head[0]] = (voice.floatValue * (0.55f + rnd.nextFloat() * 0.75f)).coerceIn(0f, 1f)
+            }
+            time.floatValue += dt
         }
+    }
+    val accent = A.accent; val ink = A.text
+    androidx.compose.foundation.Canvas(modifier) {
+        val t = time.floatValue
+        val w = 3.dp.toPx(); val step = 6.dp.toPx()
+        val n = (size.width / step).toInt() + 2
+        for (k in 0 until minOf(n, bars.size)) {
+            val x = size.width - (k + slide[0] - 0.5f) * step
+            if (x < 0f || x > size.width) continue
+            val p = x / size.width
+            val v = bars[(head[0] - k + bars.size) % bars.size]
+            // a new bar grows in while it enters, so nothing pops up
+            val grow = ((size.width - x) / (step * 3f)).coerceIn(0f, 1f)
+            val rest = 0.20f + 0.11f * kotlin.math.sin(t * 3.2f + x / step * 0.5f)
+            val h = maxOf(w, (rest + (1f - rest) * kotlin.math.sqrt(v)) * size.height * (0.35f + 0.65f * grow))
+            val fade = minOf(1f, p / 0.18f) * minOf(1f, (1f - p) / 0.05f)
+            val c = androidx.compose.ui.graphics.lerp(ink, accent, (0.15f + p * p + 0.3f * v).coerceIn(0f, 1f))
+            val a = androidx.compose.ui.geometry.Offset(x, center.y - h / 2 + w / 2); val z = androidx.compose.ui.geometry.Offset(x, center.y + h / 2 - w / 2)
+            if (v > 0.25f) drawLine(accent.copy(alpha = 0.20f * v * fade), a, z, strokeWidth = w * 2.6f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            drawLine(c.copy(alpha = fade * (0.45f + 0.55f * v)), a, z, strokeWidth = w, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        }
+    }
+}
+
+/** the bar shown in the message box while Aura listens: throw it away, the moving voice with its time, stop (the words stay) and send */
+@Composable
+private fun VoiceBar(level: Float, onCancel: () -> Unit, onStop: () -> Unit, onSend: () -> Unit) {
+    val voice = rememberVoice(level)
+    val come = remember { androidx.compose.animation.core.Animatable(0f) }
+    LaunchedEffect(Unit) { come.animateTo(1f, androidx.compose.animation.core.spring(dampingRatio = 0.78f, stiffness = 380f)) }
+    var seconds by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    LaunchedEffect(Unit) { while (true) { kotlinx.coroutines.delay(1000); seconds++ } }
+    val accent = A.accent
+    Row(
+        Modifier.padding(top = 10.dp).graphicsLayer { alpha = come.value.coerceIn(0f, 1f); translationY = (1f - come.value) * 10.dp.toPx() }.testTag("voice-bar"),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            Modifier.requiredSize(40.dp).clip(CircleShape).background(A.bubble).clickable(onClick = onCancel).testTag("mic-cancel"),
+            contentAlignment = Alignment.Center,
+        ) { AIcon(R.drawable.ic_close, tint = A.text, size = 18.dp) }
+        Spacer(Modifier.width(8.dp))
+        Row(Modifier.weight(1f).height(40.dp).clip(CircleShape).background(A.bubble.copy(alpha = 0.55f)).padding(start = 12.dp, end = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+            VoiceWave(voice, Modifier.weight(1f).height(26.dp).testTag("mic-wave"))
+            Spacer(Modifier.width(9.dp))
+            Text("%d:%02d".format(java.util.Locale.US, seconds / 60, seconds % 60), color = A.dim, fontSize = 12.5.sp, style = TextStyle(fontFeatureSettings = "tnum"), modifier = Modifier.testTag("voice-time"))
+        }
+        Spacer(Modifier.width(8.dp))
+        // the ring around stop swells with the voice: it is seen at once that Aura hears something
+        Box(
+            Modifier.requiredSize(40.dp).drawBehind {
+                val v = voice.floatValue
+                drawCircle(accent, size.minDimension / 2 * (1f + 0.28f * v), alpha = 0.10f + 0.22f * v)
+            }.clip(CircleShape).background(A.bubble).clickable(onClick = onStop).testTag("mic-stop"),
+            contentAlignment = Alignment.Center,
+        ) { Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.5.dp)).background(accent)) }
+        Spacer(Modifier.width(8.dp))
+        Box(
+            Modifier.requiredSize(40.dp).testTag("send").clip(CircleShape).background(accent).clickable(onClick = onSend),
+            contentAlignment = Alignment.Center,
+        ) { AIcon(R.drawable.ic_send, tint = A.onAccent, size = 20.dp) }
     }
 }
 
@@ -1248,24 +1345,7 @@ private fun Composer(
             // what is being heard right now is typed out after the text, letter by letter, as if someone were typing it as you speak
             if (listening && partial.isNotBlank()) LiveTyping(partial, Modifier.padding(top = if (value.isEmpty()) 0.dp else 4.dp).testTag("dictation-live"))
             // while listening the row is the voice bar: throw it away, the moving voice, stop (the words stay) and send
-            if (listening) Row(Modifier.padding(top = 10.dp).testTag("voice-bar"), verticalAlignment = Alignment.CenterVertically) {
-                Box(
-                    Modifier.requiredSize(40.dp).clip(CircleShape).background(A.bubble).clickable(onClick = onMicCancel).testTag("mic-cancel"),
-                    contentAlignment = Alignment.Center,
-                ) { AIcon(R.drawable.ic_close, tint = A.text, size = 18.dp) }
-                Spacer(Modifier.width(12.dp))
-                VoiceWave(level, Modifier.weight(1f).height(30.dp).testTag("mic-wave"))
-                Spacer(Modifier.width(12.dp))
-                Box(
-                    Modifier.requiredSize(40.dp).clip(CircleShape).background(A.bubble).clickable(onClick = onMicStop).testTag("mic-stop"),
-                    contentAlignment = Alignment.Center,
-                ) { Box(Modifier.size(13.dp).clip(RoundedCornerShape(3.dp)).background(A.text)) }
-                Spacer(Modifier.width(8.dp))
-                Box(
-                    Modifier.requiredSize(40.dp).testTag("send").clip(CircleShape).background(A.accent).clickable(onClick = onSend),
-                    contentAlignment = Alignment.Center,
-                ) { AIcon(R.drawable.ic_send, tint = A.onAccent, size = 20.dp) }
-            }
+            if (listening) VoiceBar(level, onMicCancel, onMicStop, onSend)
             if (!listening) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Box {
                     IconBtn(R.drawable.ic_attach, { plusMenu = true }, tint = A.dim, size = 38.dp, modifier = Modifier.testTag("attach"))

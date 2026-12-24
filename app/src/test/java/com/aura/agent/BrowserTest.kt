@@ -86,6 +86,14 @@ class LightBrowserTest {
             assertTrue(o["img"]!!.jsonPrimitive.boolean); assertEquals("Shop", str("title"))
             assertEquals("the user's tap reached the page", "Clicked", str("after")); assertTrue("Clicked" in str("snapshot"))
             assertFalse("the light one" in str("full")); assertTrue("the light one" in str("again"))
+            // the card in the chat: every step with the reason the AI gave, and a picture also of the page it only read
+            val web = o["web"]!!.jsonObject
+            val steps = web["steps"]!!.jsonArray.map { it.jsonObject["act"]!!.jsonPrimitive.content + "|" + it.jsonObject["why"]!!.jsonPrimitive.content }
+            assertEquals(steps.toString(), 6, steps.size)
+            assertTrue(steps.toString(), steps[0].startsWith("Reading 127.0.0.1") && steps[0].endsWith("|To see the price"))
+            assertTrue(steps.toString(), steps[1].startsWith("Opening 127.0.0.1") && steps[3] == "Reading the page|To check the title")
+            assertEquals("tap Go", str("asked"))
+            assertTrue(o["read_img"]!!.jsonPrimitive.int > 10); assertTrue(str("read_url").startsWith("http://127.0.0.1"))
             // only the tools of the browser that is open are offered
             assertTrue("browser_markdown" in names("light_tools") && "browser_file_upload" !in names("light_tools"))
             assertTrue("browser_file_upload" in names("full_tools") && "browser_markdown" !in names("full_tools"))
@@ -110,6 +118,39 @@ class BrowserUiTest : UiBase() {
         p.color = android.graphics.Color.rgb(31, 136, 61); c.drawRect(170f, 280f, 470f, 320f, p)
         val out = java.io.ByteArrayOutputStream(); bmp.compress(android.graphics.Bitmap.CompressFormat.JPEG, 80, out)
         return android.util.Base64.encodeToString(out.toByteArray(), android.util.Base64.NO_WRAP)
+    }
+
+    @Test fun the_card_says_what_aura_does_on_the_web_and_why_and_stays_when_it_is_done() {
+        if (rule.onAllNodesWithText("Skip for now").fetchSemanticsNodes().isNotEmpty()) { rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle() }
+        val app = vm().appRef
+        runBlocking { app.db.dao().upsertChat(ChatEntity("w-chat", "Godot", Ids.now(), Ids.now(), titled = true)); app.db.dao().upsertMessage(MessageEntity("w1", "w-chat", "user", "which godot is new?", Ids.now())) }
+        rule.runOnUiThread { vm().openChat("w-chat") }; rule.waitForIdle()
+        fun web(kind: String, act: String, why: String) = Json.parseToJsonElement("""{"kind":"$kind","act":"$act","why":"$why","url":"https://www.godotengine.org/x?token=1","ask":"","steps":[
+            {"act":"Searching the web: godot","why":"","kind":"search"},{"act":"$act","why":"$why","kind":"$kind"}]}""").jsonObject
+        val b = SandboxWindow.LiveBrowser.of("t9", web("read", "Reading godotengine.org", "To find the newest stable version"))
+        assertEquals(2, b.steps.size); assertEquals("read", b.kind)
+        try {
+            app.window.browsers.value = mapOf("w-chat" to b); rule.waitForIdle()
+            assertTrue(text("Reading a page")); assertTrue(text("Reading godotengine.org")); assertTrue(text("To find the newest stable version"))
+            rule.onNodeWithTag("browser-site", useUnmergedTree = true).assertTextEquals("godotengine.org")   // never the whole address with what is in it
+            // folded to one line and back
+            rule.onNodeWithTag("browser-fold").performClick(); rule.waitForIdle()
+            assertFalse(text("To find the newest stable version")); assertTrue(text("Reading godotengine.org"))
+            rule.onNodeWithTag("browser-fold").performClick(); rule.waitForIdle()
+            // a search is one line
+            app.window.browsers.value = mapOf("w-chat" to SandboxWindow.LiveBrowser.of("t9", web("search", "Searching the web: godot 4.9", ""))); rule.waitForIdle()
+            assertTrue(text("Searching the web")); assertTrue(rule.onAllNodesWithTag("browser-fold").fetchSemanticsNodes().isEmpty())
+            // done: the steps can still be read; a page that was only read has nothing to take over; the X closes the card
+            app.window.browsers.value = mapOf("w-chat" to b.copy(done = true)); rule.waitForIdle()
+            assertTrue(text("Browsing finished"))
+            rule.onNodeWithTag("browser-strip").performClick(); rule.waitForIdle()
+            assertEquals(2, rule.onAllNodesWithTag("browser-step", useUnmergedTree = true).fetchSemanticsNodes().size)
+            assertTrue(rule.onAllNodesWithTag("browser-take").fetchSemanticsNodes().isEmpty())
+            app.window.closeBrowser("w-chat"); rule.waitForIdle()
+            assertTrue(app.window.browsers.value.isEmpty())
+            app.window.browsers.value = mapOf("w-chat" to b); app.window.closeBrowser("w-chat")
+            assertEquals("a card at work is not closed", 1, app.window.browsers.value.size)
+        } finally { app.window.browsers.value = emptyMap() }
     }
 
     @Test fun the_user_watches_takes_over_and_hands_the_browser_back() {
