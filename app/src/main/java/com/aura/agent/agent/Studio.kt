@@ -49,6 +49,33 @@ class StudioHub(private val app: App) {
         app.background { _note.value = setup(app.extras.studioApk.value) }
     }
 
+    /**
+     * Looks for newer Blender and Godot releases on a saved studio, at most once a day, and installs them there. Only what is already
+     * installed is updated; a studio that is busy or does not answer is asked again the next time the app starts. Returns what happened,
+     * or null when there was nothing to do.
+     */
+    suspend fun autoUpdate(now: Long = System.currentTimeMillis()): String? {
+        val m = machine() ?: return null
+        if (!app.extras.studioUpdate.value || _settingUp.value || now - app.extras.studioLooked(m.url) in 0 until DAY) return null
+        val script = SETUP_SCRIPT?.invoke() ?: return null
+        val c = client() ?: return null
+        _settingUp.value = true
+        try {
+            if (c.healthProblem() != null) return null
+            c.upload("~/.aura/studio_setup.sh", script.toByteArray())
+            val r = c.execStream("bash ~/.aura/studio_setup.sh update 2>&1", 3600, null, emptyMap()) { }
+            val all = r.stdout + r.stderr
+            if (r.exit != 0) return null
+            app.extras.setStudioLooked(m.url, now)
+            parse(all)?.let { _info.value = it }
+            val done = updated(all)
+            if (done.isNotBlank()) _note.value = "Updated by itself: $done."
+            return done.ifBlank { "Everything is up to date." }
+        } catch (e: kotlinx.coroutines.CancellationException) { throw e
+        } catch (_: Exception) { return null
+        } finally { _settingUp.value = false }
+    }
+
     fun machine(): SandboxConn? = app.extras.studio()
     fun configured() = machine() != null
 
@@ -120,7 +147,7 @@ class StudioHub(private val app: App) {
             _conn.value = Conn.CONNECTED
             c.upload("~/.aura/studio_setup.sh", script.toByteArray())
             val ver = godotVersion.trim().ifBlank { "latest" }.replace(Regex("[^A-Za-z0-9._-]"), "")
-            val r = c.execStream("APK=${if (apk) 1 else 0} GODOT_VERSION=$ver bash ~/.aura/studio_setup.sh all 2>&1", 3600, null, emptyMap()) { chunk ->
+            val r = c.execStream("APK=${if (apk) 1 else 0} UPDATE=${if (app.extras.studioUpdate.value) 1 else 0} GODOT_VERSION=$ver bash ~/.aura/studio_setup.sh all 2>&1", 3600, null, emptyMap()) { chunk ->
                 _log.value = (_log.value + chunk).takeLast(6000)
             }
             val all = r.stdout + r.stderr
@@ -130,7 +157,7 @@ class StudioHub(private val app: App) {
             return when {
                 failed.isNotEmpty() -> "Setup finished with problems: " + failed.joinToString(" ")
                 r.exit != 0 -> "Setup stopped (exit ${r.exit}). See the log above."
-                else -> "Setup finished: " + summary(_info.value)
+                else -> "Setup finished: " + summary(_info.value) + updated(all).let { if (it.isBlank()) "" else " Updated: $it." }
             }
         } catch (e: kotlinx.coroutines.CancellationException) { throw e
         } catch (e: Exception) { return "Setup could not run: ${e.message}"
@@ -249,6 +276,11 @@ class StudioHub(private val app: App) {
             "b=\$(blender -b --factory-startup -noaudio --python-expr \"import bpy; print('AURA_BLENDER', bpy.app.version_string)\" 2>/dev/null | grep -m1 AURA_BLENDER | cut -d' ' -f2- | tr ' ' '_'); " +
             "g=\$(godot --headless --version 2>/dev/null | grep -m1 -E '^[0-9]+\\.[0-9]+'); " +
             "echo \"STUDIO_STATUS blender=\${b:-none} godot=\${g:-none} apk=\$([ -f \"\$S/.android-ready\" ] && echo yes || echo no) ram_mb=\$(free -m 2>/dev/null | awk '/Mem/{print \$2}') disk_free=\$(df -h \"\$HOME\" 2>/dev/null | tail -1 | awk '{print \$4}')\""
+
+        private const val DAY = 24 * 3600_000L
+
+        /** "Blender 5.0.0 to 5.0.1, Godot 4.5 to 4.5.1" from what the setup printed; blank when nothing changed */
+        fun updated(out: String): String = out.lines().filter { "UPDATED:" in it }.joinToString(", ") { it.substringAfter("UPDATED:").trim() }
 
         /** the machine's answer to the status line the setup and the check print */
         fun parse(out: String): Info? {

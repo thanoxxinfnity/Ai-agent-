@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "35"
+VERSION = "36"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -209,6 +209,12 @@ class Mcp:
             self.cached = self.tools()
         return {t["name"] for t in self.cached}
 
+    light = False   # True: the light browser (Obscura) is the one running, False: Playwright MCP with Chromium
+
+    def evaluate(self, js, timeout=20, wait=None):
+        """runs a JavaScript function in the page; the two browser servers take it in different shapes"""
+        return self.raw("browser_evaluate", {"expression": "(%s)()" % js} if self.light else {"function": js}, timeout=timeout, wait=wait)
+
     cached = None
     last_shot = None   # (base64 jpeg, when)
 
@@ -217,7 +223,8 @@ class Mcp:
         t0 = time.time()
         try:
             os.makedirs(os.path.dirname(LIVE_SHOT), exist_ok=True)
-            res = self.raw("browser_take_screenshot", {"type": "jpeg", "filename": LIVE_SHOT}, timeout=20, wait=1.5)
+            res = (self.raw("browser_screenshot", {}, timeout=20, wait=1.5) if self.light else
+                   self.raw("browser_take_screenshot", {"type": "jpeg", "filename": LIVE_SHOT}, timeout=20, wait=1.5))
         except Exception:
             res = None
         data = next((c["data"] for c in (res or {}).get("content", []) if c.get("type") == "image" and c.get("data")), None)
@@ -242,7 +249,7 @@ class Mcp:
     def page(self):
         """the page's address and title, or empty strings"""
         try:
-            res = self.raw("browser_evaluate", {"function": "() => JSON.stringify([location.href, document.title])"}, timeout=10, wait=0.5)
+            res = self.evaluate("() => JSON.stringify([location.href, document.title])", timeout=10, wait=0.5)
         except Exception:
             res = None
         text = " ".join(c.get("text", "") for c in (res or {}).get("content", []) if c.get("type") == "text")
@@ -289,7 +296,124 @@ BROWSER_ARGS = ["--disable-quic", "--disable-dev-shm-usage"]
 MCP_CONFIG = os.path.join(HOME, ".aura", "playwright-mcp.json")
 
 
+# ---------- the light browser: Obscura (Apache-2.0), one program of its own with no Chromium and no Node.js ----------
+# It needs a fraction of Chromium's memory, so it reads pages and works through ordinary sites; Chromium stays for what needs
+# the real thing. Only the standard build of this one version is used, and only when the download is exactly the listed file.
+OBSCURA_VERSION = "0.2.9"
+OBSCURA_SHA = {"x86_64": "c96b3997f6a9993b113d3f680d4c0799583dace51bc6329803b34d9ec9c71b25",
+               "aarch64": "ef709abd0ebe8f1c777c8bf6b143420a9469a4982e3426f3eb626adcf029a527"}
+OBSCURA_URL = os.environ.get("AURA_OBSCURA_URL") or "https://github.com/h4ckf0r0day/obscura/releases/download/v%s/obscura-%s-linux.tar.gz"
+OBSCURA_LOCK = threading.Lock()
+OBSCURA_BAD = [0.0]   # when installing or starting it last failed: not tried again for an hour
+
+
+def _obscura_exe():
+    """the installed light browser, or None"""
+    exe = os.environ.get("AURA_OBSCURA") or os.path.join(HOME, ".aura", "obscura-" + OBSCURA_VERSION, "obscura")
+    return exe if os.path.isfile(exe) and os.access(exe, os.X_OK) else None
+
+
+def _obscura_install():
+    """downloads the light browser once (about 70 MB), checks it and tries it. Returns its path, or None when this machine cannot have it."""
+    with OBSCURA_LOCK:
+        exe = _obscura_exe()
+        if exe or time.time() - OBSCURA_BAD[0] < 3600:
+            return exe
+        import platform, tarfile, tempfile
+        arch = {"amd64": "x86_64", "arm64": "aarch64"}.get(platform.machine().lower(), platform.machine().lower())
+        tmp = None
+        try:
+            if not sys.platform.startswith("linux") or arch not in OBSCURA_SHA:
+                raise OSError("no build for this machine")
+            base = os.path.join(HOME, ".aura")
+            os.makedirs(base, exist_ok=True)
+            tmp = tempfile.mkdtemp(prefix="obscura-new-", dir=base)
+            tgz, h, end = os.path.join(tmp, "o.tgz"), hashlib.sha256(), time.time() + 300
+            with urllib.request.urlopen(OBSCURA_URL % (OBSCURA_VERSION, arch) if "%s" in OBSCURA_URL else OBSCURA_URL, timeout=30) as resp, open(tgz, "wb") as f:
+                while True:
+                    b = resp.read(1 << 20)
+                    if not b:
+                        break
+                    if time.time() > end:
+                        raise OSError("the download took too long")
+                    h.update(b)
+                    f.write(b)
+            if h.hexdigest() != OBSCURA_SHA[arch]:
+                raise OSError("the download is not the listed file")
+            with tarfile.open(tgz) as t:
+                src = t.extractfile("obscura")
+                with open(os.path.join(tmp, "obscura"), "wb") as f:
+                    shutil.copyfileobj(src, f)
+            os.remove(tgz)
+            os.chmod(os.path.join(tmp, "obscura"), 0o755)
+            # an older system library cannot run it: better to know now than in the middle of a task
+            if subprocess.run([os.path.join(tmp, "obscura"), "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=20).returncode != 0:
+                raise OSError("it does not start on this machine")
+            os.replace(tmp, os.path.join(base, "obscura-" + OBSCURA_VERSION))
+            tmp = None
+            return _obscura_exe()
+        except Exception as e:
+            OBSCURA_BAD[0] = time.time()
+            sys.stderr.write("aura: the light browser was not installed: %s\n" % e)
+            return None
+        finally:
+            if tmp:
+                shutil.rmtree(tmp, ignore_errors=True)
+
+
+def _obscura_args(exe):
+    port = _proxy_start()
+    # pages on this machine are allowed too: the agent tests the sites it builds here
+    return [exe, "--allow-private-network"] + (["--proxy", "http://127.0.0.1:%d" % port] if port else [])
+
+
+def _obscura_read(url):
+    """a page as readable text (markdown), after its JavaScript ran; "" when the light browser could not read it"""
+    exe = _obscura_exe()
+    if not exe:
+        return ""
+    try:
+        p = subprocess.run(_obscura_args(exe) + ["fetch", url, "--dump", "markdown", "--timeout", "25"], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=40)
+        if p.returncode != 0:
+            return ""
+        return re.sub(r"\n\s*\n\s*\n+", "\n\n", p.stdout.decode("utf-8", "replace")).strip()
+    except Exception:
+        return ""
+
+
+def _page_words(html):
+    """about how much a person could read in this HTML without running its JavaScript"""
+    t = re.sub(r"(?is)<(script|style|noscript|template|svg|head)\b.*?</\1\s*>", " ", html)
+    return len(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", t)).strip())
+
+
+def _browser_in_use(task):
+    """another running task has the browser open (there is one browser on this machine)"""
+    with AGENTS_LOCK:
+        return any(t is not task and t.get("browser") and not t.get("done") for t in AGENTS.values())
+
+
+def _use_browser(task, light):
+    """switches between the light browser and Chromium; the tools of the one before leave the task"""
+    if MCP.light == light:
+        return
+    old = {t["name"] for t in (MCP.cached or [])}
+    MCP.stop()
+    MCP.light = light
+    task["tools"][:] = [t for t in task["tools"] if (t.get("function") or {}).get("name") not in old]
+
+
+def _full_browser():
+    """the phone's own browser calls are written for Chromium's tools: it comes back once no task here uses the light browser"""
+    if MCP.light and not _browser_in_use(None):
+        MCP.stop()
+        MCP.light = False
+
+
 def _mcp_cmd():
+    if MCP.light:
+        return " ".join(_sh_quote(x) for x in _obscura_args(_obscura_exe()) + ["mcp"])
     if MCP_CMD:
         return MCP_CMD
     exe = _browser_exe()
@@ -346,9 +470,52 @@ def _wait_handoff(task):
         raise Cancelled()
 
 
+def _browser_opened(task, out):
+    """the open browser's tools join the task, and the app shows the live view"""
+    have = {(t.get("function") or {}).get("name") for t in task["tools"]}
+    for t in MCP.cached:
+        if t["name"] not in have:
+            task["tools"].append({"type": "function", "function": {"name": t["name"], "description": t["description"],
+                                                                    "parameters": t.get("inputSchema") or {"type": "object", "properties": {}}}})
+    if not task.get("browser"):
+        task["browser"] = True
+        _agent_event(task, {"t": "browser", "on": True})
+    return ("The browser is open%s and the user can watch it live in the app. Its tools: %s\n\n%s"
+            % (" (the light one: if this site does not work in it, call browser_open again with browser=full)" if MCP.light else "",
+               ", ".join(sorted(MCP.names())), out)), False
+
+
 def _browser_tool(name, a, task):
     """browser_open, browser_handoff and the browser server's own tools. None for any other tool."""
     if name == "browser_open":
+        kind = str(a.get("browser") or "").lower()
+        busy = _browser_in_use(task)
+        # the light one when it is asked for, or when this machine has no Chromium yet
+        want = task.get("light") and kind != "full" and (kind == "light" or not (MCP_CMD or _browser_exe()))
+        if want and not busy:
+            task["live"] = "Starting the browser"
+            if _obscura_install():
+                url = str(a.get("url") or "about:blank")
+                try:
+                    _use_browser(task, True)
+                    MCP.cached = MCP.tools()
+                    _wait_handoff(task)
+                    out = MCP.call("browser_navigate", {"url": url})
+                    if not out.startswith("TOOL ERROR"):
+                        return _browser_opened(task, out + "\n\n" + MCP.call("browser_snapshot", {}))
+                except Cancelled:
+                    raise
+                except Exception as e:
+                    sys.stderr.write("aura: the light browser failed: %s\n" % e)
+        if not busy:
+            _use_browser(task, False)
+        elif MCP.light:
+            try:
+                MCP.cached = MCP.tools()
+                out = MCP.call("browser_navigate", {"url": str(a.get("url") or "about:blank")})
+            except Exception as e:
+                out = "TOOL ERROR: %s" % e
+            return (out + "\nAnother task is using the browser now; try again when it is done.", True) if out.startswith("TOOL ERROR") else _browser_opened(task, out)
         if not shutil.which("npx"):
             return "ERROR: the browser needs Node.js (npx) on this machine. Install Node.js first (for example: apt-get install -y nodejs npm), then call browser_open again.", True
         task["live"] = "Starting the browser"
@@ -365,11 +532,6 @@ def _browser_tool(name, a, task):
             MCP.cached = MCP.tools()
         except Exception as e:
             return "ERROR: the browser did not start: %s. If Chromium is missing, run: npx -y playwright install --with-deps chromium" % str(e)[:300], True
-        have = {(t.get("function") or {}).get("name") for t in task["tools"]}
-        for t in MCP.cached:
-            if t["name"] not in have:
-                task["tools"].append({"type": "function", "function": {"name": t["name"], "description": t["description"],
-                                                                        "parameters": t.get("inputSchema") or {"type": "object", "properties": {}}}})
         _wait_handoff(task)
         url = str(a.get("url") or "about:blank")
         out = MCP.call("browser_navigate", {"url": url})
@@ -391,11 +553,7 @@ def _browser_tool(name, a, task):
                         if _root(task).get("relay") else "Try a site this machine can reach, or run the task on another sandbox.", out[:600])), True
             return ("ERROR: the browser could not open the page.\n%s\nIf the browser itself did not start, install it with: "
                     "npx -y playwright install --with-deps chromium (or: sudo apt-get install -y chromium), then call browser_open again." % out), True
-        if not task.get("browser"):
-            task["browser"] = True
-            _agent_event(task, {"t": "browser", "on": True})
-        return ("The browser is open and the user can watch it live in the app. Its tools: %s\n\n%s"
-                % (", ".join(sorted(MCP.names())), out)), False
+        return _browser_opened(task, out)
     if name == "browser_handoff":
         if not task.get("browser"):
             return "ERROR: open the browser first with browser_open", True
@@ -429,13 +587,13 @@ def _screen_input(task, d):
               " el.dispatchEvent(new PointerEvent('pointerdown', o)); el.dispatchEvent(new MouseEvent('mousedown', o));"
               " if (el.focus) el.focus(); el.dispatchEvent(new PointerEvent('pointerup', o)); el.dispatchEvent(new MouseEvent('mouseup', o));"
               " el.click(); return el.tagName.toLowerCase(); }") % (fx, fy)
-        return MCP.raw("browser_evaluate", {"function": js}, timeout=20)
+        return MCP.evaluate(js)
     if k == "type":
         text = str(d.get("text") or "")[:2000]
         js = ("() => { const t = %s; const el = document.activeElement; if (!el || el === document.body) return 'tap a field first';"
               " if (!document.execCommand('insertText', false, t) && 'value' in el) { el.value += t; el.dispatchEvent(new Event('input', {bubbles: true})); }"
               " return 'typed'; }") % json.dumps(text)
-        return MCP.raw("browser_evaluate", {"function": js}, timeout=20)
+        return MCP.evaluate(js)
     if k == "key":
         key = str(d.get("key") or "")
         if key not in ("Enter", "Backspace", "Tab", "Escape", "ArrowDown", "ArrowUp"):
@@ -443,9 +601,9 @@ def _screen_input(task, d):
         return MCP.raw("browser_press_key", {"key": key}, timeout=20)
     if k == "scroll":
         dy = max(-3.0, min(float(d.get("dy") or 0), 3.0))
-        return MCP.raw("browser_evaluate", {"function": "() => { window.scrollBy(0, %f * innerHeight); return scrollY; }" % dy}, timeout=20)
+        return MCP.evaluate("() => { window.scrollBy(0, %f * innerHeight); return scrollY; }" % dy)
     if k == "back":
-        return MCP.raw("browser_navigate_back", {}, timeout=30)
+        return MCP.raw("browser_back" if MCP.light else "browser_navigate_back", {}, timeout=30)
     if k == "go":
         url = str(d.get("url") or "").strip()
         if not url:
@@ -747,7 +905,7 @@ _FILLER = None
 
 
 def _status_rx():
-    import re
+
     global _FILLER
     if _FILLER is None:
         _FILLER = {
@@ -789,7 +947,7 @@ def _ing(v):
 def _gist(sentence):
     """One sentence of reasoning as a status: "Let me check the logs" -> "Checking the logs".
     None when it only reads the user's words back."""
-    import re
+
     rx = _status_rx()
     t = re.sub(r"\s+", " ", re.sub(r"[`*_#>]+", "", sentence)).strip().rstrip(".:,;!")
     t = rx["filler"].sub("", t).strip()
@@ -818,7 +976,7 @@ def _headline(text, max_len=90):
     """What the model is working on right now, as a short phrase from what it is writing: its newest bold heading (the way
     reasoning models title each step), else its newest finished sentence that says what it will do, else its newest finished
     sentence. This is the live status the phone shows."""
-    import re
+
     t = re.sub(r"</?think(?:ing)?>", "\n", text[-5000:])
     bold = re.findall(r"\*\*([^*\n]{3,90}?)\*\*", t)
     if bold:
@@ -3751,7 +3909,9 @@ BROWSER_TOOLS = [
         "forms, read pages that need JavaScript, take screenshots. The user watches it live in the app and can take over. Once it is open the "
         "browser_* tools (browser_navigate, browser_snapshot, browser_click, browser_type, browser_press_key, browser_take_screenshot and more) are "
         "yours: take a browser_snapshot to see the page and the refs to click. When a site needs the user (a login, a one-time code, a captcha, a "
-        "payment), call browser_handoff and say what they should do.", {"url": {"type": "string"}}, ["url"]),
+        "payment), call browser_handoff and say what they should do. Leave browser empty normally; light is a small fast browser for reading and "
+        "ordinary forms, full is Chromium, for uploads, video, games and checking exactly how a page looks.",
+        {"url": {"type": "string"}, "browser": {"type": "string", "enum": ["light", "full"]}}, ["url"]),
     _fn("browser_handoff", "Hand the browser to the user and wait until they hand it back: for a login, a one-time code, a captcha or a choice only "
         "they can make. Say exactly what they should do. Returns when they are done; then take a browser_snapshot to see the page.",
         {"reason": {"type": "string"}}, ["reason"]),
@@ -5948,7 +6108,7 @@ def _agent_tool_raw(name, args_json, task):
                 rows.append(e + ("/" if os.path.isdir(full) else "  (%d bytes)" % os.path.getsize(full)))
             return "\n".join(rows) or "(empty)", False
         if name == "search_files":
-            import fnmatch, re
+            import fnmatch
             rx = re.compile(a["pattern"])
             root = os.path.abspath(os.path.expanduser(a.get("path") or AGENT_WORK))
             pat, hits = a.get("glob") or "*", []
@@ -5971,7 +6131,6 @@ def _agent_tool_raw(name, args_json, task):
         if name in ("web_search", "research"):
             # the Cloud Gateway on this machine searches many free sources at once (no key, no sign-up) and reads the best
             # pages; the plain DuckDuckGo search below is only used when the gateway cannot run here
-            import urllib.parse
             q = a.get("question") if name == "research" else a.get("query")
             q = str(q or a.get("query") or a.get("question") or "").strip()
             if not q:
@@ -5989,7 +6148,7 @@ def _agent_tool_raw(name, args_json, task):
                 pass
             a = {"query": q}
         if name in ("web_search", "research"):
-            import re, html as _h, urllib.parse
+            import html as _h
             q = urllib.parse.quote_plus(a["query"])
             with urllib.request.urlopen(urllib.request.Request("https://html.duckduckgo.com/html/?q=" + q, headers={"User-Agent": "Mozilla/5.0 Aura"}), timeout=25) as r:
                 page = r.read(400000).decode("utf-8", "replace")
@@ -6008,7 +6167,18 @@ def _agent_tool_raw(name, args_json, task):
             if not url.startswith(("http://", "https://")):
                 return "ERROR: only http and https addresses work", True
             with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=25) as r:
-                return tail(r.read(200000).decode("utf-8", "replace")), False
+                kind, text = r.headers.get("Content-Type") or "", r.read(200000).decode("utf-8", "replace")
+            if _root(task).get("light") and "html" in kind.lower():
+                # a page is read after its JavaScript ran, as clean text; an almost empty page is worth waiting for the first download
+                if not _obscura_exe():
+                    if _page_words(text) < 400 and "<script" in text.lower():
+                        _obscura_install()
+                    else:
+                        threading.Thread(target=_obscura_install, daemon=True).start()
+                seen = _obscura_read(url)
+                if len(seen) >= min(200, _page_words(text)) and seen:
+                    return (seen if len(seen) <= MAX_OUT else seen[:MAX_OUT] + "\n...[the rest of the page is cut]"), False
+            return tail(text), False
         return "ERROR: unknown tool " + name, True
     except Exception as e:
         return "ERROR: %s" % e, True
@@ -6132,7 +6302,7 @@ def _work_summary(task, msgs, tools_used):
     try:
         r = _llm_call(task["spec"], "You write short, accurate work logs.", [{"role": "user", "content": text + "\n\n" + SUMMARY_PROMPT}], task, tools=False)
         out = ((r.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-        import re
+
         out = re.sub(r"<(think|thinking)>[\s\S]*?(</\1>|$)", "", out).strip()
         if out:
             _agent_event(task, {"t": "summary", "d": out[:6000]})
@@ -6371,7 +6541,7 @@ def _agent_start(data):
                        "phone_tools": [t for t in (data.get("phone_tools") or []) if isinstance(t, dict) and isinstance(t.get("function"), dict)
                                        and str(t["function"].get("name") or "").startswith(("studio_", "mcp__"))][:200],
                        "studio": _studio_clean_cfg(data.get("studio")), "mcp": _mcp_clean(data.get("mcp")), "image": _image_clean(data.get("image")),
-                       "forge": bool(data.get("corecode") or data.get("forge")), "company": _company_clean(data.get("company"))}
+                       "light": bool(data.get("light")), "forge": bool(data.get("corecode") or data.get("forge")), "company": _company_clean(data.get("company"))}
         if data.get("killer"):   # Core Killer: the same guard plus the 2-strike rollback
             AGENTS[tid]["forge"] = True
             AGENTS[tid]["cc"] = CoreGuard(tid, strike=2, name="Core Killer")
@@ -6550,6 +6720,7 @@ class H(BaseHTTPRequestHandler):
                 with open(p, "rb") as f:
                     return self._send(200, f.read(), "application/octet-stream")
             if u.path == "/mcp/tools":
+                _full_browser()
                 return self._send(200, MCP.tools())
             if u.path == "/tunnel/pull":
                 # the phone carries the browser's traffic to sites this machine cannot reach
@@ -6780,6 +6951,7 @@ class H(BaseHTTPRequestHandler):
                     out = (e.stdout or b"").decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
                     return self._send(200, {"exit": 124, "stdout": tail(out), "stderr": "timed out"})
             if u.path == "/mcp/call":
+                _full_browser()
                 return self._send(200, {"result": MCP.call(data["name"], data.get("arguments"))})
             self._send(404, {"error": "not found"})
         except Exception as e:

@@ -1,5 +1,6 @@
 package com.aura.agent.ui
 
+import kotlinx.coroutines.sync.withLock
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -121,9 +122,11 @@ internal fun LiveBrowserSheet(vm: MainVM, chatId: String, onDismiss: () -> Unit)
     val pic = remember(shot?.img) { shot?.img?.let { screenBitmap(it) } }
     val mine = shot?.user == true
     val ask = b?.ask.orEmpty().ifBlank { shot?.ask.orEmpty() }
+    // one after the other: Enter must not reach the page before the text typed just before it
+    val inOrder = remember { kotlinx.coroutines.sync.Mutex() }
     fun act(input: kotlinx.serialization.json.JsonObject, after: () -> Unit = {}) {
         scope.launch {
-            val ok = vm.appRef.window.screenInput(chatId, input)
+            val ok = inOrder.withLock { vm.appRef.window.screenInput(chatId, input) }
             note = if (ok) "" else "That did not reach the page. Try again."
             after()
         }

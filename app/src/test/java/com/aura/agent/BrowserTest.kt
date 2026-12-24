@@ -66,6 +66,35 @@ class BrowserServerTest {
     }
 }
 
+/** The light browser (a stand-in for it): pages are read after their JavaScript ran, the live view works, and Chromium's server takes over and back. */
+class LightBrowserTest {
+    @Test fun the_light_browser_reads_opens_and_gives_way_to_the_full_one() {
+        Assume.assumeTrue(runCatching { ProcessBuilder("python3", "--version").start().waitFor(20, TimeUnit.SECONDS) }.getOrDefault(false))
+        val dir = Files.createTempDirectory("light").toFile()
+        try {
+            File("src/main/assets/cloud/exec_server.py").copyTo(File(dir, "exec_server.py"))
+            val script = File(javaClass.classLoader!!.getResource("window_light_browser_check.py")!!.toURI())
+            val p = ProcessBuilder("python3", script.absolutePath, dir.absolutePath).directory(dir).start()
+            val out = p.inputStream.bufferedReader().readText(); val err = p.errorStream.bufferedReader().readText()
+            assertTrue(p.waitFor(120, TimeUnit.SECONDS)); assertEquals(err, 0, p.exitValue())
+            val o = Json.parseToJsonElement(out.trim().lines().last()).jsonObject
+            fun str(k: String) = o[k]!!.jsonPrimitive.content
+            fun names(k: String) = o[k]!!.jsonArray.map { it.jsonPrimitive.content }
+            assertTrue(o["done"]!!.jsonPrimitive.boolean)
+            assertTrue("fetch_url reads what the page's JavaScript wrote: " + str("read"), "Made by JavaScript: 42 apples" in str("read"))
+            assertTrue(str("opened"), "the light one" in str("opened"))
+            assertTrue(o["img"]!!.jsonPrimitive.boolean); assertEquals("Shop", str("title"))
+            assertEquals("the user's tap reached the page", "Clicked", str("after")); assertTrue("Clicked" in str("snapshot"))
+            assertFalse("the light one" in str("full")); assertTrue("the light one" in str("again"))
+            // only the tools of the browser that is open are offered
+            assertTrue("browser_markdown" in names("light_tools") && "browser_file_upload" !in names("light_tools"))
+            assertTrue("browser_file_upload" in names("full_tools") && "browser_markdown" !in names("full_tools"))
+            assertTrue("browser_markdown" in names("again_tools") && "browser_file_upload" !in names("again_tools"))
+            assertTrue(names("full_tools").containsAll(listOf("browser_open", "browser_handoff")))
+        } finally { dir.deleteRecursively() }
+    }
+}
+
 /** The chat shows the browser live, says when Aura needs the user there, and the user taps, types and hands it back. */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
@@ -127,7 +156,7 @@ class BrowserUiTest : UiBase() {
             rule.onNodeWithTag("browser-ask").assertExists()
             // an unchanged page is not downloaded again, and the picture stays on the screen
             val endHave = System.currentTimeMillis() + 12000
-            while (haves.isEmpty() && System.currentTimeMillis() < endHave) { Thread.sleep(100); rule.waitForIdle() }
+            while (haves.isEmpty() && System.currentTimeMillis() < endHave) { Thread.sleep(100); rule.mainClock.advanceTimeBy(300); rule.waitForIdle() }   // the wait between two looks runs on the test clock
             assertTrue("the app says which picture it has", haves.isNotEmpty())
             rule.waitForIdle()
             rule.onNodeWithTag("browser-shot").assertExists()

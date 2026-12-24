@@ -447,6 +447,17 @@ class Extras(ctx: Context) {
     private val _studioApk = MutableStateFlow(prefs.getBoolean("studioApk", true))
     val studioApk: StateFlow<Boolean> = _studioApk.asStateFlow()
     fun setStudioApk(on: Boolean) { _studioApk.value = on; prefs.edit().putBoolean("studioApk", on).apply() }
+    /** Blender and Godot on the studio are brought to the newest stable release by themselves, at most once a day */
+    private val _studioUpdate = MutableStateFlow(prefs.getBoolean("studioUpdate", true))
+    val studioUpdate: StateFlow<Boolean> = _studioUpdate.asStateFlow()
+    fun setStudioUpdate(on: Boolean) { _studioUpdate.value = on; prefs.edit().putBoolean("studioUpdate", on).apply() }
+    /** when the last look for new versions finished, and on which studio */
+    fun studioLooked(url: String): Long = if (prefs.getString("studioLookedAt", "") == url) prefs.getLong("studioLooked", 0L) else 0L
+    fun setStudioLooked(url: String, at: Long) { prefs.edit().putString("studioLookedAt", url).putLong("studioLooked", at).apply() }
+    /** the sandbox may read pages and open ordinary sites with the light browser (Obscura) instead of Chromium */
+    private val _lightBrowser = MutableStateFlow(prefs.getBoolean("lightBrowser", true))
+    val lightBrowser: StateFlow<Boolean> = _lightBrowser.asStateFlow()
+    fun setLightBrowser(on: Boolean) { _lightBrowser.value = on; prefs.edit().putBoolean("lightBrowser", on).apply() }
     fun studio(): SandboxConn? = _studioUrl.value.trim().takeIf { it.isNotBlank() }?.let { SandboxConn(STUDIO, "3D Studio", it, _studioUser.value, _studioPass.value) }
 
     // ---- image generators ----

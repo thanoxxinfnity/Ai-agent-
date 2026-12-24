@@ -49,7 +49,7 @@ android {
     }
     composeOptions { kotlinCompilerExtensionVersion = "1.5.14" }
     packaging { resources.excludes += "/META-INF/{AL2.0,LGPL2.1}" }
-    testOptions { unitTests { isIncludeAndroidResources = true; isReturnDefaultValues = true; all { it.setForkEvery(1); it.jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED") } } }
+    testOptions { unitTests { isIncludeAndroidResources = true; isReturnDefaultValues = true; all { it.setForkEvery(1); it.environment("AURA_OBSCURA_URL", "http://127.0.0.1:9/none"); it.jvmArgs("--add-opens=java.base/java.io=ALL-UNNAMED") } } }
 }
 
 /** The game player template (module gameplayer) travels inside Aura as assets/gameplayer/template.apk (GameApk.kt). */

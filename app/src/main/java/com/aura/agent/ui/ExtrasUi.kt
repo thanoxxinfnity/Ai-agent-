@@ -858,6 +858,19 @@ fun CloudServicesSection(vm: MainVM) {
 // ------------------------------------------------------------------ YouTube
 
 @Composable
+fun BrowserSection(vm: MainVM) {
+    val on by vm.extras.lightBrowser.collectAsState()
+    CardRow {
+        Column(Modifier.weight(1f)) {
+            Text("Light browser (Obscura)", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text("Your sandbox reads web pages with a small browser that needs much less memory than Chromium, also pages built by JavaScript. It is downloaded there once (about 70 MB). " +
+                "Chromium is still used for uploads, video, games and exact looks, and whenever the light one cannot open a site.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        AuraSwitch(on, "light-browser") { vm.extras.setLightBrowser(it) }
+    }
+}
+
+@Composable
 fun SkillLibrarySection(vm: MainVM) {
     val on by vm.extras.skillLibrary.collectAsState()
     val ctx = androidx.compose.ui.platform.LocalContext.current

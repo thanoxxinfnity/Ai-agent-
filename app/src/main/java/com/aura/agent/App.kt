@@ -88,6 +88,8 @@ class App : Application() {
         // the floating bubble comes back after a restart, but only when the user switched it on and allowed it
         if (extras.bubbleOn.value) runCatching { com.aura.agent.agent.OverlayService.sync(this) }
         // messages kept while there was no network go out as soon as there is one
+        // Blender and Godot on the 3D studio: a look for new versions once a day (the studio downloads them, not the phone)
+        appScope.launch { kotlinx.coroutines.delay(45_000); runCatching { studio.autoUpdate() } }
         if (extras.offlineChats.value.isNotEmpty()) com.aura.agent.agent.OfflineSend.listen(this)
         shortcuts()
         appScope.launch { CloudSession.recover(store, ::codespacePat) }

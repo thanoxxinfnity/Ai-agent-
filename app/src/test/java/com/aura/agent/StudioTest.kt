@@ -90,6 +90,58 @@ class StudioTest {
         assertTrue("no studio, no tools", app.studio.defs().isEmpty())
     }
 
+    @Test fun the_setup_script_updates_safely() {
+        val dir = java.nio.file.Files.createTempDirectory("studioupdate").toFile()
+        try {
+            val check = File(javaClass.classLoader!!.getResource("studio_update_check.sh")!!.toURI())
+            val p = ProcessBuilder("bash", check.absolutePath, File("src/main/assets/cloud/studio_setup.sh").absolutePath, dir.absolutePath).redirectErrorStream(true).start()
+            val out = p.inputStream.bufferedReader().readText()
+            assertTrue(p.waitFor(120, java.util.concurrent.TimeUnit.SECONDS))
+            val r = out.lines().filter { "=" in it }.associate { it.substringBefore('=') to it.substringAfter('=').trim() }
+            fun v(b: String, g: String) = "blender=$b godot=$g.stable.official.abc"
+            assertEquals(out, v("4.9.0", "4.4"), r["first"])
+            assertEquals("a setup without updates keeps what is there", v("4.9.0", "4.4"), r["plain"])
+            assertEquals(out, v("4.10.1", "4.4.1"), r["update"])
+            assertTrue(out, "Blender 4.9.0 to 4.10.1" in r["said"]!! && "Godot 4.4 to 4.4.1" in r["said"]!!)
+            assertEquals("the version before stays", "AURA_BLENDER 4.9.0 4.4.stable.official.abc", r["previous"])
+            assertEquals("nothing newer, nothing downloaded", "0", r["downloads"])
+            assertEquals("a wrong checksum is not used", v("4.10.1", "4.4.1"), r["badsum"])
+            assertEquals("a release that does not start is not used", v("4.10.1", "4.4.1"), r["broken"])
+            assertEquals("and not downloaded again", "0", r["brokenagain"])
+            assertEquals("a studio at work is left alone", "4", r["busy"])
+            assertEquals(out, v("4.13.0", "4.7"), r["third"])
+            assertEquals("two versions on the disk, no more", "blender-4.10.1-linux-x64 blender-4.13.0-linux-x64 godot-4.4.1-stable godot-4.7-stable", r["folders"])
+            assertEquals("no download left behind", "0", r["left"])
+            assertEquals("without the sites the tools stay as they are", v("4.13.0", "4.7"), r["offline"])
+        } finally { dir.deleteRecursively() }
+    }
+
+    @Test fun the_app_updates_the_studio_once_a_day() {
+        val app = ApplicationProvider.getApplicationContext<App>()
+        val real = StudioHub.SETUP_SCRIPT
+        val log = File(home, "runs")
+        app.extras.setStudio(base, "", ""); app.extras.setStudioUpdate(true)
+        fun script(end: String) { StudioHub.SETUP_SCRIPT = { "echo \"\$1\" >> ~/runs\n$end\n" } }
+        try {
+            runBlocking {
+                val now = 1_900_000_000_000L; val day = 24 * 3600_000L
+                script("echo 'Busy'; exit 4")
+                assertNull("a busy studio is asked again later", app.studio.autoUpdate(now))
+                script("echo '[studio] UPDATED: Godot 4.8 to 4.8.1'\necho 'STUDIO_STATUS blender=5.3.1 godot=4.8.1.stable apk=yes ram_mb=8000 disk_free=20G'")
+                assertEquals("Godot 4.8 to 4.8.1", app.studio.autoUpdate(now))
+                assertEquals("4.8.1.stable", app.studio.info.value!!.godot)
+                assertTrue(app.studio.note.value, "Godot 4.8 to 4.8.1" in app.studio.note.value)
+                assertNull("not twice a day", app.studio.autoUpdate(now + day / 2))
+                assertEquals(listOf("update", "update"), log.readLines())
+                app.extras.setStudioUpdate(false)
+                assertNull("not when it is switched off", app.studio.autoUpdate(now + 2 * day))
+                app.extras.setStudioUpdate(true)
+                assertNotNull(app.studio.autoUpdate(now + 2 * day))
+                assertEquals(3, log.readLines().size)
+            }
+        } finally { StudioHub.SETUP_SCRIPT = real; app.extras.setStudioUpdate(true); app.extras.setStudio("", "", ""); app.studio.forget() }
+    }
+
     @Test fun in_window_mode_the_sandbox_runs_studio_tools_itself() {
         val app = ApplicationProvider.getApplicationContext<App>()
         val bodies = CopyOnWriteArrayList<String>()
