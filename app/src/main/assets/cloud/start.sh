@@ -39,11 +39,16 @@ if ! command -v ngrok >/dev/null; then
   curl -fsSL "https://bin.equinox.io/c/bNyj1mQVY4c/ngrok-v3-stable-linux-$a.tgz" | tar -xz -C "$D/bin" ngrok || { echo "Could not download ngrok."; exit 1; }
 fi
 [ "$(readlink -f "$0")" = "$D/start.sh" ] || cp "$0" "$D/start.sh"
-if [ -f "$D/start.pid" ] && grep -qs "start.sh" "/proc/$(cat "$D/start.pid")/cmdline"; then echo "Already looking after it."; else
+if [ -f "$D/start.pid" ] && tr '\0' ' ' 2>/dev/null < "/proc/$(cat "$D/start.pid")/cmdline" | grep -q "start.sh loop"; then echo "Already looking after it."; else
   setsid nohup bash "$D/start.sh" loop > /dev/null 2>&1 < /dev/null & echo $! > "$D/start.pid"
 fi
-# after a reboot too, where cron exists
-command -v crontab >/dev/null && ! crontab -l 2>/dev/null | grep -q "aura/start.sh" && { crontab -l 2>/dev/null; echo "@reboot bash $D/start.sh"; } | crontab - 2>/dev/null
+# after a reboot too: with cron where it exists, else from the login shell, which containers without cron start with
+if command -v crontab >/dev/null; then
+  crontab -l 2>/dev/null | grep -q "aura/start.sh" || { crontab -l 2>/dev/null; echo "@reboot bash $D/start.sh"; } | crontab - 2>/dev/null
+elif ! grep -qs "aura/start.sh" "$HOME/.profile"; then
+  [ ! -f "$HOME/.profile" ] || cp -p "$HOME/.profile" "$D/profile.before"
+  printf '\n# starts Aura again after a restart\n[ ! -f "$HOME/.aura/start.env" ] || (bash "$HOME/.aura/start.sh" > /dev/null 2>&1 < /dev/null &)\n' >> "$HOME/.profile"
+fi
 for _ in $(seq 1 30); do up && tunnel && { echo "ONLINE: https://$AURA_DOMAIN"; exit 0; }; sleep 1; done
 up && echo "Aura's server runs, but ngrok is not connected:" || echo "Aura's server did not start:"
 { up && grep -E "lvl=(eror|crit)|ERR_NGROK" "$D/ngrok.log" || cat "$D/server.log"; } 2>/dev/null | tail -3 | cut -c1-400
