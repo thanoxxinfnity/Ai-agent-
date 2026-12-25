@@ -21,14 +21,31 @@ class SkillLibraryTest {
 
     @Test fun the_list_is_sound_and_the_right_skill_comes_first() {
         val all = SkillLibrary.entries(app)
-        assertTrue("${all.size}", all.size > 400)
+        assertTrue("${all.size}", all.size > 600)
         assertEquals(all.size, all.map { it.name }.distinct().size)
-        assertTrue(all.all { it.license in setOf("MIT", "Apache-2.0", "CC-BY-4.0") && Regex("[0-9a-f]{40}").matches(it.sha) && Regex("[0-9a-f]{40}").matches(it.hash) && it.description.length > 20 })
+        assertTrue(all.all { it.license in setOf("MIT", "Apache-2.0", "CC-BY-4.0", "MIT + Commons Clause") && Regex("[0-9a-f]{40}").matches(it.sha) && Regex("[0-9a-f]{40}").matches(it.hash) && it.description.length > 20 })
         assertTrue("no name hides one of the app's own", all.none { e -> app.store.allSkills().any { it.name == e.name } })
         for ((q, want) in listOf("godot tilemap level" to "godot-tilemap", "react performance slow render" to "react-performance", "powerpoint slides pptx" to "pptx", "logo animation" to "logo-animation",
-            "docker compose container" to "docker-patterns", "threejs 3D scene basics" to "threejs-fundamentals", "dark mode colours design" to "dark-mode-design", "python tests pytest" to "python-testing"))
+            "docker compose container" to "docker-patterns", "threejs 3D scene basics" to "threejs-scene-setup", "dark mode colours design" to "dark-mode-design", "python tests pytest" to "python-testing"))
             assertTrue("$q -> ${SkillLibrary.find(all, q).map { it.name }}", SkillLibrary.find(all, q, 5).any { it.name == want })
         assertTrue(SkillLibrary.find(all, "").isEmpty())
+        // the two guides name library skills that are really there, and the game guide names every one of its repository
+        val names = all.map { it.name }.toSet()
+        fun guide(id: String) = app.assets.open("skills/$id.md").bufferedReader().readText()
+        val games = all.filter { it.repo == "gamedev-skills/awesome-gamedev-agent-skills" }.map { it.name }
+        assertEquals(82, games.size); assertEquals(emptyList<String>(), games.filter { "`$it`" !in guide("game-dev") })
+        val section = guide("game-dev").substringAfter("## 3.").substringBefore("## 5."); assertEquals(emptyList<String>(), Regex("`([^`]+)`").findAll(section).map { it.groupValues[1] }.filter { it !in names }.toList())
+        for (w in listOf("ui-ux-pro-max", "extract-design", "react-bits", "3d-world-building", "impeccable")) assertTrue(w, w in names && "`$w`" in guide("pro-website"))
+        assertTrue(app.store.enabledSkills().map { it.name }.containsAll(listOf("game-dev", "pro-website", "realistic-graphics", "game-sound")))
+        // every game gets the order of work, the twelve effects and sound without being asked: told to each model, and spelled out in the guides
+        val prompt = app.runner.windowPrompt()
+        assertTrue(prompt, "load the skill game-dev before the first line of code" in prompt && "- realistic-graphics: " in prompt)
+        assertTrue(guide("game-dev").let { "realistic-graphics" in it && "game-sound" in it && (1..8).all { n -> "\n$n. **" in it } })
+        val look = guide("realistic-graphics"); assertEquals((1..12).toList(), Regex("(?m)^\\| (\\d+) \\|").findAll(look).map { it.groupValues[1].toInt() }.toList())
+        for (f in listOf("realkit.js", "real_look.gd")) { // the hash in the guide is that of the kit in this repository
+            val sum = java.security.MessageDigest.getInstance("SHA-256").digest(File("../kits/$f").readBytes()).joinToString("") { "%02x".format(it) }
+            assertTrue(f, "$sum  $f" in look)
+        }
     }
 
     @Test fun a_skill_is_fetched_once_and_a_changed_file_is_refused() = runBlocking {

@@ -230,10 +230,7 @@ private fun TaskListView(vm: MainVM, chatId: String, tasks: List<ChatTask>, runn
             }
         }
         if (tasks.isEmpty()) item {
-            Text(
-                "For long work Aura writes its plan here and ticks each step off as it goes. You can add your own tasks too: Aura reads them and works on them with the rest.",
-                color = A.dim, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(vertical = 10.dp).testTag("tasks-empty"),
-            )
+            QuietPage(R.drawable.art_work, "For long work Aura writes its plan here and ticks each step off as it goes. You can add your own tasks too: Aura reads them and works on them with the rest.", "tasks-empty")
         }
         if (now.isNotEmpty()) {
             item { SectionLabel("In progress") }

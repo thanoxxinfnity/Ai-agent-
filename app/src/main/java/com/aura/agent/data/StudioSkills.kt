@@ -12,6 +12,10 @@ object StudioSkills {
 
     private class Meta(val id: String, val description: String, val needsStudio: Boolean = true)
 
+    /** Told to every model while the game guide is switched on, so that a game gets the whole treatment without the user asking for it. */
+    const val GAME_RULE = "\n\nGames: whenever a game is to be built, changed or upgraded, load the skill game-dev before the first line of code and follow its order of work. " +
+        "For anything in 3D load realistic-graphics too and put its twelve effects in place of flat colours, unless the user wants another look; for the sounds load game-sound. Load only what the engine at hand needs, never the whole list."
+
     private val META = listOf(
         Meta("godot-games", "Make or change a game with Godot 4 on the 3D studio: project, scenes, GDScript, touch controls, testing headless and exporting an APK. Load it before any Godot work."),
         Meta("godot-editor", "Do what the Godot editor does, without its window: tile maps, animations, particles, shaders, UI themes, paths, lights, navigation, images made in code, project settings, addons, and screenshots of the running game."),
@@ -50,6 +54,11 @@ object StudioSkills {
         Meta("competitor-research", "Look at a competitor with dated sources: what they promise, what they charge, which ads can be seen, and where the user can win.", needsStudio = false),
         Meta("landing-page-check", "Judge a page against the ad or post that sends people to it: same promise, price, one clear next step, trust, phone view, then the few fixes that matter most.", needsStudio = false),
         Meta("ab-test", "Plan a fair test of one change, with sample size and an end date fixed before it starts, or read the result of one honestly.", needsStudio = false),
+        // see assets/licenses-design-games.txt
+        Meta("game-dev", "Load it first whenever a game is to be built, changed or upgraded: finds the engine (Godot, Unity, Unreal, Phaser, three.js, Roblox, pygame and more), the order of work from plan to sound, and the right one of 100+ game skills.", needsStudio = false),
+        Meta("realistic-graphics", "For every 3D game or 3D scene you build or upgrade: twelve effects instead of flat colours (noise, normal and roughness maps, occlusion, soft shadows, light through cloth, mirror water, caustics, rim light, fog, glow, film colours), with ready kits for three.js and Godot and a phone budget.", needsStudio = false),
+        Meta("game-sound", "Make a game's or app's sound effects, ambience and button sounds in code with earshot on the CPU, no AI model, then mix them.", needsStudio = false),
+        Meta("pro-website", "Start here for a website that should look outstanding: a fitting style and palette, a design taken from a link, animated React components, a 3D scroll world, and a polish check, each with its tool and how to run it.", needsStudio = false),
         Meta("teach-me", "Teach a subject in small rounds with examples, practice and hints, from where the user stands now.", needsStudio = false),
         Meta("pixel-games-web", "Make a 2.5D pixel-art browser game in one HTML file with the ply2d library: voxel characters made in code, top-down camera, effects, phone touch controls, sound, and a browser test.", needsStudio = false),
     )

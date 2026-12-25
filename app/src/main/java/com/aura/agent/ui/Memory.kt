@@ -69,12 +69,7 @@ fun MemoryScreen(vm: MainVM) {
                         BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 15.sp), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth())
                     }
                 }
-                if (items.isEmpty()) Column(Modifier.fillMaxWidth().padding(top = 40.dp), horizontalAlignment = Alignment.CenterHorizontally) {
-                    AIcon(R.drawable.ic_brain, tint = A.dim, size = 40.dp)
-                    Spacer(Modifier.height(12.dp))
-                    Text("No memories yet", color = A.text, fontFamily = FontFamily.Serif, fontSize = 20.sp)
-                    Text("Tell Aura to remember something, or add one with the plus button.", color = A.dim, fontSize = 14.sp, modifier = Modifier.padding(top = 6.dp))
-                }
+                if (items.isEmpty()) QuietPage(R.drawable.art_book, "Tell Aura to remember something, or add one with the plus button.", "memory-empty", "No memories yet")
             }
             grouped.forEach { (cat, list) ->
                 item(key = "h-$cat") { Text(cat.uppercase(), color = A.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp, start = 4.dp)) }

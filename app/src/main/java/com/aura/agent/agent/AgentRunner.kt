@@ -731,7 +731,7 @@ class AgentRunner(private val app: App) {
         val library = if (app.extras.skillLibrary.value) com.aura.agent.data.SkillLibrary.PROMPT else ""
         if (skills.isEmpty()) return withTeam + library
         return withTeam + "\n\nAvailable skills (call use_skill with the name to load the full instructions when the task matches):\n" +
-            skills.joinToString("\n") { "- ${it.name}: ${it.description}" } + library
+            skills.joinToString("\n") { "- ${it.name}: ${it.description}" } + (if (skills.any { it.name == "game-dev" }) com.aura.agent.data.StudioSkills.GAME_RULE else "") + library
     }
 
     private fun toLlm(history: List<MessageEntity>): List<LlmMsg> {

@@ -94,7 +94,7 @@ fun TandemScreen(vm: MainVM) {
                 item(key = "h-$name") { Text("$name  ${list.size}", color = A.dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 2.dp, top = 6.dp, bottom = 8.dp)) }
                 items(list, key = { it.id }) { t -> Box(Modifier.animateItemPlacement()) { ItemCard(vm, app, t, projects.firstOrNull { it.id == places[t.chatId] }?.name.orEmpty(), onRemove = { removing = t }) } }
             }
-            if (all.isEmpty()) item(key = "none") { Text("Nothing handed over yet.", color = A.dim, fontSize = 14.sp, modifier = Modifier.padding(start = 2.dp, bottom = 14.dp).testTag("tandem-empty")) }
+            if (all.isEmpty()) item(key = "none") { QuietPage(R.drawable.art_plant, "Nothing handed over yet.", "tandem-empty") }
             if (mode) item(key = "auto") {
                 CardRow(Modifier.padding(top = 10.dp)) {
                     Column(Modifier.weight(1f)) {

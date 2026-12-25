@@ -198,7 +198,7 @@ fun McpScreen(vm: MainVM) {
                 }
             }
             item {
-                if (servers.isEmpty()) Text("Nothing added yet. Tap Browse to find servers, or add one by its address.", color = A.dim, fontSize = 14.sp, modifier = Modifier.padding(start = 2.dp, bottom = 12.dp))
+                if (servers.isEmpty()) QuietPage(R.drawable.art_tools, "Nothing added yet. Tap Browse to find servers, or add one by its address.", "mcp-empty")
                 PillButton("Add a server", { adding = true }, modifier = Modifier.testTag("mcp-add"))
             }
             // tools that need no server at all: they run inside the app

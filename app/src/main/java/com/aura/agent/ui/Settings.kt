@@ -95,9 +95,12 @@ fun PillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
 }
 
 @Composable
-internal fun Section(title: String, content: @Composable ColumnScope.() -> Unit) {
+internal fun Section(title: String, @androidx.annotation.DrawableRes art: Int? = null, content: @Composable ColumnScope.() -> Unit) {
     Column(Modifier.fillMaxWidth().padding(top = 26.dp)) {
-        Text(title, color = A.text, fontFamily = FontFamily.Serif, fontSize = 20.sp, modifier = Modifier.padding(bottom = 12.dp, start = 2.dp))
+        Row(Modifier.padding(bottom = 12.dp, start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (art != null) { ArtTile(art, 38.dp); Spacer(Modifier.width(12.dp)) }
+            Text(title, color = A.text, fontFamily = FontFamily.Serif, fontSize = 20.sp, modifier = Modifier.weight(1f))
+        }
         content()
     }
 }
@@ -442,7 +445,7 @@ fun SettingsScreen(vm: MainVM) {
         TopBar(stringResource(R.string.settings_title), { vm.go(Route.Chat) })
         LazyColumn(Modifier.weight(1f).testTag("settings-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
             item {
-                Section(stringResource(R.string.sec_providers)) {
+                Section(stringResource(R.string.sec_providers), R.drawable.art_plug) {
                     providers.forEach { p ->
                         Row(
                             Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(16.dp)).background(A.surface)
@@ -469,38 +472,38 @@ fun SettingsScreen(vm: MainVM) {
                     }
                 }
             }
-            item { Section(stringResource(R.string.sec_language)) { LanguageSection(vm) } }
-            item { Section(stringResource(R.string.sec_github)) { PrivacyBox(compact = true); Spacer(Modifier.height(12.dp)); GithubSignIn(vm) } }
-            item { Section(stringResource(R.string.sec_push)) { PushConsentSection(vm) } }
-            item { Section(stringResource(R.string.sec_codespace)) { CodespaceToken(vm) } }
-            item { Section(stringResource(R.string.sec_vercel)) { VercelSection(vm) } }
-            item { Section(stringResource(R.string.sec_free)) { FreeProvidersSection(vm) } }
-            item { Section("Cloud services") { CloudServicesSection(vm) } }
-            item { Section("Files Aura sends") { FilesSection(vm) } }
-            item { Section("Storage") { StorageSection(vm) } }
-            item { Section("Headless Blender & Godot Studio (3D Tools)") { StudioSection(vm) } }
-            item { Section("Web browser") { BrowserSection(vm) } }
-            item { Section("YouTube") { YouTubeSection(vm) } }
-            item { Section("Skills") { SkillLibrarySection(vm) } }
-            item { Section(stringResource(R.string.sec_images)) { ImageGeneratorsSection(vm) } }
-            item { Section(stringResource(R.string.sec_scheduled)) { ScheduledChecksSection(vm) } }
-            item { Section(stringResource(R.string.sec_rules)) { ApprovalRulesSection(vm) } }
-            item { Section(stringResource(R.string.sec_termux)) { TermuxSection(vm) } }
-            item { Section(stringResource(R.string.sec_android_control)) { AndroidControlSection(vm) } }
-            item { Section(stringResource(R.string.sec_vault)) { VaultSection(vm) } }
-            item { Section("Environment variables") { EnvSection(vm) } }
-            item { Section(stringResource(R.string.sec_mcp)) { McpEntry(vm) } }
-            item { Section(stringResource(R.string.sec_folders)) { FoldersSection(vm) } }
-            item { Section(stringResource(R.string.sec_answers)) { LongAnswersSection(vm) } }
-            item { Section("My commands") { MyCommandsSection(vm) } }
-            item { Section("Tool rules") { ToolRulesSection(vm) } }
-            item { Section(stringResource(R.string.sec_memory)) { MemoryEntry(vm) } }
-            item { Section(stringResource(R.string.sec_dictation)) { DictationSection(vm) } }
-            item { Section(stringResource(R.string.sec_voice)) { VoiceSection(vm) } }
+            item { Section(stringResource(R.string.sec_language), R.drawable.art_speech) { LanguageSection(vm) } }
+            item { Section(stringResource(R.string.sec_github), R.drawable.art_branch) { PrivacyBox(compact = true); Spacer(Modifier.height(12.dp)); GithubSignIn(vm) } }
+            item { Section(stringResource(R.string.sec_push), R.drawable.art_rocket) { PushConsentSection(vm) } }
+            item { Section(stringResource(R.string.sec_codespace), R.drawable.art_key) { CodespaceToken(vm) } }
+            item { Section(stringResource(R.string.sec_vercel), R.drawable.art_web) { VercelSection(vm) } }
+            item { Section(stringResource(R.string.sec_free), R.drawable.art_ready) { FreeProvidersSection(vm) } }
+            item { Section("Cloud services", R.drawable.art_cloud) { CloudServicesSection(vm) } }
+            item { Section("Files Aura sends", R.drawable.art_folder) { FilesSection(vm) } }
+            item { Section("Storage", R.drawable.art_box) { StorageSection(vm) } }
+            item { Section("Headless Blender & Godot Studio (3D Tools)", R.drawable.art_cube) { StudioSection(vm) } }
+            item { Section("Web browser", R.drawable.art_browser) { BrowserSection(vm) } }
+            item { Section("YouTube", R.drawable.art_play) { YouTubeSection(vm) } }
+            item { Section("Skills", R.drawable.art_wand) { SkillLibrarySection(vm) } }
+            item { Section(stringResource(R.string.sec_images), R.drawable.art_picture) { ImageGeneratorsSection(vm) } }
+            item { Section(stringResource(R.string.sec_scheduled), R.drawable.art_clock) { ScheduledChecksSection(vm) } }
+            item { Section(stringResource(R.string.sec_rules), R.drawable.art_shield) { ApprovalRulesSection(vm) } }
+            item { Section(stringResource(R.string.sec_termux), R.drawable.art_phone) { TermuxSection(vm) } }
+            item { Section(stringResource(R.string.sec_android_control), R.drawable.art_options) { AndroidControlSection(vm) } }
+            item { Section(stringResource(R.string.sec_vault), R.drawable.art_key) { VaultSection(vm) } }
+            item { Section("Environment variables", R.drawable.art_sliders) { EnvSection(vm) } }
+            item { Section(stringResource(R.string.sec_mcp), R.drawable.art_tools) { McpEntry(vm) } }
+            item { Section(stringResource(R.string.sec_folders), R.drawable.art_folder) { FoldersSection(vm) } }
+            item { Section(stringResource(R.string.sec_answers), R.drawable.art_speech) { LongAnswersSection(vm) } }
+            item { Section("My commands", R.drawable.art_wireframe) { MyCommandsSection(vm) } }
+            item { Section("Tool rules", R.drawable.art_shield) { ToolRulesSection(vm) } }
+            item { Section(stringResource(R.string.sec_memory), R.drawable.art_book) { MemoryEntry(vm) } }
+            item { Section(stringResource(R.string.sec_dictation), R.drawable.art_mic) { DictationSection(vm) } }
+            item { Section(stringResource(R.string.sec_voice), R.drawable.art_speaker) { VoiceSection(vm) } }
             item {
                 val guard by vm.store.guardrails.collectAsState()
                 val ctxTokens by vm.store.contextTokens.collectAsState()
-                Section(stringResource(R.string.sec_safety)) {
+                Section(stringResource(R.string.sec_safety), R.drawable.art_shield) {
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(A.surface).border(1.dp, A.border, RoundedCornerShape(16.dp)).padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -547,7 +550,7 @@ fun SettingsScreen(vm: MainVM) {
                 }
             }
             item {
-                Section(stringResource(R.string.sec_appearance)) {
+                Section(stringResource(R.string.sec_appearance), R.drawable.art_palette) {
                     BackgroundThemeSettings(vm)
                     Spacer(Modifier.height(16.dp))
                     Segmented(listOf("system" to "System", "light" to "Light", "dark" to "Dark"), theme) { vm.store.setTheme(it) }

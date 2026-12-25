@@ -1,0 +1,16 @@
+game-dev is adapted from the router of awesome-gamedev-agent-skills (https://github.com/gamedev-skills/awesome-gamedev-agent-skills) and was changed. Its NOTICE:
+
+awesome-gamedev-agent-skills
+Copyright 2026 Abhishek Barali and the awesome-gamedev-agent-skills contributors
+Licensed under the Apache License, Version 2.0: https://www.apache.org/licenses/LICENSE-2.0
+
+pro-website is Aura's own text. It points to these projects, which are fetched from their own repositories when used and are not part of this app:
+- 3d-world-building, Copyright (c) 2026 Haseeb Khizar, MIT
+- ui-ux-pro-max-skill, Copyright (c) 2024 Next Level Builder, MIT
+- design-extract (designlang), Copyright (c) 2024 Manavarya Singh, MIT
+- react-bits, Copyright (c) 2026 David Haz, MIT + Commons Clause
+- impeccable, Apache-2.0: https://github.com/pbakaus/impeccable
+
+realistic-graphics and game-sound are Aura's own text. The kits realistic-graphics fetches (kits/ in Aura's repository) are Aura's own, MIT. In three.js, MIT, Copyright (c) 2010-2026 three.js authors, they use the parts Water, EffectComposer and UnrealBloomPass. game-sound points to earshot (https://github.com/Leonxlnx/earshot), Copyright (c) 2026 Leon Lin, MIT, which is installed from its own repository when used.
+
+The skill library (skill_library.txt) is a list of names, descriptions and addresses; each line names the licence and the repository its text is fetched from.

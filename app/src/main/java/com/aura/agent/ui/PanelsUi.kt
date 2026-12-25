@@ -76,7 +76,7 @@ fun PanelsScreen(vm: MainVM) {
                 }
             }
             item {
-                if (panels.isEmpty()) Text("No panels yet.", color = A.dim, fontSize = 14.sp, modifier = Modifier.padding(start = 2.dp, bottom = 12.dp).testTag("panels-empty"))
+                if (panels.isEmpty()) QuietPage(R.drawable.art_screen, "No panels yet.", "panels-empty")
                 PillButton("Ask Aura to build one", { vm.prefill.value = "Build me a panel: "; vm.go(Route.Chat) }, modifier = Modifier.testTag("panel-new"))
             }
         }

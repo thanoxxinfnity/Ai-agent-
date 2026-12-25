@@ -2022,7 +2022,7 @@ private fun RunningTasksSheet(jobs: List<com.aura.agent.net.BgJob>, checks: List
                     if (checks.isNotEmpty()) "${checks.size} scheduled check${if (checks.size == 1) "" else "s"}" else null,
                 ).joinToString(" · "), onClose = onDismiss)
             }
-            if (jobs.isEmpty() && checks.isEmpty()) item { Text("Nothing is running in this chat.", color = A.dim, fontSize = 14.sp) }
+            if (jobs.isEmpty() && checks.isEmpty()) item { QuietPage(R.drawable.art_plant, "Nothing is running in this chat.", "jobs-empty") }
             items(jobs.sortedByDescending { it.running }, key = { "j" + it.id }) { j ->
                 Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.dp, A.border, RoundedCornerShape(16.dp)).padding(12.dp).testTag("bg-job")) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

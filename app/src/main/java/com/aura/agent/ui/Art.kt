@@ -1,5 +1,7 @@
 package com.aura.agent.ui
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.material3.Text
 import androidx.annotation.DrawableRes
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.Image
@@ -75,6 +77,16 @@ internal fun Rise(index: Int, content: @Composable () -> Unit) {
     val at = remember { Animatable(0f) }
     LaunchedEffect(Unit) { at.animateTo(1f, tween(420, delayMillis = 70 * index, easing = FastOutSlowInEasing)) }
     Box(Modifier.graphicsLayer { alpha = at.value; translationY = (1f - at.value) * 22 * density }) { content() }
+}
+
+/** a page with nothing on it yet: a drawing, and what will be here */
+@Composable
+internal fun QuietPage(@DrawableRes art: Int, text: String, tag: String, title: String = "") = Column(
+    Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally,
+) {
+    Rise(0) { ArtTile(art, 92.dp) }
+    if (title.isNotBlank()) Text(title, color = A.text, fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontSize = 20.sp, modifier = Modifier.padding(top = 14.dp))
+    Text(text, color = A.dim, fontSize = 14.sp, lineHeight = 20.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = if (title.isBlank()) 14.dp else 6.dp).testTag(tag))
 }
 
 /** the bicycle rides along while work goes on */
