@@ -89,6 +89,13 @@ internal fun QuietPage(@DrawableRes art: Int, text: String, tag: String, title: 
     Text(text, color = A.dim, fontSize = 14.sp, lineHeight = 20.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = if (title.isBlank()) 14.dp else 6.dp).testTag(tag))
 }
 
+/** the same in one low row, for a list whose button comes right below and has to stay in sight */
+@Composable
+internal fun QuietRow(@DrawableRes art: Int, text: String, tag: String) = Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+    ArtTile(art, 44.dp)
+    Text(text, color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(start = 12.dp).weight(1f).testTag(tag))
+}
+
 /** the bicycle rides along while work goes on */
 @Composable
 internal fun RideStrip(modifier: Modifier = Modifier) {

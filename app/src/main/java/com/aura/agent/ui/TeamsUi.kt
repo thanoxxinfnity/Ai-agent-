@@ -115,7 +115,7 @@ fun TeamSheet(vm: MainVM, onDismiss: () -> Unit) {
                     Text("YOUR TEAMS", color = A.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 10.dp, start = 4.dp))
                 }
                 if (teams.isEmpty()) item(key = "none") {
-                    QuietPage(R.drawable.art_team, "No teams yet. Make one: give it a name and add the models you want. In every chat the lead decides who does what.", "teams-empty")
+                    QuietRow(R.drawable.art_team, "No teams yet. Make one: give it a name and add the models you want. In every chat the lead decides who does what.", "teams-empty")
                 }
                 items(teams, key = { it.id }) { t ->
                     TeamChoice(R.drawable.ic_team, t.name, "${t.members.size} member${if (t.members.size == 1) "" else "s"} · the lead decides who does what", active == t.id, "team-" + t.name,
@@ -242,7 +242,7 @@ private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, te
         }
         item(key = "mh") { SectionHead("MEMBERS  ${draft.members.size}/${Teams.MAX_MEMBERS}") }
         if (draft.members.isEmpty()) item(key = "none") {
-            QuietPage(R.drawable.art_team, "No members yet. Tap Add members and tick the models you want on the team.", "team-no-members")
+            QuietRow(R.drawable.art_team, "No members yet. Tap Add members and tick the models you want on the team.", "team-no-members")
         }
         itemsIndexed(draft.members, key = { _, m -> m.id }) { i, m ->
             Row(
