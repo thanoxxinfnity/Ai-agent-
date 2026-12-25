@@ -92,6 +92,7 @@ static func world(parent: Node, fog := Color(0.85, 0.7, 0.55), ground := 0.0) ->
 	e.fog_light_color = fog
 	e.fog_density = 0.006
 	e.fog_sun_scatter = 0.25
+	e.fog_sky_affect = 0.3   # else the sky, and all chrome that mirrors it, turns into plain fog
 	e.fog_height = ground
 	e.fog_height_density = 0.12
 	if forward_plus():
