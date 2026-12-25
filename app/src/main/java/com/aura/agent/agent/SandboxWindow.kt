@@ -399,13 +399,19 @@ class SandboxWindow(private val app: App) {
         val steps: List<WebStep> = emptyList(),
         /** the task ended: the last picture and the steps stay until the next message or until the user closes the card */
         val done: Boolean = false,
+        /** where on the page the last step was, for the pointer; null when the sandbox does not say */
+        val at: PagePoint? = null,
     ) {
         companion object {
             private fun JsonObject.s(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
             fun of(task: String, w: JsonObject) = LiveBrowser(task, w.s("ask"), w.s("act"), w.s("why"), w.s("url"), w.s("kind").ifBlank { "browser" },
-                (w["steps"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.map { WebStep(it.s("act"), it.s("why"), it.s("kind")) })
+                (w["steps"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.map { WebStep(it.s("act"), it.s("why"), it.s("kind")) },
+                at = (w["at"] as? JsonObject)?.let { p -> PagePoint(p.s("x").toFloatOrNull() ?: return@let null, p.s("y").toFloatOrNull() ?: return@let null, p.s("k"), p.s("n").toIntOrNull() ?: 0) })
         }
     }
+
+    /** a place on the page, 0 to 1 from its left and top edge, what was done there (click, type, hand, move) and the number of the step */
+    data class PagePoint(val x: Float, val y: Float, val kind: String, val n: Int)
 
     data class WebStep(val act: String, val why: String, val kind: String)
 

@@ -1755,7 +1755,7 @@ private fun DrawerContent(
                 Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onTandem).padding(horizontal = 12.dp, vertical = 13.dp).testTag("drawer-tandem"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                AIcon(R.drawable.ic_handoff, size = 22.dp)
+                AIcon(R.drawable.ic_tandem, size = 22.dp)
                 Spacer(Modifier.width(12.dp))
                 Text("Tandem", color = A.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
                 if (tandemNeeds > 0) Text("$tandemNeeds", color = A.onAccent, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(CircleShape).background(A.accent).padding(horizontal = 8.dp, vertical = 2.dp).testTag("drawer-tandem-count"))

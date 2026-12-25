@@ -46,7 +46,6 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 
 /** Start a design, or go on with an earlier one. */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CanvasScreen(vm: MainVM) {
     val app = LocalContext.current.applicationContext as App
@@ -60,10 +59,23 @@ fun CanvasScreen(vm: MainVM) {
         TopBar("Canvas", { vm.go(Route.Chat) })
         LazyColumn(Modifier.weight(1f).testTag("canvas-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
             item(key = "new") {
+                CanvasHero(Modifier.padding(bottom = 14.dp))
                 Text("Describe a design and watch it take shape. Tap any part to change it, or adjust colours and sizes yourself.", color = A.dim, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(bottom = 14.dp))
                 Label("What to make")
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) { for (k in Canvas.KINDS) Chip(k.title, k.id == kind, "canvas-kind-" + k.id) { kind = k.id } }
-                Text(Canvas.kind(kind)!!.hint, color = A.dim, fontSize = 12.5.sp, modifier = Modifier.padding(start = 2.dp, top = 8.dp, bottom = 16.dp))
+                for (row in Canvas.KINDS.chunked(3)) Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for (k in row) {
+                        val sel = k.id == kind
+                        Column(
+                            Modifier.weight(1f).clip(RoundedCornerShape(18.dp)).background(if (sel) A.accent.copy(alpha = 0.14f) else A.surface).border(if (sel) 1.6.dp else 1.dp, if (sel) A.accent else A.border, RoundedCornerShape(18.dp))
+                                .clickable { kind = k.id }.padding(top = 8.dp, bottom = 9.dp).testTag("canvas-kind-" + k.id),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            ArtTile(artOf(k.id), 66.dp)
+                            Text(k.title, color = if (sel) A.accent else A.text, fontSize = 12.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, modifier = Modifier.padding(top = 6.dp))
+                        }
+                    }
+                }
+                Text(Canvas.kind(kind)!!.hint, color = A.dim, fontSize = 12.5.sp, modifier = Modifier.padding(start = 2.dp, bottom = 16.dp))
                 Label("Look")
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) { for (l in Canvas.LOOKS) Chip(l, l == look, "canvas-look") { look = l } }
                 Field("", text, { text = it }, placeholder = "What is it for, and what must be on it?", singleLine = false, minLines = 3, tag = "canvas-text")
@@ -72,7 +84,7 @@ fun CanvasScreen(vm: MainVM) {
             if (mine.isNotEmpty()) item(key = "head") { Label("Your designs") }
             items(mine, key = { it.id }) { c ->
                 CardRow(Modifier.testTag("canvas-item").clickable { vm.openDesign(c.id) }) {
-                    AIcon(R.drawable.ic_palette, tint = A.accent, size = 22.dp)
+                    ArtTile(artOf(designs[c.id]), 44.dp)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
                         Text(c.title, color = A.text, fontSize = 15.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -110,6 +122,8 @@ fun CanvasViewScreen(vm: MainVM, chatId: String) {
     var wide by rememberSaveable { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     var part by remember(chatId, at, versions.size, wide) { mutableStateOf("") }
+    var mark by remember(chatId, at, versions.size, wide) { mutableStateOf<androidx.compose.ui.geometry.Offset?>(null) }
+    var marks by remember { mutableIntStateOf(0) }
     var adjust by remember { mutableStateOf(false) }
     val changes = remember(chatId, at, versions.size) { mutableStateMapOf<String, String>() }
     var text by rememberSaveable(chatId) { mutableStateOf("") }
@@ -140,9 +154,14 @@ fun CanvasViewScreen(vm: MainVM, chatId: String) {
             if (v != null) {
                 key(chatId, at, versions.size, wide) { PageView(if (wide) Canvas.wide(v.html) else v.html, onView = { web = it }) }
                 if (picking) Box(Modifier.fillMaxSize().testTag("canvas-pick-layer").pointerInput(at, wide) {
-                    detectTapGestures { o -> run(Canvas.pickScript(o.x / size.width, o.y / size.height)) { r -> if (r.isNotBlank()) { part = r; picking = false } } }
+                    detectTapGestures { o -> mark = o; marks++; run(Canvas.pickScript(o.x / size.width, o.y / size.height)) { r -> if (r.isNotBlank()) { part = r; picking = false } } }
                 })
+                // where a part was picked; the crosshair says that a tap picks
+                LaunchedEffect(marks) { if (mark != null) { kotlinx.coroutines.delay(2500); mark = null } }   // the page can be scrolled away under it
+                mark?.let { m -> if (part.isNotBlank()) PagePointer("stylus", m.x, m.y, marks, 40.dp, tag = "canvas-mark") }
+                if (picking) BoxWithConstraints(Modifier.fillMaxSize()) { PagePointer("aim", constraints.maxWidth / 2f, constraints.maxHeight / 2f, 0, 56.dp, tag = "canvas-aim") }
             } else Column(Modifier.fillMaxSize().padding(24.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+                CanvasHero(Modifier.padding(bottom = 18.dp))
                 if (busy) Text("Designing the first version...", color = A.dim, fontSize = 14.sp)
                 // a question before the first version, or an error, is shown here instead of an empty page
                 else Text(last?.let { com.aura.agent.agent.Tandem.plain(it.content) }?.take(900) ?: "No version yet.", color = if (last?.isError == true) A.danger else A.text, fontSize = 14.5.sp, lineHeight = 21.sp, modifier = Modifier.testTag("canvas-note"))

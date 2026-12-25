@@ -42,12 +42,18 @@ private fun label(s: String) = when (s) {
     Tandem.NEEDS -> "Needs you"; Tandem.READY -> "Ready"; Tandem.DONE -> "Done"; Tandem.WAITING -> "Waiting its turn"; else -> "Working"
 }
 
+/** the drawing for each state; a wheel that turns while Aura works */
+@Composable
+private fun StateTile(status: String, size: androidx.compose.ui.unit.Dp) = when (status) {
+    Tandem.NEEDS -> ArtTile(R.drawable.art_needs, size); Tandem.READY -> ArtTile(R.drawable.art_ready, size); Tandem.DONE -> ArtTile(R.drawable.art_done, size)
+    Tandem.WAITING -> ArtTile(R.drawable.art_wheel, size); else -> WheelTile(size)
+}
+
 @Composable
 private fun StateMark(status: String) {
     val strong = status == Tandem.NEEDS || status == Tandem.READY
     Row(verticalAlignment = Alignment.CenterVertically) {
-        if (status == Tandem.WORKING) CircularProgressIndicator(Modifier.size(11.dp), color = A.accent, strokeWidth = 1.6.dp)
-        else AIcon(if (status == Tandem.READY || status == Tandem.DONE) R.drawable.ic_check else if (status == Tandem.NEEDS) R.drawable.ic_chat else R.drawable.ic_clock, tint = if (strong) A.accent else A.dim, size = 13.dp)
+        AIcon(if (status == Tandem.READY || status == Tandem.DONE) R.drawable.ic_check else if (status == Tandem.NEEDS) R.drawable.ic_chat else if (status == Tandem.WORKING) R.drawable.ic_bolt else R.drawable.ic_clock, tint = if (strong) A.accent else A.dim, size = 13.dp)
         Spacer(Modifier.width(6.dp))
         Text(label(status), color = if (strong) A.accent else A.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, maxLines = 1)
     }
@@ -70,9 +76,10 @@ fun TandemScreen(vm: MainVM) {
         TopBar("Tandem", { vm.go(Route.Chat) })
         LazyColumn(Modifier.weight(1f).testTag("tandem-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
             item(key = "new") {
+                TandemHero(Modifier.padding(bottom = 14.dp))
                 Text("Hand work over and get on with your day. Aura carries it in a chat of its own and comes back when it is ready or needs you.", color = A.dim, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(bottom = 12.dp))
                 Field("", text, { text = it }, placeholder = "What should Aura take over?", singleLine = false, minLines = 2, tag = "tandem-text")
-                PillButton("Hand over", { val t = text.trim(); text = ""; app.background { Tandem.create(app, Tandem.titleOf(t), t) } }, enabled = text.isNotBlank(), icon = R.drawable.ic_handoff,
+                PillButton("Hand over", { val t = text.trim(); text = ""; app.background { Tandem.create(app, Tandem.titleOf(t), t) } }, enabled = text.isNotBlank(), icon = R.drawable.ic_tandem,
                     modifier = Modifier.padding(top = 8.dp, bottom = 18.dp).testTag("tandem-hand"))
             }
             for ((name, states) in groups) {
@@ -94,6 +101,8 @@ fun TandemScreen(vm: MainVM) {
             }
             item(key = "brief") {
                 CardRow {
+                    ArtTile(R.drawable.art_brief, 46.dp)
+                    Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f).then(if (brief != null) Modifier.clickable { picking = true }.testTag("tandem-brief-time") else Modifier)) {
                         Text("Daily brief", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         Text(if (brief == null) "Each day at your time: what needs you, what is ready, what is moving." else "Every day at " + android.text.format.DateFormat.getTimeFormat(app).format(Date(brief.atMillis)) + ". Tap to change.",
@@ -139,10 +148,16 @@ private fun ItemCard(vm: MainVM, app: App, t: TandemItem, onRemove: () -> Unit) 
     fun send(s: String) { answer = ""; app.background { Tandem.tell(app, t, s) } }
     Column(
         Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(16.dp)).background(A.surface).border(1.dp, if (t.status == Tandem.NEEDS) A.accent.copy(alpha = 0.55f) else A.border, RoundedCornerShape(16.dp))
-            .clickable { vm.openChat(t.chatId) }.padding(start = 16.dp, end = 6.dp, top = 8.dp, bottom = 14.dp).animateContentSize().testTag("tandem-item"),
+            .clickable { vm.openChat(t.chatId) }.padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 14.dp).animateContentSize().testTag("tandem-item"),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { StateMark(t.status) }
+            StateTile(t.status, 44.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(t.title, color = if (t.status == Tandem.DONE) A.dim else A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                Spacer(Modifier.height(2.dp))
+                StateMark(t.status)
+            }
             Box {
                 IconBtn(R.drawable.ic_more, { menu = true }, tint = A.dim, size = 36.dp, modifier = Modifier.testTag("tandem-menu"))
                 AuraMenu(menu, { menu = false }) {
@@ -154,8 +169,7 @@ private fun ItemCard(vm: MainVM, app: App, t: TandemItem, onRemove: () -> Unit) 
             }
         }
         Column(Modifier.padding(end = 10.dp)) {
-            Text(t.title, color = if (t.status == Tandem.DONE) A.dim else A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium, lineHeight = 21.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (t.note.isNotBlank() && t.status != Tandem.DONE) Text(t.note, color = A.dim, fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = 7, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 4.dp).testTag("tandem-note"))
+            if (t.note.isNotBlank() && t.status != Tandem.DONE) Text(t.note, color = A.dim, fontSize = 13.5.sp, lineHeight = 19.sp, maxLines = 7, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 10.dp).testTag("tandem-note"))
             if (t.status == Tandem.NEEDS) {
                 if (t.question.isNotBlank()) Text(t.question, color = A.text, fontSize = 14.5.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 8.dp).testTag("tandem-question"))
                 if (t.options.isNotEmpty()) FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -186,7 +200,7 @@ internal fun TandemStrip(vm: MainVM, chatId: String?) {
             .clickable { vm.go(Route.Tandem) }.padding(horizontal = 12.dp, vertical = 10.dp).testTag("tandem-strip"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AIcon(R.drawable.ic_handoff, tint = A.accent, size = 15.dp)
+        AIcon(R.drawable.ic_tandem, tint = A.accent, size = 15.dp)
         Spacer(Modifier.width(10.dp))
         Text(if (own != null) "Handed over to Tandem" else if (waiting.size == 1) "Needs you: " + waiting[0].title else "${waiting.size} handed-over items need you", color = A.text, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         Spacer(Modifier.width(8.dp))
@@ -209,7 +223,7 @@ internal fun TandemInChat(m: MessageEntity) {
             .clickable(enabled = t != null) { t?.let { open(it.chatId) } }.padding(horizontal = 14.dp, vertical = 12.dp).testTag("tandem-chat-card"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        AIcon(R.drawable.ic_handoff, tint = A.accent, size = 20.dp)
+        StateTile(t?.status ?: Tandem.WORKING, 44.dp)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Text(t?.title ?: arg("title").ifBlank { "Handed over" }, color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis)

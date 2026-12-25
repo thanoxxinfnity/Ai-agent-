@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "38"
+VERSION = "39"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -542,6 +542,48 @@ def _web_step(task, name, a):
         _web_shot(root, url)
 
 
+_POINTS = {"browser_click": "click", "browser_type": "type", "browser_fill": "type", "browser_select_option": "hand", "browser_hover": "hand",
+           "browser_drag": "move", "browser_scroll": "move"}
+
+
+def _web_point(task, name, a):
+    """where on the page the next step happens (0 to 1 from the left and top edge), so the app can show a cursor there. Never needed
+    for the step itself: when the place cannot be found, the step goes on without it"""
+    root = _root(task)
+    kind = _POINTS.get(name)
+    if not kind:
+        if name in ("browser_navigate", "browser_navigate_back", "browser_back", "browser_close", "browser_tabs"):
+            root["web_at"] = None
+        return
+    if kind == "move" and name == "browser_scroll":
+        at = (0.5, 0.5)
+    else:
+        js = ("(e) => { if (!e) return ''; e.scrollIntoView({block: 'nearest'}); const r = e.getBoundingClientRect();"
+              " return 'at ' + ((r.left + r.width / 2) / innerWidth).toFixed(4) + ' ' + ((r.top + r.height / 2) / innerHeight).toFixed(4); }")
+        try:
+            sel = a.get("selector")
+            if isinstance(sel, str) and sel:
+                res = MCP.evaluate("() => (%s)(document.querySelector(%s))" % (js, json.dumps(sel)), timeout=4)
+            else:
+                ref = {k: a[k] for k in ("element", "ref", "target") if isinstance(a.get(k), str)}
+                if name == "browser_drag":
+                    ref = {k: a[s] for k, s in (("element", "endElement"), ("ref", "endRef"), ("target", "endTarget")) if isinstance(a.get(s), str)}
+                if MCP.light or not (ref.get("ref") or ref.get("target")):
+                    return
+                res = MCP.raw("browser_evaluate", dict(ref, function=js), timeout=4)
+        except Exception:
+            return
+        text = " ".join(c.get("text", "") for c in (res or {}).get("content", []) if c.get("type") == "text")
+        m = re.search(r"at (-?[\d.]+) (-?[\d.]+)", text)
+        if not m:
+            return
+        at = (float(m.group(1)), float(m.group(2)))
+        if not (0 <= at[0] <= 1 and 0 <= at[1] <= 1):
+            return
+    old = root.get("web_at") or {}
+    root["web_at"] = {"x": at[0], "y": at[1], "k": kind, "n": old.get("n", 0) + 1}
+
+
 def _web_shot(root, url):
     """a picture of a page the agent reads without the browser, made on the side: the reading never waits for it"""
     with AGENTS_LOCK:
@@ -620,7 +662,7 @@ def _web_now(t):
     if not w:
         return None
     h = t.get("handoff") or {}
-    return dict(w, ask=h.get("reason", "") if h.get("by") == "agent" else "", user=bool(h))
+    return dict(w, at=t.get("web_at"), ask=h.get("reason", "") if h.get("by") == "agent" else "", user=bool(h))
 
 
 def _browser_opened(task, out):
@@ -732,6 +774,7 @@ def _browser_tool(name, a, task):
         return "The user handed the browser back. Take a browser_snapshot to see where the page is now, then go on.", False
     if name.startswith("browser_") and MCP.cached is not None and name in MCP.names():
         _wait_handoff(task)
+        _web_point(task, name, a)
         out = MCP.call(name, a)
         return out, out.startswith("TOOL ERROR")
     return None

@@ -25,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.ImageBitmap
@@ -133,6 +134,13 @@ internal fun BrowserStrip(vm: MainVM, chatId: String?, onOpen: () -> Unit) {
                     PixelTiger(height = 20.dp)
                     Text("The picture of the page comes in a moment", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
                 }
+                // the picture fills the box from its top, so a place further down may be cut off
+                val at = b.at
+                if (pic != null && at != null && !b.done && b.kind == "browser") BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
+                    val w = constraints.maxWidth.toFloat(); val h = constraints.maxHeight.toFloat()
+                    val k = maxOf(w / pic.width, h / pic.height)
+                    PagePointer(at.kind, at.x * pic.width * k - (pic.width * k - w) / 2, at.y * pic.height * k, at.n, 30.dp)
+                }
             }
             Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 9.dp, bottom = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
@@ -163,6 +171,7 @@ internal fun LiveBrowserSheet(vm: MainVM, chatId: String, onDismiss: () -> Unit)
     var typed by remember { mutableStateOf("") }
     var tapAt by remember { mutableStateOf<Pair<Float, Float>?>(null) }
     var tick by remember { mutableIntStateOf(0) }
+    var taps by remember { mutableIntStateOf(0) }
     LaunchedEffect(chatId, b?.task, b?.done) {
         var n = 0
         while (b != null && !b.done) {
@@ -233,16 +242,18 @@ internal fun LiveBrowserSheet(vm: MainVM, chatId: String, onDismiss: () -> Unit)
                             if (!mine) return@pointerInput
                             detectTapGestures { o ->
                                 val fx = o.x / size.width; val fy = o.y / size.height
-                                tapAt = fx to fy
+                                tapAt = fx to fy; taps++
                                 act(buildJsonObject { put("kind", "click"); put("x", fx); put("y", fy) })
                             }
                         },
                     ) {
                         Image(pic, "The page in the browser", contentScale = ContentScale.FillBounds, modifier = Modifier.fillMaxSize())
-                        tapAt?.let { (x, y) ->
-                            BoxWithConstraints(Modifier.fillMaxSize()) {
-                                Box(Modifier.offset(maxWidth * x - 9.dp, maxHeight * y - 9.dp).size(18.dp).clip(CircleShape).background(A.accent.copy(alpha = 0.45f)))
-                            }
+                        val at = b?.at
+                        BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
+                            val w = constraints.maxWidth; val h = constraints.maxHeight
+                            // the user's finger while they have the browser, else where Aura works
+                            if (mine) tapAt?.let { (x, y) -> PagePointer("tap", x * w, y * h, taps, 38.dp, tag = "page-tap") }
+                            else if (at != null && !over) PagePointer(at.kind, at.x * w, at.y * h, at.n, 38.dp)
                         }
                     }
                 } else Box(Modifier.fillMaxWidth().height(220.dp), contentAlignment = Alignment.Center) {

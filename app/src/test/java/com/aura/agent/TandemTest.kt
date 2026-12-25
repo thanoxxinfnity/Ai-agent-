@@ -121,7 +121,7 @@ class TandemTest {
             Tandem.setBrief(app, 7 * 60 + 45)
             val c = Tandem.briefAt(app)!!
             assertTrue(c.atMillis > System.currentTimeMillis()); assertEquals(465, Tandem.minutesOf(c.atMillis))
-            Tandem.create(app, "Open job", "do it"); started.clear()
+            Tandem.create(app, "Open job", "do it"); until("the job starts") { started.size == 1 }; started.clear()   // it starts beside this test
             assertEquals(1, Scheduler.fireDue(app, c.atMillis + 60_000))
             until("brief runs") { started == listOf(Tandem.BRIEF) }
             val msg = app.db.dao().messagesOnce(Tandem.BRIEF).last()
@@ -210,7 +210,7 @@ class TandemTest {
 }
 
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [34])
+@Config(sdk = [34], qualifiers = "w411dp-h891dp")   // a phone: the list lies under the drawing
 class TandemUiTest : UiBase() {
     private fun tap(tag: String, i: Int = 0) { rule.onAllNodesWithTag(tag)[i].performSemanticsAction(SemanticsActions.OnClick) { it() }; rule.waitForIdle() }
     private fun until(ok: () -> Boolean) { val end = System.currentTimeMillis() + 8000; while (!ok()) { assertTrue("in time", System.currentTimeMillis() < end); Thread.sleep(20) }; rule.waitForIdle() }

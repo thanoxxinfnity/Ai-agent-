@@ -37,7 +37,7 @@ object StudioSkills {
         Meta("wireframe", "Plan what goes where before the look: the flow, the screens and their states as simple grey boxes.", needsStudio = false),
         Meta("clickable-prototype", "A demo to tap through in one HTML file: the whole main path with states, sample data and an optional panel to adjust the look.", needsStudio = false),
         Meta("slide-deck", "Make a presentation: the story as titles first, then clear slides as HTML, PDF or an editable .pptx, each one checked by eye.", needsStudio = false),
-        Meta("design-system", "Turn scattered colours, sizes and components into one system: named tokens for light and dark, components with all states, a DESIGN.md.", needsStudio = false),
+        Meta("design-system-kit", "Turn scattered colours, sizes and components into one system: named tokens for light and dark, components with all states, a DESIGN.md.", needsStudio = false),
         Meta("design-handoff", "Pack an agreed design so a developer or another tool can build it without this chat: README, screens, states, tokens, assets.", needsStudio = false),
         Meta("html-email", "Designed emails that hold up in real mail programs: tables, inline styles, dark mode, a plain text version, checked before sending.", needsStudio = false),
         Meta("print-document", "Flyers, posters, menus, certificates, letters and resumes for paper or PDF, with right sizes, margins and picture quality.", needsStudio = false),

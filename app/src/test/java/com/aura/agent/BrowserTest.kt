@@ -133,6 +133,15 @@ class BrowserUiTest : UiBase() {
             app.window.browsers.value = mapOf("w-chat" to b); rule.waitForIdle()
             assertTrue(text("Reading a page")); assertTrue(text("Reading godotengine.org")); assertTrue(text("To find the newest stable version"))
             rule.onNodeWithTag("browser-site", useUnmergedTree = true).assertTextEquals("godotengine.org")   // never the whole address with what is in it
+            // where Aura clicks a pointer shows; without a place there is none
+            assertNull(b.at); val png = page()
+            @Suppress("UNCHECKED_CAST") (app.window.javaClass.getDeclaredField("lastScreens").apply { isAccessible = true }.get(app.window) as MutableMap<String, com.aura.agent.net.LiveScreen>)["w-chat|t10"] = com.aura.agent.net.LiveScreen(true, png)
+            val c = SandboxWindow.LiveBrowser.of("t10", kotlinx.serialization.json.JsonObject(web("browser", "Clicking Download", "") + ("at" to Json.parseToJsonElement("""{"x":0.5,"y":0.3,"k":"click","n":2}"""))))
+            assertEquals(SandboxWindow.PagePoint(0.5f, 0.3f, "click", 2), c.at)
+            app.window.browsers.value = mapOf("w-chat" to c); rule.waitForIdle()
+            assertEquals(1, rule.onAllNodesWithTag("page-pointer", useUnmergedTree = true).fetchSemanticsNodes().size)
+            app.window.browsers.value = mapOf("w-chat" to b); rule.waitForIdle()
+            assertTrue(rule.onAllNodesWithTag("page-pointer", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
             // folded to one line and back
             rule.onNodeWithTag("browser-fold").performClick(); rule.waitForIdle()
             assertFalse(text("To find the newest stable version")); assertTrue(text("Reading godotengine.org"))

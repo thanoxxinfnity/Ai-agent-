@@ -21,7 +21,7 @@ object Canvas {
         Kind("deck", "Slides", "A talk, pitch or lesson", "slide-deck", "1920 x 1080 slides scaled to the width, below each other on a phone, one per page when printed."),
         Kind("print", "Print and PDF", "Flyer, poster, resume, certificate", "print-document", "Real paper size with @page, one box per page."),
         Kind("email", "Email", "Newsletter, invitation, receipt", "html-email", "Tables and inline styles, 600 px wide at most."),
-        Kind("system", "Design system", "Colours, type and components", "design-system", "One page that shows all tokens and components in light and dark."),
+        Kind("system", "Design system", "Colours, type and components", "design-system-kit", "One page that shows all tokens and components in light and dark."),
     )
     val LOOKS = listOf("Your choice", "Calm", "Bold", "Editorial", "Playful", "Technical", "Luxury")
 
