@@ -3,10 +3,8 @@ package com.aura.agent.ui
 import android.content.Context
 import android.content.res.Configuration
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.RadioButtonDefaults
 import androidx.compose.material3.Text
@@ -63,7 +61,7 @@ fun PrivacyBox(compact: Boolean, modifier: Modifier = Modifier) {
     Column(
         modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(A.surface).border(1.dp, A.border, RoundedCornerShape(18.dp)).padding(18.dp).testTag("privacy-box"),
     ) {
-        Text(stringResource(R.string.privacy_title), color = A.text, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Bold, fontSize = if (compact) 17.sp else 20.sp, lineHeight = if (compact) 24.sp else 27.sp, modifier = Modifier.testTag("privacy-title"))
+        Text(stringResource(R.string.privacy_title), color = A.text, fontFamily = HeadFont, fontWeight = FontWeight.Bold, fontSize = if (compact) 17.sp else 20.sp, lineHeight = if (compact) 24.sp else 27.sp, modifier = Modifier.testTag("privacy-title"))
         Spacer(Modifier.height(8.dp))
         if (compact) {
             Text(stringResource(R.string.privacy_short), color = A.dim, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.testTag("privacy-body"))

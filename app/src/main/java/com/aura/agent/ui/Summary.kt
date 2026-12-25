@@ -1,7 +1,6 @@
 package com.aura.agent.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
@@ -9,7 +8,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -156,7 +154,7 @@ private fun TimelineRow(m: MessageEntity, liveText: String?, first: Boolean, las
                 diffs.firstOrNull()?.let { d -> DiffPreview(d, Modifier.padding(top = 10.dp)) }
             } else {
                 Text(
-                    m.content.replace(Regex("[*_`#>]+"), "").trim(), color = A.text, fontFamily = FontFamily.Serif, fontSize = 17.sp, lineHeight = 25.sp,
+                    m.content.replace(Regex("[*_`#>]+"), "").trim(), color = A.text, fontFamily = HeadFont, fontSize = 17.sp, lineHeight = 25.sp,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }

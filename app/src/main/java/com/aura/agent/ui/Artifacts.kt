@@ -7,13 +7,11 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
@@ -97,7 +95,7 @@ private fun ArtifactSheet(a: ArtifactParse.Part.Art, onDismiss: () -> Unit) {
             if (a.previewable || a.type == "markdown") Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf("Code", "Preview").forEachIndexed { i, name ->
                     Text(name, color = if (tab == i) A.onAccent else A.dim, fontSize = 13.sp, fontWeight = FontWeight.Medium,
-                        modifier = Modifier.clip(CircleShape).background(if (tab == i) A.text else Color.Transparent).border(1.dp, A.border, CircleShape)
+                        modifier = Modifier.clip(PillShape).background(if (tab == i) A.text else Color.Transparent).border(1.dp, A.border, PillShape)
                             .clickable { tab = i }.padding(horizontal = 14.dp, vertical = 6.dp).testTag("artifact-tab-" + name.lowercase()))
                 }
             }

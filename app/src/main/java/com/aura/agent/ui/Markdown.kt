@@ -2,7 +2,6 @@ package com.aura.agent.ui
 
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.ClickableText
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -142,7 +141,7 @@ fun Markdown(text: String, modifier: Modifier = Modifier) {
                 is Block.Para -> RichText(b.text, body)
                 is Block.Heading -> RichText(
                     b.text,
-                    TextStyle(color = c.text, fontFamily = FontFamily.Serif, fontWeight = FontWeight.SemiBold,
+                    TextStyle(color = c.text, fontFamily = HeadFont, fontWeight = FontWeight.SemiBold,
                         fontSize = when (b.level) { 1 -> 24.sp; 2 -> 21.sp; else -> 18.sp }, lineHeight = 28.sp),
                     Modifier.padding(top = 6.dp),
                 )

@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.*
@@ -83,14 +82,14 @@ fun PillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier,
     val bg = when { !enabled -> A.border; danger -> Color.Transparent; primary -> A.accent; else -> Color.Transparent }
     val fg = when { !enabled -> A.dim; danger -> A.danger; primary -> A.onAccent; else -> A.text }
     Row(
-        modifier.clip(CircleShape).background(bg)
-            .then(if (primary && !danger) Modifier else Modifier.border(1.dp, if (danger) A.danger.copy(alpha = 0.5f) else A.border, CircleShape))
+        modifier.clip(PillShape).background(bg)
+            .then(if (primary && !danger) Modifier else Modifier.border(1.dp, if (danger) A.danger.copy(alpha = 0.5f) else A.border, PillShape))
             .clickable(enabled = enabled && !loading, onClick = onClick).padding(horizontal = 20.dp, vertical = 11.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
         if (loading) PixelTiger(height = 16.dp).also { Spacer(Modifier.width(8.dp)) }
         if (icon != null) { AIcon(icon, tint = fg, size = 18.dp); Spacer(Modifier.width(8.dp)) }
-        Text(text, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text(text, color = fg, fontSize = 15.sp, fontWeight = FontWeight.Medium, fontFamily = LabelFont)
     }
 }
 
@@ -99,7 +98,7 @@ internal fun Section(title: String, @androidx.annotation.DrawableRes art: Int? =
     Column(Modifier.fillMaxWidth().padding(top = 26.dp)) {
         Row(Modifier.padding(bottom = 12.dp, start = 2.dp), verticalAlignment = Alignment.CenterVertically) {
             if (art != null) { ArtTile(art, 38.dp); Spacer(Modifier.width(12.dp)) }
-            Text(title, color = A.text, fontFamily = FontFamily.Serif, fontSize = 20.sp, modifier = Modifier.weight(1f))
+            Text(title, color = A.text, fontFamily = HeadFont, fontSize = 20.sp, modifier = Modifier.weight(1f))
         }
         content()
     }
@@ -123,7 +122,7 @@ internal fun Segmented(options: List<Pair<String, String>>, selected: String, on
 internal fun TopBar(title: String, onBack: () -> Unit, trailing: @Composable () -> Unit = {}) {
     Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBtn(R.drawable.ic_back, onBack)
-        Text(title, color = A.text, fontFamily = FontFamily.Serif, fontSize = 21.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
+        Text(title, color = A.text, fontFamily = HeadFont, fontSize = 21.sp, modifier = Modifier.weight(1f).padding(start = 6.dp))
         trailing()
     }
 }
@@ -216,7 +215,7 @@ fun CodespaceToken(vm: MainVM) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Row(
-                        Modifier.clip(CircleShape).background(A.ok.copy(alpha = 0.15f)).padding(horizontal = 10.dp, vertical = 4.dp),
+                        Modifier.clip(PillShape).background(A.ok.copy(alpha = 0.15f)).padding(horizontal = 10.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         AIcon(R.drawable.ic_check, tint = A.ok, size = 14.dp)
@@ -353,7 +352,7 @@ fun VercelSection(vm: MainVM) {
             Spacer(Modifier.width(14.dp))
             Column(Modifier.weight(1f)) {
                 Row(
-                    Modifier.clip(CircleShape).background(A.ok.copy(alpha = 0.15f)).padding(horizontal = 10.dp, vertical = 4.dp),
+                    Modifier.clip(PillShape).background(A.ok.copy(alpha = 0.15f)).padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AIcon(R.drawable.ic_check, tint = A.ok, size = 14.dp); Spacer(Modifier.width(4.dp))
@@ -382,7 +381,7 @@ fun VercelSection(vm: MainVM) {
 @Composable
 fun GithubButton(modifier: Modifier = Modifier, onClick: () -> Unit) {
     Row(
-        modifier.fillMaxWidth().clip(CircleShape).background(A.text).clickable(onClick = onClick).padding(horizontal = 22.dp, vertical = 15.dp),
+        modifier.fillMaxWidth().clip(PillShape).background(A.text).clickable(onClick = onClick).padding(horizontal = 22.dp, vertical = 15.dp),
         horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically,
     ) {
         AIcon(R.drawable.ic_github, tint = A.bg, size = 22.dp)
@@ -402,7 +401,7 @@ fun LoginGate(vm: MainVM, onSkip: () -> Unit) {
             Spacer(Modifier.height(20.dp))
             AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 52.dp)
             Spacer(Modifier.height(14.dp))
-            Text("Aura", color = A.text, fontFamily = FontFamily.Serif, fontSize = 44.sp)
+            Text("Aura", color = A.text, fontFamily = HeadFont, fontSize = 44.sp)
             Spacer(Modifier.height(8.dp))
             Text(
                 stringResource(R.string.login_tagline),
@@ -417,7 +416,7 @@ fun LoginGate(vm: MainVM, onSkip: () -> Unit) {
             GithubSignIn(vm)
             Text(
                 stringResource(R.string.skip_for_now), color = A.dim, fontSize = 14.sp,
-                modifier = Modifier.padding(top = 6.dp, bottom = 10.dp).clip(CircleShape).clickable(onClick = onSkip).padding(horizontal = 16.dp, vertical = 10.dp),
+                modifier = Modifier.padding(top = 6.dp, bottom = 10.dp).clip(PillShape).clickable(onClick = onSkip).padding(horizontal = 16.dp, vertical = 10.dp),
             )
         }
     }
@@ -596,7 +595,7 @@ private fun SkillDialogs(
         val close = { onCloseView(); onCloseCreate() }
         AlertDialog(
             onDismissRequest = close, containerColor = A.surface,
-            title = { Text(if (creating) "New skill" else view!!.name, fontFamily = FontFamily.Serif) },
+            title = { Text(if (creating) "New skill" else view!!.name, fontFamily = HeadFont) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     if (editable) {
@@ -630,7 +629,7 @@ private fun SkillDialogs(
         var err by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = onCloseImport, containerColor = A.surface,
-            title = { Text("Import skill", fontFamily = FontFamily.Serif) },
+            title = { Text("Import skill", fontFamily = HeadFont) },
             text = {
                 Column {
                     Text("Paste a SKILL.md, or a link to one (GitHub links work).", color = A.dim, fontSize = 13.sp)
@@ -767,7 +766,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                         listOf("" to "None").plus(others.map { it.id to it.name }).forEach { (id, label) ->
                             val sel = fallbackId == id
                             Text(label, color = if (sel) A.onAccent else A.dim, fontSize = 13.sp, maxLines = 1,
-                                modifier = Modifier.testTag("backup-${id.ifBlank { "none" }}").clip(CircleShape).background(if (sel) A.accent else A.bubble).clickable { fallbackId = id }.padding(horizontal = 14.dp, vertical = 8.dp))
+                                modifier = Modifier.testTag("backup-${id.ifBlank { "none" }}").clip(PillShape).background(if (sel) A.accent else A.bubble).clickable { fallbackId = id }.padding(horizontal = 14.dp, vertical = 8.dp))
                         }
                     }
                     Text("If this provider is rate limited (429), refuses the key or is down, Aura continues on the backup by itself and tells you in the chat. After a failure the backup is used first for a minute.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
@@ -784,7 +783,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
             item {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("Models", color = A.text, fontFamily = FontFamily.Serif, fontSize = 20.sp, modifier = Modifier.weight(1f))
+                        Text("Models", color = A.text, fontFamily = HeadFont, fontSize = 20.sp, modifier = Modifier.weight(1f))
                         Text("${models.size}", color = A.dim, fontSize = 14.sp)
                     }
                     Spacer(Modifier.height(10.dp))
@@ -862,7 +861,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
         var err by remember { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { importOpen = false }, containerColor = A.surface,
-            title = { Text("Import config", fontFamily = FontFamily.Serif) },
+            title = { Text("Import config", fontFamily = HeadFont) },
             text = {
                 Column {
                     Text("Paste a provider block (TOML with [model_providers.NAME]).", color = A.dim, fontSize = 13.sp)

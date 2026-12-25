@@ -512,7 +512,7 @@ class Extras(ctx: Context) {
     @Synchronized fun editTandem(id: String, f: (TandemItem) -> TandemItem) = saveTandem(_tandem.value.map { if (it.id == id) f(it) else it })
     @Synchronized fun removeTandem(id: String) = saveTandem(_tandem.value.filterNot { it.id == id })
     /** the AI may hand work over by itself */
-    /** Tandem itself, switched on by the user in Settings > Appearance; [tandemOn] only says whether other chats may hand work over too */
+    /** Tandem itself, switched on by the user in the menu or in Settings > Appearance; the app takes the drawn look with it; [tandemOn] only says whether other chats may hand work over too */
     private val _tandemMode = MutableStateFlow(prefs.getBoolean("tandem_mode", false))
     val tandemMode: StateFlow<Boolean> = _tandemMode.asStateFlow()
     fun setTandemMode(on: Boolean) { _tandemMode.value = on; prefs.edit().putBoolean("tandem_mode", on).apply() }

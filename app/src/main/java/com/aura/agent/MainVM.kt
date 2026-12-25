@@ -554,6 +554,12 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     // ---- Canvas ----
     /** the chat where all handed-over work happens; with a project, that project's own */
     fun openTandem(projectId: String? = null) { viewModelScope.launch(Dispatchers.IO) { val id = com.aura.agent.agent.Tandem.home(a, projectId); withContext(Dispatchers.Main) { openChat(id) } } }
+    /** the switch in the menu: on opens Tandem itself, off goes back to an ordinary chat */
+    fun switchTandem(on: Boolean, projectId: String? = null) { viewModelScope.launch(Dispatchers.IO) {
+        val wasHome = com.aura.agent.agent.Tandem.isHome(a, currentId.value)
+        com.aura.agent.agent.Tandem.setMode(a, on)
+        if (on) openTandem(projectId) else if (wasHome) withContext(Dispatchers.Main) { openChat(null) }
+    } }
     fun setTandemMode(on: Boolean) { viewModelScope.launch(Dispatchers.IO) { com.aura.agent.agent.Tandem.setMode(a, on) } }
 
     fun openDesign(chatId: String) { openChat(chatId); go(Route.CanvasView(chatId)) }

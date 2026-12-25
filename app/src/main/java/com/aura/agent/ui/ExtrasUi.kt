@@ -7,7 +7,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -45,6 +44,10 @@ internal fun CardRow(modifier: Modifier = Modifier, content: @Composable RowScop
 
 @Composable
 internal fun AuraSwitch(checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+    if (A.sketch) return Switch(
+        checked = checked, onCheckedChange = onChange, modifier = Modifier.testTag(tag),
+        colors = SwitchDefaults.colors(checkedTrackColor = A.ok, checkedThumbColor = A.surface, checkedBorderColor = A.text, uncheckedTrackColor = A.surface, uncheckedThumbColor = A.dim, uncheckedBorderColor = A.text),
+    )
     Switch(
         checked = checked, onCheckedChange = onChange, modifier = Modifier.testTag(tag),
         colors = SwitchDefaults.colors(checkedTrackColor = A.accent, checkedThumbColor = A.onAccent, uncheckedTrackColor = A.border, uncheckedThumbColor = A.dim, uncheckedBorderColor = Color.Transparent),
@@ -203,7 +206,7 @@ fun McpScreen(vm: MainVM) {
             }
             // tools that need no server at all: they run inside the app
             item {
-                Text("On this phone", color = A.text, fontSize = 17.sp, fontFamily = FontFamily.Serif, modifier = Modifier.padding(top = 26.dp, bottom = 4.dp, start = 2.dp))
+                Text("On this phone", color = A.text, fontSize = 17.sp, fontFamily = HeadFont, modifier = Modifier.padding(top = 26.dp, bottom = 4.dp, start = 2.dp))
                 Text("Built in and always available: they run inside Aura, with no server and no internet except where they need it.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
             }
             items(com.aura.agent.agent.LocalTools.all, key = { "local-" + it.name }) { t ->
@@ -224,7 +227,7 @@ fun McpScreen(vm: MainVM) {
     deleting?.let { d ->
         AlertDialog(
             onDismissRequest = { deleting = null }, containerColor = A.surface,
-            title = { Text("Remove ${d.name}?", fontFamily = FontFamily.Serif) },
+            title = { Text("Remove ${d.name}?", fontFamily = HeadFont) },
             text = { Text("The server and any token saved with it are deleted from this phone.", color = A.dim, fontSize = 14.sp) },
             confirmButton = { TextButton({ vm.removeMcp(d.id); deleting = null }, Modifier.testTag("mcp-delete-confirm")) { Text("Remove", color = A.danger) } },
             dismissButton = { TextButton({ deleting = null }) { Text("Cancel", color = A.dim) } },
@@ -243,7 +246,7 @@ fun McpAddDialog(initial: RegistryEntry?, onDismiss: () -> Unit, onSave: (McpSer
     var err by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = A.surface,
-        title = { Text(if (initial == null) "Add MCP server" else "Connect ${name.ifBlank { "server" }}", fontFamily = FontFamily.Serif) },
+        title = { Text(if (initial == null) "Add MCP server" else "Connect ${name.ifBlank { "server" }}", fontFamily = HeadFont) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 if (initial == null) {
@@ -333,7 +336,7 @@ fun McpBrowseScreen(vm: MainVM) {
                 McpFeatured.CATEGORIES.forEach { c ->
                     val sel = c == category
                     Text(c, color = if (sel) A.onAccent else A.dim, fontSize = 13.sp,
-                        modifier = Modifier.testTag("mcp-cat-$c").clip(CircleShape).background(if (sel) A.accent else A.bubble).clickable { category = c }.padding(horizontal = 14.dp, vertical = 7.dp))
+                        modifier = Modifier.testTag("mcp-cat-$c").clip(PillShape).background(if (sel) A.accent else A.bubble).clickable { category = c }.padding(horizontal = 14.dp, vertical = 7.dp))
                 }
             }
             if (error.isNotBlank()) Text(error, color = A.danger, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 8.dp))
@@ -394,7 +397,7 @@ fun FoldersSection(vm: MainVM) {
     removing?.let { f ->
         AlertDialog(
             onDismissRequest = { removing = null }, containerColor = A.surface,
-            title = { Text("Remove ${f.name}?", fontFamily = FontFamily.Serif) },
+            title = { Text("Remove ${f.name}?", fontFamily = HeadFont) },
             text = { Text("Aura stops using this folder. The files in it are not deleted.", color = A.dim, fontSize = 14.sp) },
             confirmButton = { TextButton({ vm.extras.removeFolder(f.id); removing = null }, Modifier.testTag("folder-remove-confirm")) { Text("Remove", color = A.danger) } },
             dismissButton = { TextButton({ removing = null }) { Text("Cancel", color = A.dim) } },
@@ -479,7 +482,7 @@ fun VaultSection(vm: MainVM) {
     deleting?.let { d ->
         AlertDialog(
             onDismissRequest = { deleting = null }, containerColor = A.surface,
-            title = { Text("Delete ${d.name}?", fontFamily = FontFamily.Serif) },
+            title = { Text("Delete ${d.name}?", fontFamily = HeadFont) },
             text = { Text("The key is erased from this phone. Aura can no longer use it.", color = A.dim, fontSize = 14.sp) },
             confirmButton = { TextButton({ vm.extras.removeVault(d.id); deleting = null }, Modifier.testTag("vault-delete-confirm")) { Text("Delete", color = A.danger) } },
             dismissButton = { TextButton({ deleting = null }) { Text("Cancel", color = A.dim) } },
@@ -497,7 +500,7 @@ private fun VaultDialog(existing: com.aura.agent.data.VaultKey?, taken: List<Str
     var err by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = A.surface,
-        title = { Text(if (existing == null) "Add an API key" else "Edit ${existing.name}", fontFamily = FontFamily.Serif) },
+        title = { Text(if (existing == null) "Add an API key" else "Edit ${existing.name}", fontFamily = HeadFont) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Field("Name (what Aura calls it)", name, { name = it; err = "" }, placeholder = "vercel", tag = "vault-name")
@@ -569,7 +572,7 @@ fun ContextGauge(used: Int, limit: Int, estimated: Boolean = false, modifier: Mo
 fun FoldersSheet(vm: MainVM, onDismiss: () -> Unit) {
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = A.bg, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(bottom = 24.dp).verticalScroll(rememberScrollState()).testTag("folders-sheet")) {
-            Text(androidx.compose.ui.res.stringResource(R.string.phone_folders), color = A.text, fontFamily = FontFamily.Serif, fontSize = 24.sp, modifier = Modifier.padding(vertical = 6.dp))
+            Text(androidx.compose.ui.res.stringResource(R.string.phone_folders), color = A.text, fontFamily = HeadFont, fontSize = 24.sp, modifier = Modifier.padding(vertical = 6.dp))
             FoldersSection(vm)
         }
     }
@@ -584,7 +587,7 @@ fun SecretKeyDialog(ask: com.aura.agent.agent.SecretAsk, onSave: (com.aura.agent
     val host = remember(url) { url.trim().removePrefix("https://").removePrefix("http://").substringBefore('/').ifBlank { "this address" } }
     AlertDialog(
         onDismissRequest = {}, containerColor = A.surface,
-        title = { Text("Secure key box", fontFamily = FontFamily.Serif) },
+        title = { Text("Secure key box", fontFamily = HeadFont) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()).testTag("secret-dialog"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Aura needs the key \"${ask.name}\"." + if (ask.reason.isNotBlank()) " ${ask.reason}" else "", color = A.text, fontSize = 14.sp, lineHeight = 20.sp)
@@ -1003,7 +1006,7 @@ fun ImageGeneratorsSection(vm: MainVM) {
     deleting?.let { d ->
         AlertDialog(
             onDismissRequest = { deleting = null }, containerColor = A.surface,
-            title = { Text("Remove ${d.name}?", fontFamily = FontFamily.Serif) },
+            title = { Text("Remove ${d.name}?", fontFamily = HeadFont) },
             text = { Text("Pictures go back to Pollinations. The key is erased from this phone.", color = A.dim, fontSize = 14.sp) },
             confirmButton = { TextButton({ vm.extras.removeImage(d.id); deleting = null }, Modifier.testTag("image-delete-confirm")) { Text("Remove", color = A.danger) } },
             dismissButton = { TextButton({ deleting = null }) { Text("Cancel", color = A.dim) } },
@@ -1020,7 +1023,7 @@ private fun ImageDialog(existing: com.aura.agent.data.ImageEndpoint?, onDismiss:
     var err by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = A.surface,
-        title = { Text(if (existing == null) "Add an image generator" else "Edit ${existing.name}", fontFamily = FontFamily.Serif) },
+        title = { Text(if (existing == null) "Add an image generator" else "Edit ${existing.name}", fontFamily = HeadFont) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Field("Name", name, { name = it; err = "" }, placeholder = "My image maker", tag = "image-name")
@@ -1083,7 +1086,7 @@ fun ChatVoiceDialog(vm: MainVM, onDismiss: () -> Unit) {
     DisposableEffect(Unit) { onDispose { com.aura.agent.agent.VoiceSamples.stop() } }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = A.surface,
-        title = { Text("Voice for this chat", fontFamily = FontFamily.Serif) },
+        title = { Text("Voice for this chat", fontFamily = HeadFont) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (chatId == null) Text("Start the chat first (send a message), then pick its voice.", color = A.dim, fontSize = 13.sp)
@@ -1127,7 +1130,7 @@ fun NotesDialog(vm: MainVM, onDismiss: () -> Unit) {
     val mine = key?.let { k -> decisions.filter { it.key == k } }.orEmpty()
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = A.surface,
-        title = { Text("Project notes", fontFamily = FontFamily.Serif) },
+        title = { Text("Project notes", fontFamily = HeadFont) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("When a session stops, Aura writes a short note about it, and the AI keeps a list of decisions and of approaches that failed. The next session of this project starts from them. They stay on this phone.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
@@ -1171,7 +1174,7 @@ fun WorkSummaryDialog(vm: MainVM, onDismiss: () -> Unit) {
     val fmt = remember { java.text.SimpleDateFormat("d MMM, HH:mm", java.util.Locale.ENGLISH) }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = A.surface,
-        title = { Text("Work summary", fontFamily = FontFamily.Serif) },
+        title = { Text("Work summary", fontFamily = HeadFont) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(A.bg).padding(horizontal = 10.dp, vertical = 8.dp)) {
@@ -1184,7 +1187,7 @@ fun WorkSummaryDialog(vm: MainVM, onDismiss: () -> Unit) {
                     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, A.border, RoundedCornerShape(14.dp)).padding(12.dp).testTag("worklog-entry")) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(fmt.format(java.util.Date(e.atMillis)) + if (e.source == "sandbox") "  ·  sandbox" else "", color = A.dim, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                            Text("Copy", color = A.accent, fontSize = 12.sp, modifier = Modifier.clip(CircleShape).clickable { clip.setText(androidx.compose.ui.text.AnnotatedString(e.text)); note = "Copied." }.padding(horizontal = 8.dp, vertical = 4.dp))
+                            Text("Copy", color = A.accent, fontSize = 12.sp, modifier = Modifier.clip(PillShape).clickable { clip.setText(androidx.compose.ui.text.AnnotatedString(e.text)); note = "Copied." }.padding(horizontal = 8.dp, vertical = 4.dp))
                         }
                         Spacer(Modifier.height(6.dp))
                         Markdown(e.text)
@@ -1231,7 +1234,7 @@ fun UsageDialog(vm: MainVM, onDismiss: () -> Unit) {
     }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = A.surface,
-        title = { Text("Usage and cost", fontFamily = FontFamily.Serif) },
+        title = { Text("Usage and cost", fontFamily = HeadFont) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(14.dp)) {
                 block("This chat", mine, "usage-chat")
@@ -1268,7 +1271,7 @@ fun ApprovalRulesSection(vm: MainVM) {
         var allow by remember { mutableStateOf(false) }
         AlertDialog(
             onDismissRequest = { adding = false }, containerColor = A.surface,
-            title = { Text("Add a rule", fontFamily = FontFamily.Serif) },
+            title = { Text("Add a rule", fontFamily = HeadFont) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Field("Pattern (* = anything)", pattern, { pattern = it }, placeholder = "Open a link on your phone", mono = true, tag = "rule-pattern")
@@ -1294,7 +1297,7 @@ fun ProjectDialog(vm: MainVM, project: com.aura.agent.data.ProjectInfo, onMade: 
     var err by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = A.surface,
-        title = { Text(if (isNew) "New project" else "Edit project", fontFamily = FontFamily.Serif) },
+        title = { Text(if (isNew) "New project" else "Edit project", fontFamily = HeadFont) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Field("Name", name, { name = it.take(40); err = "" }, placeholder = "Job search, Trip planning, App launch", tag = "project-name")
@@ -1330,7 +1333,7 @@ fun MoveToProjectDialog(vm: MainVM, onNew: () -> Unit, onDismiss: () -> Unit) {
     val current = chatId?.let { map[it] }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = A.surface,
-        title = { Text("Move to a project", fontFamily = FontFamily.Serif) },
+        title = { Text("Move to a project", fontFamily = HeadFont) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (chatId == null) Text("Send a message first, then move the chat.", color = A.dim, fontSize = 13.sp)
@@ -1364,7 +1367,7 @@ fun ContextDialog(vm: MainVM, onDismiss: () -> Unit) {
     val limit = vm.store.contextLimit()
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = A.surface,
-        title = { Text("What fills the context", fontFamily = FontFamily.Serif) },
+        title = { Text("What fills the context", fontFamily = HeadFont) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 val p = parts
@@ -1531,7 +1534,7 @@ private fun EnvDialog(existing: com.aura.agent.data.EnvVar?, onDismiss: () -> Un
     var err by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = A.surface, modifier = Modifier.testTag("env-dialog"),
-        title = { Text(if (existing == null) "Add a variable" else "Edit ${existing.name}", fontFamily = FontFamily.Serif) },
+        title = { Text(if (existing == null) "Add a variable" else "Edit ${existing.name}", fontFamily = HeadFont) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Field("Name", name, { name = it; err = "" }, placeholder = "MY_API_TOKEN", mono = true, tag = "env-name")

@@ -1,6 +1,5 @@
 package com.aura.agent.ui
 
-import androidx.compose.foundation.shape.RoundedCornerShape
 import android.Manifest
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -9,7 +8,6 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.withInfiniteAnimationFrameNanos
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
@@ -90,7 +88,10 @@ val LocalScene = compositionLocalOf { Scene() }
 
 @Composable
 fun rememberScene(vm: MainVM, wantDark: Boolean = false): Scene {
-    val mode by vm.store.bgMode.collectAsState()
+    val chosen by vm.store.bgMode.collectAsState()
+    // the drawn look has its own paper; the wallpaper comes back when Tandem is switched off
+    val drawn by vm.extras.tandemMode.collectAsState()
+    val mode = if (drawn) "default" else chosen
     var phase by remember { mutableStateOf(DayPhase.now()) }
     val owner = LocalLifecycleOwner.current
     val ctx = LocalContext.current.applicationContext
@@ -282,7 +283,7 @@ fun WeatherPill(vm: MainVM, modifier: Modifier = Modifier) {
     var choosing by remember { mutableStateOf(false) }
     if (choosing) PlaceDialog(vm) { choosing = false }
     Row(
-        modifier.clip(CircleShape).background(A.boxFill).border(1.dp, A.boxLine, CircleShape).clickable { choosing = true }
+        modifier.clip(PillShape).background(A.boxFill).border(1.dp, A.boxLine, PillShape).clickable { choosing = true }
             .padding(horizontal = 12.dp, vertical = 5.dp).testTag("weather-pill"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -303,7 +304,7 @@ fun TandemModeSettings(vm: MainVM) {
         Row(Modifier.padding(start = 4.dp, top = 12.dp, end = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
                 Text("Tandem", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("One chat for everything you want done, and one for each project. Aura works in the background and comes back with cards. The app opens in it.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+                Text("One chat for everything you want done, and one for each project. Aura works in the background and comes back with cards. The app opens in it, and all of it takes the drawn look.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
             }
             Spacer(Modifier.width(10.dp))
             AuraSwitch(on, "tandem-mode") { vm.setTandemMode(it) }
@@ -320,7 +321,7 @@ fun BackgroundThemeSettings(vm: MainVM) {
     var choosing by remember { mutableStateOf(false) }
     if (choosing) PlaceDialog(vm) { choosing = false }
     TandemModeSettings(vm)
-    Text("Background theme", color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 2.dp, bottom = 8.dp))
+    Text(if (A.sketch) "Background theme. While Tandem is on, its paper is the background." else "Background theme", color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 2.dp, bottom = 8.dp))
     CardRow {
         Column(Modifier.weight(1f)) {
             Text("Beautiful UI", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -339,7 +340,7 @@ fun BackgroundThemeSettings(vm: MainVM) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             (listOf<Weather.Sky?>(null) + Weather.Sky.entries).forEach { k ->
                 val name = k?.name?.lowercase()?.replaceFirstChar { it.uppercase() } ?: "Live"
-                Text(name, color = if (preview == k) A.onAccent else A.text, fontSize = 14.sp, modifier = Modifier.testTag("sky-" + name.lowercase()).clip(CircleShape)
+                Text(name, color = if (preview == k) A.onAccent else A.text, fontSize = 14.sp, modifier = Modifier.testTag("sky-" + name.lowercase()).clip(PillShape)
                     .background(if (preview == k) A.accent else A.userFill).clickable { preview = k }.padding(horizontal = 14.dp, vertical = 9.dp))
             }
         }

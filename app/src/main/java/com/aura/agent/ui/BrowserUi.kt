@@ -5,13 +5,11 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -115,7 +113,7 @@ internal fun BrowserStrip(vm: MainVM, chatId: String?, onOpen: () -> Unit) {
                     Text(head, color = if (needs) A.accent else A.text, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
                     if (big && site.isNotBlank()) {
                         Spacer(Modifier.width(8.dp))
-                        Row(Modifier.weight(1f, fill = false).clip(CircleShape).background(A.bubble).padding(horizontal = 9.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.weight(1f, fill = false).clip(PillShape).background(A.bubble).padding(horizontal = 9.dp, vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                             AIcon(R.drawable.ic_globe, tint = A.dim, size = 11.dp)
                             Spacer(Modifier.width(5.dp))
                             Text(site, color = A.dim, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("browser-site"))
@@ -300,7 +298,7 @@ internal fun LiveBrowserSheet(vm: MainVM, chatId: String, onDismiss: () -> Unit)
                     Row(Modifier.padding(top = 8.dp).horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         @Composable fun chip(label: String, tag: String, input: kotlinx.serialization.json.JsonObject) = Text(
                             label, color = A.text, fontSize = 13.sp,
-                            modifier = Modifier.clip(CircleShape).border(1.dp, A.border, CircleShape).clickable { act(input) }.padding(horizontal = 12.dp, vertical = 7.dp).testTag(tag),
+                            modifier = Modifier.clip(PillShape).border(1.dp, A.border, PillShape).clickable { act(input) }.padding(horizontal = 12.dp, vertical = 7.dp).testTag(tag),
                         )
                         chip("Enter", "browser-key-Enter", buildJsonObject { put("kind", "key"); put("key", "Enter") })
                         chip("Delete", "browser-key-Backspace", buildJsonObject { put("kind", "key"); put("key", "Backspace") })

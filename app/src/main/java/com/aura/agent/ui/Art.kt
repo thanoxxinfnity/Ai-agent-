@@ -7,7 +7,6 @@ import androidx.compose.animation.core.*
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -19,10 +18,12 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import com.aura.agent.R
 
 /** Aura's own drawings are made for warm paper, so they always lie on it, in the dark look on a slightly deeper one. */
-private val paper: Color @Composable get() = if (A.dark) Color(0xFFE6D2B8) else Color(0xFFF3E3CD)
+internal val paper: Color @Composable get() = if (A.dark) Color(0xFFE6D2B8) else Color(0xFFF3E3CD)
 
 /** a small drawing on its piece of paper */
 @Composable
@@ -85,7 +86,7 @@ internal fun QuietPage(@DrawableRes art: Int, text: String, tag: String, title: 
     Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 22.dp), horizontalAlignment = Alignment.CenterHorizontally,
 ) {
     Rise(0) { ArtTile(art, 92.dp) }
-    if (title.isNotBlank()) Text(title, color = A.text, fontFamily = androidx.compose.ui.text.font.FontFamily.Serif, fontSize = 20.sp, modifier = Modifier.padding(top = 14.dp))
+    if (title.isNotBlank()) Text(title, color = A.text, fontFamily = HeadFont, fontSize = 20.sp, modifier = Modifier.padding(top = 14.dp))
     Text(text, color = A.dim, fontSize = 14.sp, lineHeight = 20.sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center, modifier = Modifier.padding(top = if (title.isBlank()) 14.dp else 6.dp).testTag(tag))
 }
 
@@ -108,6 +109,21 @@ internal fun RideStrip(modifier: Modifier = Modifier) {
         Box(Modifier.requiredSize(u * 320, u * 150).align(Alignment.TopStart).offset(y = (-0.5).dp).graphicsLayer { translationX = -240 * u.toPx() + (ride.value % 1f) * (way + 178 * u.toPx()) }) {
             for (x in listOf(108, 212)) Image(painterResource(R.drawable.art_wheel), null, Modifier.offset(u * (x - 28), u * (106 - 28)).size(u * 56).graphicsLayer { rotationZ = turn.value })
             Image(painterResource(R.drawable.art_tandem_bike), null, Modifier.fillMaxSize())
+        }
+    }
+}
+
+/** the sign of work in the drawn look: the two on their bicycle, on a slip of paper as large as the pixel tiger */
+@Composable
+internal fun RidingLoader(modifier: Modifier, height: Dp, label: String, tag: String) {
+    val turn = turning(900)
+    val roll = rememberInfiniteTransition(label = "roll").animateFloat(0f, -0.035f, infiniteRepeatable(tween(300, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "bob")
+    // the bicycle takes the middle of its picture: 200 by 100 of 320 by 150
+    val u = height / 100f
+    Box(modifier.size(height * 2, height).clip(RoundedCornerShape(height * 0.24f)).background(paper).semantics { contentDescription = label }.testTag(tag)) {
+        Box(Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).offset(u * -60, u * -36).requiredSize(u * 320, u * 150)) {
+            for (x in listOf(108, 212)) Image(painterResource(R.drawable.art_wheel), null, Modifier.offset(u * (x - 28), u * (106 - 28)).size(u * 56).graphicsLayer { rotationZ = turn.value })
+            Image(painterResource(R.drawable.art_tandem_bike), null, Modifier.fillMaxSize().graphicsLayer { translationY = roll.value * height.toPx() })
         }
     }
 }

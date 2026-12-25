@@ -4,7 +4,6 @@ import androidx.annotation.DrawableRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,6 +36,8 @@ class AuraColors(
     val boxLine: Color = border,
     val answerFill: Color = Color.Transparent,
     val glassLine: Color = Color.Transparent,
+    /** the drawn look ([LightSketch], [DarkSketch]) */
+    val sketch: Boolean = false,
 ) {
     /** the same colors over a wallpaper: screens are see-through and the faint text is stronger */
     fun overWallpaper(fire: Boolean = false): AuraColors {
@@ -71,9 +72,9 @@ val LocalAura = staticCompositionLocalOf { LightAura }
 val A: AuraColors @Composable get() = LocalAura.current
 
 @Composable
-fun AuraTheme(dark: Boolean, wallpaper: Boolean = false, fire: Boolean = false, content: @Composable () -> Unit) {
+fun AuraTheme(dark: Boolean, wallpaper: Boolean = false, fire: Boolean = false, sketch: Boolean = false, content: @Composable () -> Unit) {
     val base = if (dark) DarkAura else LightAura
-    val c = if (wallpaper) base.overWallpaper(fire) else base
+    val c = if (sketch) { if (dark) DarkSketch else LightSketch } else if (wallpaper) base.overWallpaper(fire) else base
     val scheme = if (dark) darkColorScheme(
         primary = c.accent, onPrimary = c.onAccent, background = c.bg, onBackground = c.text,
         surface = c.surface, onSurface = c.text, surfaceVariant = c.bubble, onSurfaceVariant = c.dim,
@@ -89,13 +90,20 @@ fun AuraTheme(dark: Boolean, wallpaper: Boolean = false, fire: Boolean = false, 
         surfaceContainerLow = c.bg, surfaceContainerLowest = c.bg, surfaceBright = c.surface, surfaceDim = c.bg,
     )
     CompositionLocalProvider(LocalAura provides c) {
-        MaterialTheme(colorScheme = scheme, content = content)
+        // sheets and dialogs are cut by hand too
+        val shapes = if (sketch) Shapes(extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp), large = RoundedCornerShape(18.dp), extraLarge = RoundedCornerShape(28.dp)) else MaterialTheme.shapes
+        MaterialTheme(colorScheme = scheme, shapes = shapes, content = content)
     }
 }
 
 @Composable
 fun AIcon(@DrawableRes id: Int, modifier: Modifier = Modifier, tint: Color = A.text, size: Dp = 22.dp) {
-    Icon(painterResource(id), contentDescription = null, tint = tint, modifier = modifier.size(size))
+    val drawn = if (A.sketch) drawnIcon(id) else null
+    if (drawn == null) Icon(painterResource(id), contentDescription = null, tint = tint, modifier = modifier.size(size))
+    else Box(modifier.size(size)) {
+        drawn.second?.let { androidx.compose.foundation.Image(painterResource(it), null, Modifier.size(size)) }
+        Icon(painterResource(drawn.first), contentDescription = null, tint = tint, modifier = Modifier.size(size))
+    }
 }
 
 @Composable
@@ -112,7 +120,7 @@ fun IconBtn(@DrawableRes id: Int, onClick: () -> Unit, modifier: Modifier = Modi
  */
 @Composable
 fun AuraMenu(expanded: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
-    val shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+    val shape = RoundedCornerShape(16.dp)
     MaterialTheme(shapes = MaterialTheme.shapes.copy(extraSmall = shape)) {
         DropdownMenu(
             expanded, onDismiss,

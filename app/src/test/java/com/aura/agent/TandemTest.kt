@@ -303,6 +303,28 @@ class TandemHomeUiTest : UiBase() {
     private fun tap(tag: String, i: Int = 0) { rule.onAllNodesWithTag(tag)[i].performSemanticsAction(SemanticsActions.OnClick) { it() }; rule.waitForIdle() }
     private fun until(ok: () -> Boolean) { val end = System.currentTimeMillis() + 8000; while (!ok()) { rule.waitForIdle(); if (System.currentTimeMillis() >= end) fail("in time: " + vm().extras.tandem.value + " chat " + vm().currentId.value + " mode " + vm().extras.tandemMode.value + " nodes " + rule.onAllNodesWithTag("tandem-hand").fetchSemanticsNodes().size); Thread.sleep(20) }; rule.waitForIdle() }
 
+    @Test fun the_switch_in_the_menu_is_always_there_and_changes_the_whole_look() {
+        val vm = vm(); val ex = vm.extras; ex.setTandemMode(false); ex.tandem.value.forEach { ex.removeTandem(it.id) }; vm.appRef.store.setBgMode("beautiful")
+        fun paper() = rule.onAllNodesWithTag("sketch-paper").fetchSemanticsNodes().isNotEmpty()
+        try {
+            rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle(); assertFalse(paper())
+            tap("open-menu"); rule.onNodeWithTag("drawer-tandem-switch").assertIsOff()
+            // right above Canvas
+            assertTrue(rule.onNodeWithTag("drawer-tandem").fetchSemanticsNode().positionInRoot.y < rule.onNodeWithTag("drawer-canvas").fetchSemanticsNode().positionInRoot.y)
+            tap("drawer-tandem-switch"); until { ex.tandemMode.value && vm.currentId.value == Tandem.homeId() }; until { paper() }
+            for (r in listOf(Route.Settings, Route.Canvas, Route.Panels, Route.Memory, Route.Tandem, Route.Chat)) { rule.runOnUiThread { vm.go(r) }; rule.waitForIdle() }
+            tap("open-menu"); rule.onNodeWithTag("drawer-tandem-switch").assertIsOn()
+            tap("drawer-tandem-switch"); until { !ex.tandemMode.value && vm.currentId.value == null }; until { !paper() }
+            assertEquals("the wallpaper that was chosen is still chosen", "beautiful", vm.appRef.store.bgMode.value)
+        } finally { ex.setTandemMode(false); vm.appRef.store.setBgMode("default") }
+    }
+
+    @Test fun every_drawn_icon_stands_for_an_icon_of_the_app() {
+        val names = com.aura.agent.R.drawable::class.java.fields.map { it.name }.filter { it.startsWith("ink_") && !it.endsWith("_fill") }
+        assertTrue(names.size >= 50)
+        for (n in names) { val icon = com.aura.agent.R.drawable::class.java.getField(n.replaceFirst("ink_", "ic_")).getInt(null); assertNotNull(n, com.aura.agent.ui.drawnIcon(icon)) }
+    }
+
     @Test fun switched_on_in_appearance_it_opens_as_one_chat_with_projects() {
         val vm = vm(); val ex = vm.extras; ex.setTandemMode(false); ex.projects.value.forEach { ex.removeProject(it.id) }
         Tandem.runs = { _, _ -> }; ex.tandem.value.forEach { ex.removeTandem(it.id) }

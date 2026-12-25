@@ -1,14 +1,12 @@
 package com.aura.agent.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -91,7 +89,7 @@ fun TeamSheet(vm: MainVM, onDismiss: () -> Unit) {
                 }, onDelete = { vm.extras.removeTeam(e.id); editing = null })
                 return@Column
             }
-            Text("Team", color = A.text, fontFamily = FontFamily.Serif, fontSize = 24.sp, modifier = Modifier.padding(top = 6.dp))
+            Text("Team", color = A.text, fontFamily = HeadFont, fontSize = 24.sp, modifier = Modifier.padding(top = 6.dp))
             Text("For big tasks the AI leads a team of AIs: it plans, picks only the members the task needs, gives each one its part, checks the work and answers you.",
                 color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
             LazyColumn(Modifier.weight(1f).testTag("team-list"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -200,7 +198,7 @@ private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, te
     }
     Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBtn(R.drawable.ic_back, onBack, tint = A.text, size = 40.dp, modifier = Modifier.testTag("team-back"))
-        Text(if (isNew) "New team" else "Edit team", color = A.text, fontFamily = FontFamily.Serif, fontSize = 22.sp, modifier = Modifier.weight(1f))
+        Text(if (isNew) "New team" else "Edit team", color = A.text, fontFamily = HeadFont, fontSize = 22.sp, modifier = Modifier.weight(1f))
         PillButton("Save", { onSaved(draft.copy(name = draft.name.trim())) }, Modifier.testTag("team-save"), enabled = ok)
     }
     LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("team-editor"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -306,7 +304,7 @@ private fun ColumnScope.MemberPicker(vm: MainVM, have: List<TeamMember>, onBack:
     fun key(p: com.aura.agent.data.Provider, m: String) = p.id + "/" + m
     Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBtn(R.drawable.ic_back, onBack, tint = A.text, size = 40.dp, modifier = Modifier.testTag("picker-back"))
-        Text("Add members", color = A.text, fontFamily = FontFamily.Serif, fontSize = 22.sp, modifier = Modifier.weight(1f))
+        Text("Add members", color = A.text, fontFamily = HeadFont, fontSize = 22.sp, modifier = Modifier.weight(1f))
         PillButton(if (picked.isEmpty()) "Add" else "Add ${picked.size}", { onAdd(picked.mapNotNull { k -> ranked.firstOrNull { key(it.first, it.second) == k } }) },
             Modifier.testTag("picker-add"), enabled = picked.isNotEmpty())
     }
@@ -361,7 +359,7 @@ private fun ColumnScope.LeadPicker(vm: MainVM, providerId: String, model: String
     var q by remember { mutableStateOf("") }
     Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBtn(R.drawable.ic_back, onBack, tint = A.text, size = 40.dp, modifier = Modifier.testTag("lead-back"))
-        Text("Team lead", color = A.text, fontFamily = FontFamily.Serif, fontSize = 22.sp, modifier = Modifier.weight(1f))
+        Text("Team lead", color = A.text, fontFamily = HeadFont, fontSize = 22.sp, modifier = Modifier.weight(1f))
     }
     Text("The lead plans the work, picks the members it needs and checks what they report. While this team is in use, the chat runs on it.",
         color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))

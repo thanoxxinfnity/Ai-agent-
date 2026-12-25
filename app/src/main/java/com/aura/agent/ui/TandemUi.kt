@@ -2,7 +2,6 @@ package com.aura.agent.ui
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
@@ -12,7 +11,6 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -125,7 +123,7 @@ fun TandemScreen(vm: MainVM) {
         val time = rememberTimePickerState(start / 60, start % 60, android.text.format.DateFormat.is24HourFormat(app))
         AlertDialog(
             onDismissRequest = { picking = false }, containerColor = A.surface,
-            title = { Text("When should it come?", fontFamily = FontFamily.Serif) },
+            title = { Text("When should it come?", fontFamily = HeadFont) },
             text = {
                 TimeInput(time, colors = TimePickerDefaults.colors(
                     timeSelectorSelectedContainerColor = A.userFill, timeSelectorUnselectedContainerColor = A.userFill, timeSelectorSelectedContentColor = A.text, timeSelectorUnselectedContentColor = A.text,
@@ -138,7 +136,7 @@ fun TandemScreen(vm: MainVM) {
     removing?.let { t ->
         AlertDialog(
             onDismissRequest = { removing = null }, containerColor = A.surface,
-            title = { Text("Remove from Tandem?", fontFamily = FontFamily.Serif) },
+            title = { Text("Remove from Tandem?", fontFamily = HeadFont) },
             text = { Text("\"${t.title}\" leaves this list" + (if (t.status == Tandem.WORKING) " and its work stops" else "") + ". Its chat stays in your chats.", color = A.dim, fontSize = 14.sp, lineHeight = 20.sp) },
             confirmButton = { TextButton({ removing = null; app.background { Tandem.remove(app, t) } }, Modifier.testTag("tandem-remove-confirm")) { Text("Remove", color = A.danger) } },
             dismissButton = { TextButton({ removing = null }) { Text("Cancel", color = A.dim) } },
@@ -193,7 +191,7 @@ private fun ItemActions(app: App, t: TandemItem, open: () -> Unit) {
             if (t.status == Tandem.WORKING) RideStrip(Modifier.padding(top = 12.dp))
             if (t.status == Tandem.NEEDS) {
                 if (t.options.isNotEmpty()) FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    for (o in t.options) Text(o, color = A.accent, fontSize = 13.5.sp, modifier = Modifier.clip(CircleShape).border(1.dp, A.accent.copy(alpha = 0.6f), CircleShape).clickable { send(o) }.padding(horizontal = 14.dp, vertical = 9.dp).testTag("tandem-option"))
+                    for (o in t.options) Text(o, color = A.accent, fontSize = 13.5.sp, modifier = Modifier.clip(PillShape).border(1.dp, A.accent.copy(alpha = 0.6f), PillShape).clickable { send(o) }.padding(horizontal = 14.dp, vertical = 9.dp).testTag("tandem-option"))
                 }
                 if (t.changes.isNotEmpty()) {
                     Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, A.border, RoundedCornerShape(12.dp))) {
@@ -294,12 +292,12 @@ internal fun TandemHeader(vm: MainVM, home: String) {
                 ArtTile(art, 30.dp)
                 Spacer(Modifier.width(8.dp))
                 Text(name, color = if (sel) A.accent else A.text, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
-                if (n > 0) { Spacer(Modifier.width(7.dp)); Text("$n", color = A.onAccent, fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(CircleShape).background(A.accent).padding(horizontal = 6.dp, vertical = 1.dp)) }
+                if (n > 0) { Spacer(Modifier.width(7.dp)); Text("$n", color = A.onAccent, fontSize = 11.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(PillShape).background(A.accent).padding(horizontal = 6.dp, vertical = 1.dp)) }
             }
         }
         place(R.drawable.art_home, "Home", home == "", wanting(""), "tandem-place-home") { vm.openTandem() }
         for (p in projects) place(PROJECT_ART.getValue(artNameOf(p)), p.name, home == p.id, wanting(p.id), "tandem-place", onLong = { editing = p }) { vm.openTandem(p.id) }
-        Text("+ Project", color = A.accent, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(CircleShape).clickable { editing = com.aura.agent.data.ProjectInfo("", "") }.padding(horizontal = 12.dp, vertical = 11.dp).testTag("tandem-new-project"))
+        Text("+ Project", color = A.accent, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(PillShape).clickable { editing = com.aura.agent.data.ProjectInfo("", "") }.padding(horizontal = 12.dp, vertical = 11.dp).testTag("tandem-new-project"))
         place(R.drawable.art_work, "All work", false, 0, "tandem-all") { vm.go(Route.Tandem) }
     }
     editing?.let { p -> ProjectDialog(vm, p, onMade = { vm.openTandem(it.id) }) { editing = null; if (home.isNotBlank() && vm.extras.projects.value.none { it.id == home }) vm.openTandem() } }
@@ -315,7 +313,7 @@ internal fun TandemWelcome(vm: MainVM, home: String, hasModel: Boolean, onSugges
             Row(Modifier.padding(top = 18.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (project != null) { ArtTile(PROJECT_ART.getValue(artNameOf(project)), 52.dp); Spacer(Modifier.width(14.dp)) }
                 Column {
-                    Text(project?.name ?: "What can I take off your hands?", color = A.text, fontFamily = FontFamily.Serif, fontSize = 25.sp, lineHeight = 31.sp)
+                    Text(project?.name ?: "What can I take off your hands?", color = A.text, fontFamily = HeadFont, fontSize = 25.sp, lineHeight = 31.sp)
                     Text(if (project != null) "Everything for this project happens here." else "Say it here, big or small. I work on it and come back to this chat.", color = A.dim, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 4.dp))
                 }
             }

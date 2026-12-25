@@ -92,6 +92,7 @@ object TigerSprite {
 /** The pixel tiger at [height] (it is twice as wide), walking while it is shown. */
 @Composable
 fun PixelTiger(modifier: Modifier = Modifier, height: Dp = 22.dp, label: String = "Loading", tag: String = "pixel-tiger") {
+    if (A.sketch) return RidingLoader(modifier, height, label, tag)
     val t = rememberInfiniteTransition(label = "tiger")
     val n = TigerSprite.ORDER.size
     val at by t.animateFloat(0f, n.toFloat(), infiniteRepeatable(tween(n * TigerSprite.STEP_MS, easing = LinearEasing)), label = "step")

@@ -14,7 +14,6 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
@@ -66,7 +65,7 @@ fun MainScreen(vm: MainVM) {
     crash?.let { report ->
         AlertDialog(
             onDismissRequest = { crash = null }, containerColor = A.surface,
-            title = { Text("Aura crashed last time", fontFamily = FontFamily.Serif) },
+            title = { Text("Aura crashed last time", fontFamily = HeadFont) },
             text = {
                 Text(report.take(2500), color = A.dim, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.verticalScroll(rememberScrollState()))
             },
@@ -80,7 +79,7 @@ fun MainScreen(vm: MainVM) {
     approval?.let { ap ->
         AlertDialog(
             onDismissRequest = {}, containerColor = A.surface,
-            title = { Text("Approve this action?", fontFamily = FontFamily.Serif) },
+            title = { Text("Approve this action?", fontFamily = HeadFont) },
             text = {
                 Column {
                     Text(ap.title, color = A.danger, fontSize = 14.sp, fontWeight = FontWeight.Medium)
@@ -107,9 +106,9 @@ fun MainScreen(vm: MainVM) {
     if (route != Route.Chat) shown = route
     val scene = LocalScene.current
     // over a wallpaper the screens are see-through, so the chat under an open screen is not drawn
-    val covered = route != Route.Chat && scene.mode != "default"
+    val covered = route != Route.Chat && (scene.mode != "default" || A.sketch)
     Box(Modifier.fillMaxSize().background(A.bg)) {
-        Wallpaper(scene)
+        if (A.sketch) SketchPaper() else Wallpaper(scene)
         Box(Modifier.fillMaxSize().alpha(if (covered) 0f else 1f)) { CompositionLocalProvider(LocalOpenChat provides { vm.openChat(it) }) { ChatHost(vm) } }
         AnimatedVisibility(
             visible = route != Route.Chat,
@@ -250,7 +249,7 @@ fun ChatHost(vm: MainVM) {
                 onPanels = { scope.launch { drawer.close() }; vm.go(Route.Panels) },
                 onCanvas = { scope.launch { drawer.close() }; vm.go(Route.Canvas) },
                 onTandem = { scope.launch { drawer.close() }; if (vm.extras.tandemMode.value) vm.openTandem(projectFilter) else vm.go(Route.Tandem) },
-                showTandem = tandemMode || vm.extras.tandem.collectAsState().value.any { it.status != com.aura.agent.agent.Tandem.DONE }, tandemNeeds = vm.extras.tandem.collectAsState().value.count { it.status == com.aura.agent.agent.Tandem.NEEDS || it.status == com.aura.agent.agent.Tandem.READY },
+                tandemOn = tandemMode, onTandemSwitch = { on -> scope.launch { drawer.close() }; vm.switchTandem(on, projectFilter) }, tandemNeeds = vm.extras.tandem.collectAsState().value.count { it.status == com.aura.agent.agent.Tandem.NEEDS || it.status == com.aura.agent.agent.Tandem.READY },
                 projects = projects, chatProject = chatProject, filter = projectFilter,
                 onFilter = { projectFilter = it; vm.pendingProject.value = it },
                 onNewProject = { projectDialog = com.aura.agent.data.ProjectInfo("", "") },
@@ -262,11 +261,11 @@ fun ChatHost(vm: MainVM) {
     ) {
         Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconBtn(R.drawable.ic_menu, { scope.launch { drawer.open() } })
+                IconBtn(R.drawable.ic_menu, { scope.launch { drawer.open() } }, Modifier.testTag("open-menu"))
                 Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                     Text(
-                        chat?.title ?: "Aura", color = A.text, fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium,
-                        fontSize = 19.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        chat?.title ?: "Aura", color = A.text, fontFamily = HeadFont, fontWeight = FontWeight.Medium,
+                        fontSize = 19.sp, lineHeight = 23.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                     val attached = vm.repoList(chat)
                     val extraSeen = pendingExtra.size   // read so the label follows changes made before the first message
@@ -338,7 +337,7 @@ fun ChatHost(vm: MainVM) {
             if (messages.isEmpty() && chat == null) {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                     Row(
-                        Modifier.clip(CircleShape).border(1.dp, A.border, CircleShape).clickable { repoPicker = true }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        Modifier.clip(PillShape).border(1.dp, A.border, PillShape).clickable { repoPicker = true }.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         AIcon(if (pendingRepo.isNotBlank() && pendingRepo == pinnedRepo) R.drawable.ic_pin else R.drawable.ic_branch, tint = if (pendingRepo.isBlank()) A.dim else A.accent, size = 16.dp)
@@ -626,7 +625,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
     confirmTurn?.let { t ->
         AlertDialog(
             onDismissRequest = { confirmTurn = null }, containerColor = A.surface,
-            title = { Text("Restore checkpoint?", fontFamily = FontFamily.Serif) },
+            title = { Text("Restore checkpoint?", fontFamily = HeadFont) },
             text = { Text("Aura puts everything this turn changed back to how it was before: GitHub branches move back (the current state is kept in an aura-backup branch) and files in your codespace are restored.", color = A.dim, fontSize = 14.sp, lineHeight = 20.sp) },
             confirmButton = { TextButton({ vm.restoreTurn(t); confirmTurn = null }) { Text("Restore", color = A.accent) } },
             dismissButton = { TextButton({ confirmTurn = null }) { Text("Cancel", color = A.dim) } },
@@ -724,7 +723,7 @@ private fun LiveWorkRow(text: String, since: Long, onStop: () -> Unit) {
             if (secs >= 3) Text(if (secs < 60) "${secs}s" else "${secs / 60}m ${secs % 60}s", color = A.dim, fontSize = 11.sp, modifier = Modifier.padding(top = 2.dp))
         }
         Spacer(Modifier.width(6.dp))
-        Text("Stop", color = A.text, fontSize = 12.sp, modifier = Modifier.clip(CircleShape).border(1.dp, A.border, CircleShape).clickable(onClick = onStop).padding(horizontal = 12.dp, vertical = 5.dp).testTag("cloud-stop"))
+        Text("Stop", color = A.text, fontSize = 12.sp, modifier = Modifier.clip(PillShape).border(1.dp, A.border, PillShape).clickable(onClick = onStop).padding(horizontal = 12.dp, vertical = 5.dp).testTag("cloud-stop"))
     }
 }
 
@@ -745,7 +744,7 @@ private fun CloudWaitRow(text: String, onStop: () -> Unit) {
             Box(Modifier.padding(horizontal = 1.5.dp).size(3.dp).clip(CircleShape).background(if (on) A.accent else A.border))
         }
         Spacer(Modifier.width(2.dp))
-        Text("Stop", color = A.dim, fontSize = 12.sp, modifier = Modifier.clip(CircleShape).clickable(onClick = onStop).padding(horizontal = 8.dp, vertical = 5.dp).testTag("cloud-stop"))
+        Text("Stop", color = A.dim, fontSize = 12.sp, modifier = Modifier.clip(PillShape).clickable(onClick = onStop).padding(horizontal = 8.dp, vertical = 5.dp).testTag("cloud-stop"))
     }
 }
 
@@ -757,7 +756,7 @@ private fun SuggestedActions(m: MessageEntity, onTap: (String) -> Unit) {
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("suggested-actions"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         actions.forEach { (label, text) ->
             Text(label, color = A.accent, fontSize = 14.sp, maxLines = 1,
-                modifier = Modifier.clip(CircleShape).border(1.dp, A.accent.copy(alpha = 0.6f), CircleShape).clickable { onTap(text) }.padding(horizontal = 16.dp, vertical = 9.dp).testTag("suggested-action"))
+                modifier = Modifier.clip(PillShape).border(1.dp, A.accent.copy(alpha = 0.6f), PillShape).clickable { onTap(text) }.padding(horizontal = 16.dp, vertical = 9.dp).testTag("suggested-action"))
         }
     }
 }
@@ -912,7 +911,7 @@ private fun AssistantText(text: String, showActions: Boolean, restoreCount: Int?
             if (restoreCount != null) {
                 Spacer(Modifier.width(4.dp))
                 Row(
-                    Modifier.clip(CircleShape).border(1.dp, A.border, CircleShape).clickable(onClick = onRestore).padding(horizontal = 12.dp, vertical = 7.dp),
+                    Modifier.clip(PillShape).border(1.dp, A.border, PillShape).clickable(onClick = onRestore).padding(horizontal = 12.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     AIcon(R.drawable.ic_refresh, tint = A.dim, size = 16.dp)
@@ -1100,12 +1099,13 @@ private fun EmptyState(hasModel: Boolean, onSuggest: (String) -> Unit, onSetup: 
     val hour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
     val greeting = when { hour < 5 -> "Late night"; hour < 12 -> "Good morning"; hour < 17 -> "Good afternoon"; else -> "Good evening" }
     Column(
-        Modifier.fillMaxSize().padding(horizontal = 24.dp),
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 44.dp)
+        if (A.sketch && androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp >= 700) DayHero(hour)
+        else AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 44.dp)
         Spacer(Modifier.height(18.dp))
-        Text(greeting, color = A.text, fontFamily = FontFamily.Serif, fontSize = 32.sp, fontWeight = FontWeight.Normal)
+        Text(greeting, color = A.text, fontFamily = HeadFont, fontSize = 32.sp, fontWeight = FontWeight.Normal)
         Spacer(Modifier.height(6.dp))
         Text(stringResource(R.string.chat_empty), color = A.dim, fontSize = 16.sp)
         Spacer(Modifier.height(28.dp))
@@ -1122,16 +1122,17 @@ private fun EmptyState(hasModel: Boolean, onSuggest: (String) -> Unit, onSetup: 
             }
         } else {
             listOf(
-                "Build a notes app for Android and publish the APK",
-                "Create a GitHub repo and set up the build workflow",
-                "Fix the failing build in my latest repository",
-            ).forEach { s ->
+                "Build a notes app for Android and publish the APK" to R.drawable.art_phone,
+                "Create a GitHub repo and set up the build workflow" to R.drawable.art_branch,
+                "Fix the failing build in my latest repository" to R.drawable.art_tools,
+            ).forEach { (s, art) ->
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(16.dp))
                         .border(1.dp, A.border, RoundedCornerShape(16.dp)).clickable { onSuggest(s) }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (A.sketch) { ArtTile(art, 38.dp); Spacer(Modifier.width(12.dp)) }
                     Text(s, color = A.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
                     AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 18.dp)
                 }
@@ -1143,7 +1144,7 @@ private fun EmptyState(hasModel: Boolean, onSuggest: (String) -> Unit, onSetup: 
             Text("Your panels", color = A.dim, fontSize = 12.sp, modifier = Modifier.align(Alignment.Start).padding(bottom = 6.dp))
             Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).testTag("home-panels"), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 panels.sortedByDescending { it.updatedAt }.take(8).forEach { p ->
-                    Row(Modifier.clip(CircleShape).background(A.bubble).clickable { onPanel(p.id) }.padding(horizontal = 14.dp, vertical = 9.dp).testTag("home-panel"), verticalAlignment = Alignment.CenterVertically) {
+                    Row(Modifier.clip(PillShape).background(A.bubble).clickable { onPanel(p.id) }.padding(horizontal = 14.dp, vertical = 9.dp).testTag("home-panel"), verticalAlignment = Alignment.CenterVertically) {
                         AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 16.dp); Spacer(Modifier.width(8.dp))
                         Text(p.title, color = A.text, fontSize = 14.sp, maxLines = 1)
                     }
@@ -1586,7 +1587,7 @@ private fun RepoPicker(vm: MainVM, attach: Boolean = false, createFirst: Boolean
     LaunchedEffect(Unit) { vm.loadRepos() }
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = A.bg, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.88f).padding(horizontal = 16.dp)) {
-            Text(stringResource(R.string.choose_a_repository), color = A.text, fontFamily = FontFamily.Serif, fontSize = 24.sp, modifier = Modifier.padding(vertical = 6.dp))
+            Text(stringResource(R.string.choose_a_repository), color = A.text, fontFamily = HeadFont, fontSize = 24.sp, modifier = Modifier.padding(vertical = 6.dp))
             Text("Pick it now: it is fixed for this chat. The agent can still clone other repositories later.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp))
             LazyColumn(Modifier.weight(1f).testTag("repo-list")) {
                 item {
@@ -1597,7 +1598,7 @@ private fun RepoPicker(vm: MainVM, attach: Boolean = false, createFirst: Boolean
                         AIcon(R.drawable.ic_pin, tint = A.accent, size = 18.dp)
                         Spacer(Modifier.width(10.dp))
                         Text("Pinned: $pinned", color = A.text, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-                        Text("Unpin", color = A.accent, fontSize = 13.sp, modifier = Modifier.clip(CircleShape).clickable { vm.pinRepo("") }.padding(horizontal = 12.dp, vertical = 8.dp))
+                        Text("Unpin", color = A.accent, fontSize = 13.sp, modifier = Modifier.clip(PillShape).clickable { vm.pinRepo("") }.padding(horizontal = 12.dp, vertical = 8.dp))
                     }
                     RepoRow("No repository", "Chat without a project", selected.isBlank(), lock = false) { vm.pendingRepo.value = ""; onDismiss() }
                     Row(
@@ -1677,7 +1678,7 @@ private fun RepoRow(title: String, sub: String, selected: Boolean, lock: Boolean
 @Composable
 private fun DrawerContent(
     chats: List<ChatEntity>, selected: String?, onNew: () -> Unit, onOpen: (String) -> Unit,
-    onRename: (String, String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onPanels: () -> Unit = {}, onTandem: () -> Unit = {}, onCanvas: () -> Unit = {}, tandemNeeds: Int = 0, showTandem: Boolean = false,
+    onRename: (String, String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onPanels: () -> Unit = {}, onTandem: () -> Unit = {}, onCanvas: () -> Unit = {}, tandemNeeds: Int = 0, tandemOn: Boolean = false, onTandemSwitch: (Boolean) -> Unit = {},
     projects: List<com.aura.agent.data.ProjectInfo> = emptyList(), chatProject: Map<String, String> = emptyMap(), filter: String? = null,
     onFilter: (String?) -> Unit = {}, onNewProject: () -> Unit = {}, onEditProject: (com.aura.agent.data.ProjectInfo) -> Unit = {},
     pinned: Set<String> = emptySet(), onPin: (String, Boolean) -> Unit = { _, _ -> }, showWallpaper: Boolean = false,
@@ -1691,7 +1692,8 @@ private fun DrawerContent(
     ModalDrawerSheet(drawerContainerColor = A.bg, drawerContentColor = A.text, drawerTonalElevation = 0.dp, modifier = Modifier.widthIn(max = 330.dp)) {
         val scene = LocalScene.current
         Box(Modifier.fillMaxSize()) {
-        if (scene.mode != "default" && showWallpaper) {
+        if (A.sketch) SketchPaper()
+        else if (scene.mode != "default" && showWallpaper) {
             Wallpaper(scene)
             Box(Modifier.fillMaxSize().background((if (scene.dark == true) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.White).copy(alpha = 0.18f)))
         }
@@ -1699,7 +1701,7 @@ private fun DrawerContent(
             Row(Modifier.padding(top = 10.dp, bottom = 14.dp, start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 26.dp)
                 Spacer(Modifier.width(10.dp))
-                Text("Aura", color = A.text, fontFamily = FontFamily.Serif, fontSize = 26.sp)
+                Text("Aura", color = A.text, fontFamily = HeadFont, fontSize = 26.sp)
             }
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.accent).clickable(onClick = onNew)
@@ -1708,7 +1710,7 @@ private fun DrawerContent(
             ) {
                 AIcon(R.drawable.ic_plus, tint = A.onAccent, size = 20.dp)
                 Spacer(Modifier.width(10.dp))
-                Text(stringResource(R.string.new_chat), color = A.onAccent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(stringResource(R.string.new_chat), color = A.onAccent, fontFamily = LabelFont, fontSize = 15.sp, fontWeight = FontWeight.Medium)
             }
             Spacer(Modifier.height(10.dp))
             Row(
@@ -1727,7 +1729,7 @@ private fun DrawerContent(
             Row(Modifier.horizontalScroll(rememberScrollState()).padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 @Composable fun chip(label: String, sel: Boolean, tag: String, onLong: (() -> Unit)? = null, onClick: () -> Unit) =
                     Text(label, color = if (sel) A.onAccent else A.dim, fontSize = 13.sp, maxLines = 1,
-                        modifier = Modifier.testTag(tag).clip(CircleShape).background(if (sel) A.accent else A.userFill)
+                        modifier = Modifier.testTag(tag).clip(PillShape).background(if (sel) A.accent else A.userFill)
                             .combinedClickable(onClick = onClick, onLongClick = onLong).padding(horizontal = 12.dp, vertical = 6.dp))
                 chip("All chats", filter == null, "project-all") { onFilter(null) }
                 projects.forEach { p -> chip(p.name, filter == p.id, "project-chip", onLong = { onEditProject(p) }) { onFilter(if (filter == p.id) null else p.id) } }
@@ -1757,39 +1759,15 @@ private fun DrawerContent(
                     }
                 }
             }
-            if (showTandem) Row(
-                Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onTandem).padding(horizontal = 12.dp, vertical = 13.dp).testTag("drawer-tandem"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AIcon(R.drawable.ic_tandem, size = 22.dp)
-                Spacer(Modifier.width(12.dp))
-                Text("Tandem", color = A.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
-                if (tandemNeeds > 0) Text("$tandemNeeds", color = A.onAccent, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(CircleShape).background(A.accent).padding(horizontal = 8.dp, vertical = 2.dp).testTag("drawer-tandem-count"))
+            Spacer(Modifier.height(8.dp))
+            DrawerRow(R.drawable.ic_tandem, R.drawable.art_bicycle, "Tandem", "drawer-tandem", onTandem) {
+                if (tandemNeeds > 0) { Text("$tandemNeeds", color = A.onAccent, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(PillShape).background(A.accent).padding(horizontal = 8.dp, vertical = 2.dp).testTag("drawer-tandem-count")); Spacer(Modifier.width(10.dp)) }
+                AuraSwitch(tandemOn, "drawer-tandem-switch", onTandemSwitch)
             }
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onCanvas).padding(horizontal = 12.dp, vertical = 13.dp).testTag("drawer-canvas"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AIcon(R.drawable.ic_palette, size = 22.dp)
-                Spacer(Modifier.width(12.dp))
-                Text("Canvas", color = A.text, fontSize = 15.sp)
-            }
-            Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onPanels).padding(horizontal = 12.dp, vertical = 13.dp).testTag("drawer-panels"),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AIcon(R.drawable.ic_sparkle, size = 22.dp)
-                Spacer(Modifier.width(12.dp))
-                Text("Panels", color = A.text, fontSize = 15.sp)
-            }
-            Row(
-                Modifier.fillMaxWidth().padding(vertical = 10.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onSettings).padding(horizontal = 12.dp, vertical = 13.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AIcon(R.drawable.ic_settings, size = 22.dp)
-                Spacer(Modifier.width(12.dp))
-                Text(stringResource(R.string.settings_title), color = A.text, fontSize = 15.sp)
-            }
+            DrawerRow(R.drawable.ic_palette, R.drawable.art_palette, "Canvas", "drawer-canvas", onCanvas)
+            DrawerRow(R.drawable.ic_sparkle, R.drawable.art_panels, "Panels", "drawer-panels", onPanels)
+            DrawerRow(R.drawable.ic_settings, R.drawable.art_gear, stringResource(R.string.settings_title), "drawer-settings", onSettings)
+            Spacer(Modifier.height(8.dp))
         }
         }
     }
@@ -1797,12 +1775,23 @@ private fun DrawerContent(
         var t by remember(c.id) { mutableStateOf(c.title) }
         AlertDialog(
             onDismissRequest = { renaming = null }, containerColor = A.surface,
-            title = { Text("Rename chat", fontFamily = FontFamily.Serif) },
+            title = { Text("Rename chat", fontFamily = HeadFont) },
             text = { Field("Title (max 50 characters)", t, { t = it.take(50) }) },
             confirmButton = { TextButton({ onRename(c.id, t); renaming = null }) { Text("Save", color = A.accent) } },
             dismissButton = { TextButton({ renaming = null }) { Text("Cancel", color = A.dim) } },
         )
     }
+}
+
+/** a place in the menu: with its icon, or in the drawn look with its drawing */
+@Composable
+private fun DrawerRow(icon: Int, art: Int, label: String, tag: String, onClick: () -> Unit, end: @Composable RowScope.() -> Unit = {}) = Row(
+    Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(horizontal = 12.dp).testTag(tag), verticalAlignment = Alignment.CenterVertically,
+) {
+    if (A.sketch) ArtTile(art, 34.dp) else AIcon(icon, size = 22.dp)
+    Spacer(Modifier.width(12.dp))
+    Text(label, color = A.text, fontSize = if (A.sketch) 17.sp else 15.sp, fontFamily = LabelFont, modifier = Modifier.weight(1f))
+    end()
 }
 
 // ---------------------------------------------------------------- model picker
@@ -1821,7 +1810,7 @@ private fun ModelPicker(
         Column(Modifier.fillMaxWidth().fillMaxHeight(0.85f).padding(horizontal = 16.dp)) {
             val appCtx = androidx.compose.ui.platform.LocalContext.current.applicationContext as com.aura.agent.App
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(stringResource(R.string.choose_model), color = A.text, fontFamily = FontFamily.Serif, fontSize = 24.sp, modifier = Modifier.padding(vertical = 6.dp).weight(1f))
+                Text(stringResource(R.string.choose_model), color = A.text, fontFamily = HeadFont, fontSize = 24.sp, modifier = Modifier.padding(vertical = 6.dp).weight(1f))
                 IconBtn(R.drawable.ic_refresh, { appCtx.refreshModels(true) }, tint = A.dim)
             }
             if (providers.isEmpty()) {

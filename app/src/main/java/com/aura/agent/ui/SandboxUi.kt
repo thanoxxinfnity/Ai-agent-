@@ -1,11 +1,9 @@
 package com.aura.agent.ui
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -51,7 +49,7 @@ fun SandboxQuestion(vm: MainVM, currentId: String?) {
         Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp).clip(RoundedCornerShape(18.dp)).background(A.surface)
             .border(1.dp, A.border, RoundedCornerShape(18.dp)).padding(14.dp).testTag("sandbox-ask"),
     ) {
-        Text("Which sandbox should this task use?", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Serif)
+        Text("Which sandbox should this task use?", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, fontFamily = HeadFont)
         Text("More than one sandbox is connected. Tap one, or type its name or “free”.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 2.dp, bottom = 8.dp))
         for (o in a.options) SandboxOptionRow(o) { vm.sandboxes.resolve(a.id, o.sb.id) }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -157,7 +155,7 @@ private fun SandboxForm(vm: MainVM, start: SandboxConn, onDone: () -> Unit) {
         Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(A.surface).border(1.dp, A.accent.copy(alpha = 0.5f), RoundedCornerShape(16.dp)).padding(14.dp).testTag("sandbox-form"),
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
-        Text(if (isNew) "Add a sandbox" else "Edit ${start.name}", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, fontFamily = FontFamily.Serif)
+        Text(if (isNew) "Add a sandbox" else "Edit ${start.name}", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, fontFamily = HeadFont)
         Field("Name (optional)", name, { name = it; note = "" }, placeholder = "Sandbox ${vm.extras.allSandboxes().size + if (isNew) 1 else 0}", tag = "sandbox-new-name")
         Field("Sandbox (tunnel URL)", url, { url = it; note = "" }, placeholder = "https://your-tunnel.example.com", mono = true, tag = "sandbox-new-url")
         Field("Username (optional)", user, { user = it; note = "" }, placeholder = "only if the tunnel has a login", mono = true, tag = "sandbox-new-user")

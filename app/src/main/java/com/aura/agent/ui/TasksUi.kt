@@ -3,13 +3,11 @@ package com.aura.agent.ui
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -69,7 +67,7 @@ internal fun taskWhen(ms: Long, now: Long = System.currentTimeMillis()): String 
 internal fun SheetHeading(title: String, sub: String? = null, subTag: String? = null, onClose: (() -> Unit)? = null, modifier: Modifier = Modifier) {
     Row(modifier.fillMaxWidth().padding(bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = A.text, fontFamily = FontFamily.Serif, fontSize = 24.sp, lineHeight = 30.sp)
+            Text(title, color = A.text, fontFamily = HeadFont, fontSize = 24.sp, lineHeight = 30.sp)
             if (!sub.isNullOrBlank()) Text(sub, color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 2.dp).then(if (subTag != null) Modifier.testTag(subTag) else Modifier))
         }
         if (onClose != null) IconBtn(R.drawable.ic_close, onClose, size = 36.dp)
@@ -301,7 +299,7 @@ private fun TaskDetail(vm: MainVM, chatId: String, t: ChatTask, onBack: () -> Un
             // the title, edited in place in the heading's own type
             BasicTextField(
                 subject, { subject = it.take(TaskList.SUBJECT_MAX).replace("\n", " ") },
-                textStyle = TextStyle(color = if (t.done) A.dim else A.text, fontFamily = FontFamily.Serif, fontSize = 24.sp, lineHeight = 30.sp,
+                textStyle = TextStyle(color = if (t.done) A.dim else A.text, fontFamily = HeadFont, fontSize = 24.sp, lineHeight = 30.sp,
                     textDecoration = if (t.done) TextDecoration.LineThrough else null),
                 cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth().testTag("task-subject"),
             )

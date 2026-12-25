@@ -4,7 +4,6 @@ import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -99,7 +98,7 @@ fun MemoryScreen(vm: MainVM) {
         var category by remember(cur?.key, adding) { mutableStateOf(cur?.category ?: "fact") }
         AlertDialog(
             onDismissRequest = { adding = false; editing = null }, containerColor = A.surface,
-            title = { Text(if (cur == null) "Add a memory" else "Edit memory", fontFamily = FontFamily.Serif) },
+            title = { Text(if (cur == null) "Add a memory" else "Edit memory", fontFamily = HeadFont) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Field("Name", key, { key = it }, placeholder = "preferred_language", tag = "memory-key")
@@ -124,7 +123,7 @@ fun MemoryScreen(vm: MainVM) {
     deleting?.let { m ->
         AlertDialog(
             onDismissRequest = { deleting = null }, containerColor = A.surface,
-            title = { Text("Forget this?", fontFamily = FontFamily.Serif) },
+            title = { Text("Forget this?", fontFamily = HeadFont) },
             text = { Text("\"${m.key}\" will be deleted and Aura will no longer remember it.", color = A.dim, fontSize = 14.sp) },
             confirmButton = { TextButton({ vm.deleteMemory(m.key); deleting = null }, modifier = Modifier.testTag("memory-confirm-delete")) { Text("Delete", color = A.danger) } },
             dismissButton = { TextButton({ deleting = null }) { Text("Cancel", color = A.dim) } },

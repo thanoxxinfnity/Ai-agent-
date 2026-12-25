@@ -84,7 +84,7 @@ fun PanelsScreen(vm: MainVM) {
     deleting?.let { d ->
         AlertDialog(
             onDismissRequest = { deleting = null }, containerColor = A.surface,
-            title = { Text("Delete ${d.title}?", fontFamily = FontFamily.Serif) },
+            title = { Text("Delete ${d.title}?", fontFamily = HeadFont) },
             text = { Text("The panel and what it saved are removed from this phone.", color = A.dim, fontSize = 14.sp) },
             confirmButton = { TextButton({ Panels.delete(app, d.id); deleting = null }, Modifier.testTag("panel-delete-confirm")) { Text("Delete", color = A.danger) } },
             dismissButton = { TextButton({ deleting = null }) { Text("Cancel", color = A.dim) } },

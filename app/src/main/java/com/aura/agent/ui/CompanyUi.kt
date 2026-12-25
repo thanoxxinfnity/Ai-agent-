@@ -2,13 +2,11 @@ package com.aura.agent.ui
 
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -64,7 +62,7 @@ internal fun ColumnScope.CompanyEditor(vm: MainVM, onBack: () -> Unit, onSaved: 
     }
     Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBtn(R.drawable.ic_back, onBack, tint = A.text, size = 40.dp, modifier = Modifier.testTag("company-back"))
-        Text(Company.NAME, color = A.text, fontFamily = FontFamily.Serif, fontSize = 22.sp, modifier = Modifier.weight(1f))
+        Text(Company.NAME, color = A.text, fontFamily = HeadFont, fontSize = 22.sp, modifier = Modifier.weight(1f))
         PillButton("Save", { vm.extras.setCompany(draft); onSaved() }, Modifier.testTag("company-save"), enabled = draft != saved)
     }
     LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("company-editor"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -183,7 +181,7 @@ private fun ColumnScope.SeatEditor(vm: MainVM, start: CompanySeat, setup: Compan
     }
     Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBtn(R.drawable.ic_back, onBack, tint = A.text, size = 40.dp, modifier = Modifier.testTag("seat-back"))
-        Text(if (draft.head) "Department head" else "Worker", color = A.text, fontFamily = FontFamily.Serif, fontSize = 22.sp, modifier = Modifier.weight(1f))
+        Text(if (draft.head) "Department head" else "Worker", color = A.text, fontFamily = HeadFont, fontSize = 22.sp, modifier = Modifier.weight(1f))
         PillButton("Done", { onDone(draft.copy(name = draft.name.trim())) }, Modifier.testTag("seat-done"), enabled = ok)
     }
     LazyColumn(Modifier.fillMaxWidth().weight(1f).testTag("seat-editor"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -231,7 +229,7 @@ private fun ColumnScope.ModelPicker(vm: MainVM, title: String, note: String, aut
     var q by remember { mutableStateOf("") }
     Row(Modifier.fillMaxWidth().padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
         IconBtn(R.drawable.ic_back, onBack, tint = A.text, size = 40.dp, modifier = Modifier.testTag("$tagPrefix-picker-back"))
-        Text(title, color = A.text, fontFamily = FontFamily.Serif, fontSize = 22.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(title, color = A.text, fontFamily = HeadFont, fontSize = 22.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
     Text(note, color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp))
     if (ranked.size > 6) Row(Modifier.fillMaxWidth().padding(bottom = 8.dp).clip(RoundedCornerShape(12.dp)).background(A.surface).padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {

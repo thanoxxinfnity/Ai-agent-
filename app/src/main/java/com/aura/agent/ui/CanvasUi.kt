@@ -10,7 +10,6 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
@@ -19,7 +18,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -104,7 +102,7 @@ private fun Label(s: String) = Text(s, color = A.dim, fontSize = 13.sp, fontWeig
 @Composable
 private fun Chip(label: String, on: Boolean, tag: String, onClick: () -> Unit) = Text(
     label, color = if (on) A.onAccent else A.text, fontSize = 13.5.sp, maxLines = 1,
-    modifier = Modifier.clip(CircleShape).background(if (on) A.accent else Color.Transparent).border(1.dp, if (on) A.accent else A.border, CircleShape).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp).testTag(tag),
+    modifier = Modifier.clip(PillShape).background(if (on) A.accent else Color.Transparent).border(1.dp, if (on) A.accent else A.border, PillShape).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp).testTag(tag),
 )
 
 /** One design: the newest version live, with what can be done to it. */

@@ -47,9 +47,10 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = !dark
                 }
             }
+            val sketch by vm.extras.tandemMode.collectAsState()
             val serif by vm.store.serifAnswers.collectAsState()
             com.aura.agent.ui.WithAppLanguage(vm) {
-                AuraTheme(dark, wallpaper = scene.mode != "default", fire = scene.mode == "destroyed") {
+                AuraTheme(dark, wallpaper = scene.mode != "default", fire = scene.mode == "destroyed", sketch = sketch) {
                     androidx.compose.runtime.CompositionLocalProvider(com.aura.agent.ui.LocalScene provides scene, com.aura.agent.ui.LocalAnswerFont provides if (serif) androidx.compose.ui.text.font.FontFamily.Serif else null) { MainScreen(vm) }
                 }
             }
