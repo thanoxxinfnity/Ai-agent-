@@ -1,5 +1,6 @@
 package com.aura.agent.ui
 
+import androidx.compose.foundation.shape.RoundedCornerShape
 import android.Manifest
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -295,12 +296,30 @@ fun WeatherPill(vm: MainVM, modifier: Modifier = Modifier) {
 // ───────── Settings > Appearance ─────────
 
 @Composable
+fun TandemModeSettings(vm: MainVM) {
+    val on by vm.extras.tandemMode.collectAsState()
+    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(20.dp)).background(A.surface).border(1.dp, if (on) A.accent.copy(alpha = 0.55f) else A.border, RoundedCornerShape(20.dp)).padding(12.dp)) {
+        TandemHero()
+        Row(Modifier.padding(start = 4.dp, top = 12.dp, end = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("Tandem", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                Text("One chat for everything you want done, and one for each project. Aura works in the background and comes back with cards. The app opens in it.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+            }
+            Spacer(Modifier.width(10.dp))
+            AuraSwitch(on, "tandem-mode") { vm.setTandemMode(it) }
+        }
+        if (on) PillButton("Open Tandem", { vm.openTandem() }, icon = R.drawable.ic_tandem, modifier = Modifier.padding(top = 8.dp).testTag("tandem-mode-open"))
+    }
+}
+
+@Composable
 fun BackgroundThemeSettings(vm: MainVM) {
     val mode by vm.store.bgMode.collectAsState()
     val ctx = LocalContext.current
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got -> if (got.values.any { it }) WeatherRefresh.again(vm) }
     var choosing by remember { mutableStateOf(false) }
     if (choosing) PlaceDialog(vm) { choosing = false }
+    TandemModeSettings(vm)
     Text("Background theme", color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 2.dp, bottom = 8.dp))
     CardRow {
         Column(Modifier.weight(1f)) {

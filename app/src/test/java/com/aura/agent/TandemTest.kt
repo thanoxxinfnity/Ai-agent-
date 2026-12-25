@@ -30,7 +30,7 @@ class TandemTest {
     private fun fresh(app: App): App {
         app.extras.tandem.value.forEach { app.extras.removeTandem(it.id) }
         app.extras.scheduled.value.forEach { app.extras.removeScheduled(it.id) }
-        app.extras.setTandemOn(true); started.clear()
+        app.extras.setTandemMode(true); app.extras.setTandemOn(true); started.clear()
         Tandem.runs = { _, id -> started += id }
         return app
     }
@@ -124,6 +124,34 @@ class TandemTest {
             assertTrue("work already handed over still reports", Tandem.toolFor(app, one.chatId) == "report_back")
         }
         assertEquals("Find the cheapest flight from Delhi to Goa in the...", Tandem.titleOf("Find the cheapest flight from Delhi to Goa in the first week of March\nand tell me"))
+    }
+
+    @Test fun tandem_is_off_until_switched_on_and_then_has_one_chat_and_one_per_project() {
+        val app = fresh(ApplicationProvider.getApplicationContext()); val dao = app.db.dao()
+        app.extras.projects.value.forEach { app.extras.removeProject(it.id) }
+        runBlocking {
+            assertFalse("off for a new user", com.aura.agent.data.Extras(object : android.content.ContextWrapper(app) {
+                override fun getSharedPreferences(n: String?, m: Int) = super.getSharedPreferences("empty-$n", m)
+                override fun getApplicationContext() = this
+            }).tandemMode.value)
+            Tandem.setMode(app, false)
+            val chat = Ids.id(); assertEquals("", Tandem.toolFor(app, chat)); assertEquals("", Tandem.prompt(app, chat)); assertFalse(Tandem.isHome(app, Tandem.homeId()))
+            Tandem.setMode(app, true)
+            val main = Tandem.home(app); assertEquals(main, Tandem.home(app)); assertEquals("Tandem", dao.chat(main)!!.title)
+            val p = app.extras.addProject("Tea shop", "Keep it short")!!; val home = Tandem.home(app, p.id)
+            assertNotEquals(main, home); assertEquals(p.id, app.extras.projectOf(home)!!.id); assertEquals("Tea shop", dao.chat(home)!!.title)
+            // both always hand work over, also when the other chats may not; what is handed over stays in its place
+            app.extras.setTandemOn(false); assertEquals("", Tandem.toolFor(app, chat))
+            for (h in listOf(main, home)) assertEquals("hand_off", Tandem.toolFor(app, h))
+            Tandem.run(app, main, "hand_off", args("""{"title":"Find a bag","brief":"A school bag"}""")); Tandem.run(app, home, "hand_off", args("""{"title":"New menu","brief":"Write the menu"}"""))
+            assertTrue("Find a bag" in Tandem.prompt(app, main) && "New menu" !in Tandem.prompt(app, main)); assertTrue("New menu" in Tandem.prompt(app, home) && "Find a bag" !in Tandem.prompt(app, home))
+            assertEquals(p.id, app.extras.projectOf(app.extras.tandem.value.first { it.title == "New menu" }.chatId)!!.id)
+            until("both started") { app.extras.tandem.value.all { it.chatId in started } }
+            app.extras.updateProject(p.id, "Tea house", ""); Tandem.home(app, p.id); assertEquals("Tea house", dao.chat(home)!!.title)
+            // a removed project leaves an ordinary chat; off again, the brief ends and the work stays
+            app.extras.removeProject(p.id); assertFalse(Tandem.isHome(app, home))
+            Tandem.setBrief(app, 480); Tandem.setMode(app, false); assertNull(Tandem.briefAt(app)); assertEquals(2, app.extras.tandem.value.size)
+        }
     }
 
     @Test fun the_daily_brief_keeps_its_time_and_sets_the_next_day_itself() {
@@ -226,7 +254,7 @@ class TandemTest {
 @Config(sdk = [34], qualifiers = "w411dp-h891dp")   // a phone: the list lies under the drawing
 class TandemUiTest : UiBase() {
     private fun tap(tag: String, i: Int = 0) { rule.onAllNodesWithTag(tag)[i].performSemanticsAction(SemanticsActions.OnClick) { it() }; rule.waitForIdle() }
-    private fun until(ok: () -> Boolean) { val end = System.currentTimeMillis() + 8000; while (!ok()) { assertTrue("in time", System.currentTimeMillis() < end); Thread.sleep(20) }; rule.waitForIdle() }
+    private fun until(ok: () -> Boolean) { val end = System.currentTimeMillis() + 8000; while (!ok()) { rule.waitForIdle(); if (System.currentTimeMillis() >= end) fail("in time: " + vm().extras.tandem.value + " chat " + vm().currentId.value + " mode " + vm().extras.tandemMode.value + " nodes " + rule.onAllNodesWithTag("tandem-hand").fetchSemanticsNodes().size); Thread.sleep(20) }; rule.waitForIdle() }
 
     @Test fun work_is_handed_over_answered_and_closed_on_the_tandem_screen() {
         val vm = vm(); val ex = vm.extras; val started = java.util.Collections.synchronizedList(ArrayList<String>())
@@ -237,7 +265,7 @@ class TandemUiTest : UiBase() {
             rule.runOnUiThread { vm.go(Route.Tandem) }; rule.waitForIdle()
             assertTrue(text("Nothing handed over yet"))
             rule.onNodeWithTag("tandem-text").performTextInput("Find a good school bag"); tap("tandem-hand")
-            until { started.size == 1 }
+            until { ex.tandem.value.size == 1 && ex.tandem.value.single().chatId in started }; started.retainAll { it == ex.tandem.value.single().chatId }   // another test's late start does not count
             val t = ex.tandem.value.single(); assertTrue(text("Find a good school bag"))
             ex.editTandem(t.id) { it.copy(status = Tandem.NEEDS, question = "Which colour?", options = listOf("Blue", "Black")) }
             assertTrue(text("Which colour?")); tap("tandem-option", 1)
@@ -265,5 +293,40 @@ class TandemUiTest : UiBase() {
             rule.runOnUiThread { vm.openChat(main) }; rule.waitForIdle()
             assertTrue(text("Train or bus?")); tap("tandem-chat-card"); assertEquals(other, vm.currentId.value)
         } finally { Tandem.runs = null; ex.tandem.value.forEach { ex.removeTandem(it.id) } }
+    }
+}
+
+// the project dialog never settles in a test window of phone size (it does so without Tandem too), so this one has the small default
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
+class TandemHomeUiTest : UiBase() {
+    private fun tap(tag: String, i: Int = 0) { rule.onAllNodesWithTag(tag)[i].performSemanticsAction(SemanticsActions.OnClick) { it() }; rule.waitForIdle() }
+    private fun until(ok: () -> Boolean) { val end = System.currentTimeMillis() + 8000; while (!ok()) { rule.waitForIdle(); if (System.currentTimeMillis() >= end) fail("in time: " + vm().extras.tandem.value + " chat " + vm().currentId.value + " mode " + vm().extras.tandemMode.value + " nodes " + rule.onAllNodesWithTag("tandem-hand").fetchSemanticsNodes().size); Thread.sleep(20) }; rule.waitForIdle() }
+
+    @Test fun switched_on_in_appearance_it_opens_as_one_chat_with_projects() {
+        val vm = vm(); val ex = vm.extras; ex.setTandemMode(false); ex.projects.value.forEach { ex.removeProject(it.id) }
+        Tandem.runs = { _, _ -> }; ex.tandem.value.forEach { ex.removeTandem(it.id) }
+        try {
+            rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
+            rule.runOnUiThread { vm.go(Route.Settings) }; rule.waitForIdle()
+            rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("tandem-mode"))
+            rule.onNodeWithTag("tandem-mode").performSemanticsAction(SemanticsActions.OnClick) { it() }; until { ex.tandemMode.value }
+            rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("tandem-mode-open")); tap("tandem-mode-open"); until { vm.currentId.value == Tandem.homeId() }
+            assertTrue(text("What can I take off your hands?"))
+            tap("tandem-new-project"); rule.onNodeWithTag("project-name").performTextInput("Tea shop"); tap("project-art-shop"); tap("project-save")
+            until { ex.projects.value.size == 1 }; val p = ex.projects.value.single(); assertEquals("shop", p.art)
+            until { vm.currentId.value == Tandem.homeId(p.id) }; until { text("Everything for this project happens here.") }
+            // its work is answered right in this chat
+            val work = Ids.id()
+            runBlocking {
+                val dao = vm.appRef.db.dao(); dao.upsertChat(ChatEntity(work, "Prices", Ids.now(), Ids.now()))
+                ex.addTandem(TandemItem("abc123", "New prices", work, Tandem.homeId(p.id), Tandem.NEEDS, question = "May I do this?", changes = listOf(com.aura.agent.data.TandemChange("Chai", "40", "45"))))
+                dao.upsertMessage(MessageEntity(Ids.id(), Tandem.homeId(p.id), "tool", "Handed over as \"New prices\" [abc123].", Ids.now(), toolCallId = "c", toolName = "hand_off", toolArgs = "{\"title\":\"New prices\"}"))
+            }
+            until { rule.waitForIdle(); rule.onAllNodesWithTag("tandem-approve").fetchSemanticsNodes().isNotEmpty() }
+            tap("tandem-approve"); until { ex.tandem.value.single().status == Tandem.WORKING }
+            assertEquals(Tandem.homeId(p.id), vm.currentId.value)
+            tap("tandem-place-home"); until { vm.currentId.value == Tandem.homeId() }
+        } finally { Tandem.runs = null; ex.setTandemMode(false); ex.tandem.value.forEach { ex.removeTandem(it.id) }; ex.projects.value.forEach { ex.removeProject(it.id) } }
     }
 }

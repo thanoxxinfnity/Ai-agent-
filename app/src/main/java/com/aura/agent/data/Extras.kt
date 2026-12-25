@@ -65,7 +65,9 @@ data class ApprovalRule(val id: String, val pattern: String, val allow: Boolean)
 
 /** A topic workspace: chats grouped under a name, with instructions the AI follows in all of them and notes shared between them. */
 @Serializable
-data class ProjectInfo(val id: String, val name: String, val instructions: String = "", val createdAt: Long = 0)
+data class ProjectInfo(val id: String, val name: String, val instructions: String = "", val createdAt: Long = 0,
+    /** the drawing on its tile; empty for one picked by itself */
+    val art: String = "")
 
 /**
  * One member of an AI team: a name (by default its model's short name) and the model it runs on (empty = the lead's model).
@@ -510,6 +512,10 @@ class Extras(ctx: Context) {
     @Synchronized fun editTandem(id: String, f: (TandemItem) -> TandemItem) = saveTandem(_tandem.value.map { if (it.id == id) f(it) else it })
     @Synchronized fun removeTandem(id: String) = saveTandem(_tandem.value.filterNot { it.id == id })
     /** the AI may hand work over by itself */
+    /** Tandem itself, switched on by the user in Settings > Appearance; [tandemOn] only says whether other chats may hand work over too */
+    private val _tandemMode = MutableStateFlow(prefs.getBoolean("tandem_mode", false))
+    val tandemMode: StateFlow<Boolean> = _tandemMode.asStateFlow()
+    fun setTandemMode(on: Boolean) { _tandemMode.value = on; prefs.edit().putBoolean("tandem_mode", on).apply() }
     private val _tandemOn = MutableStateFlow(prefs.getBoolean("tandem_on", true))
     val tandemOn: StateFlow<Boolean> = _tandemOn.asStateFlow()
     fun setTandemOn(on: Boolean) { _tandemOn.value = on; prefs.edit().putBoolean("tandem_on", on).apply() }
@@ -549,6 +555,7 @@ class Extras(ctx: Context) {
         val p = ProjectInfo(Ids.id(), n, instructions.trim().take(4000), System.currentTimeMillis())
         _projects.value = (_projects.value + p).takeLast(40); saveProjects(); return p
     }
+    @Synchronized fun setProjectArt(id: String, art: String) { _projects.value = _projects.value.map { if (it.id == id) it.copy(art = art) else it }; saveProjects() }
     @Synchronized fun updateProject(id: String, name: String, instructions: String) {
         _projects.value = _projects.value.map { if (it.id == id) it.copy(name = name.trim().take(40).ifBlank { it.name }, instructions = instructions.trim().take(4000)) else it }; saveProjects()
     }

@@ -1285,10 +1285,12 @@ fun ApprovalRulesSection(vm: MainVM) {
 
 /** Create or edit a project: a name and the instructions the AI follows in every chat of it. */
 @Composable
-fun ProjectDialog(vm: MainVM, project: com.aura.agent.data.ProjectInfo, onDismiss: () -> Unit) {
+fun ProjectDialog(vm: MainVM, project: com.aura.agent.data.ProjectInfo, onMade: ((com.aura.agent.data.ProjectInfo) -> Unit)? = null, onDismiss: () -> Unit) {
     val isNew = project.id.isBlank()
     var name by remember(project.id) { mutableStateOf(project.name) }
     var brief by remember(project.id) { mutableStateOf(project.instructions) }
+    var art by remember(project.id) { mutableStateOf(if (isNew) "" else artNameOf(project)) }
+    val tandem = vm.extras.tandemMode.collectAsState().value
     var err by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = A.surface,
@@ -1296,6 +1298,9 @@ fun ProjectDialog(vm: MainVM, project: com.aura.agent.data.ProjectInfo, onDismis
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Field("Name", name, { name = it.take(40); err = "" }, placeholder = "Job search, Trip planning, App launch", tag = "project-name")
+                if (tandem) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((k, id) in PROJECT_ART) ArtTile(id, 52.dp, Modifier.border(if (art == k) 2.dp else 0.dp, if (art == k) A.accent else Color.Transparent, RoundedCornerShape(12.5.dp)).clickable { art = k }.testTag("project-art-$k"))
+                }
                 Field("Instructions for the AI (optional)", brief, { brief = it.take(4000) }, singleLine = false, minLines = 3, placeholder = "What this project is about and how the AI should work in it", tag = "project-brief")
                 Text("Chats in a project share these instructions and the notes the AI keeps (last session, decisions). Press and hold a project in the menu to edit it.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
                 if (err.isNotBlank()) Text(err, color = A.danger, fontSize = 13.sp)
@@ -1303,8 +1308,8 @@ fun ProjectDialog(vm: MainVM, project: com.aura.agent.data.ProjectInfo, onDismis
         },
         confirmButton = {
             TextButton({
-                if (isNew) { val p = vm.extras.addProject(name, brief); if (p == null) err = "Give it a name (2 letters or more)." else { vm.currentId.value?.let { vm.extras.setChatProject(it, p.id) } ?: run { vm.pendingProject.value = p.id }; onDismiss() } }
-                else { vm.extras.updateProject(project.id, name, brief); onDismiss() }
+                if (isNew) { val p = vm.extras.addProject(name, brief); if (p == null) err = "Give it a name (2 letters or more)." else if (onMade != null) { if (art.isNotBlank()) vm.extras.setProjectArt(p.id, art); onMade(p); onDismiss() } else { if (art.isNotBlank()) vm.extras.setProjectArt(p.id, art); vm.currentId.value?.let { vm.extras.setChatProject(it, p.id) } ?: run { vm.pendingProject.value = p.id }; onDismiss() } }
+                else { vm.extras.updateProject(project.id, name, brief); if (art.isNotBlank()) vm.extras.setProjectArt(project.id, art); onDismiss() }
             }, Modifier.testTag("project-save")) { Text("Save", color = A.accent) }
         },
         dismissButton = {

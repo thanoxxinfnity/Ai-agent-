@@ -59,6 +59,47 @@ internal fun CanvasHero(modifier: Modifier = Modifier) = Box(modifier.fillMaxWid
     Image(painterResource(R.drawable.art_canvas), null, Modifier.fillMaxSize())
 }
 
+/** a tile that comes in with a little bounce whenever [key] changes, and shakes its head once when it wants something */
+@Composable
+internal fun PopTile(key: String, wants: Boolean, content: @Composable () -> Unit) {
+    val pop = remember { Animatable(1f) }; val nod = remember { Animatable(0f) }
+    var last by remember { mutableStateOf(key) }
+    LaunchedEffect(key) { if (last != key) { last = key; pop.snapTo(0.55f); pop.animateTo(1f, spring(dampingRatio = 0.45f, stiffness = 380f)) } }
+    LaunchedEffect(key, wants) { if (wants) { for (a in listOf(-9f, 8f, -6f, 4f, 0f)) nod.animateTo(a, tween(110)) } else nod.snapTo(0f) }
+    Box(Modifier.graphicsLayer { scaleX = pop.value; scaleY = pop.value; rotationZ = nod.value }) { content() }
+}
+
+/** comes up into its place, each one a little after the one before */
+@Composable
+internal fun Rise(index: Int, content: @Composable () -> Unit) {
+    val at = remember { Animatable(0f) }
+    LaunchedEffect(Unit) { at.animateTo(1f, tween(420, delayMillis = 70 * index, easing = FastOutSlowInEasing)) }
+    Box(Modifier.graphicsLayer { alpha = at.value; translationY = (1f - at.value) * 22 * density }) { content() }
+}
+
+/** the bicycle rides along while work goes on */
+@Composable
+internal fun RideStrip(modifier: Modifier = Modifier) {
+    val turn = turning(900)
+    val ride = rememberInfiniteTransition(label = "ride").animateFloat(0.45f, 1.45f, infiniteRepeatable(tween(7000, easing = LinearEasing)), label = "way")   // starts, and rests with animations off, in the middle
+    BoxWithConstraints(modifier.fillMaxWidth().height(46.dp).clip(RoundedCornerShape(12.dp)).background(paper).testTag("tandem-ride")) {
+        val u = 0.31.dp; val way = constraints.maxWidth.toFloat()
+        Box(Modifier.align(Alignment.BottomStart).padding(bottom = 4.dp).fillMaxWidth().height(1.5.dp).background(Color(0xFF3B2F2A)))
+        // the bicycle takes the middle of its picture: from 62 to 240 of 320
+        Box(Modifier.requiredSize(u * 320, u * 150).align(Alignment.TopStart).offset(y = (-0.5).dp).graphicsLayer { translationX = -240 * u.toPx() + (ride.value % 1f) * (way + 178 * u.toPx()) }) {
+            for (x in listOf(108, 212)) Image(painterResource(R.drawable.art_wheel), null, Modifier.offset(u * (x - 28), u * (106 - 28)).size(u * 56).graphicsLayer { rotationZ = turn.value })
+            Image(painterResource(R.drawable.art_tandem_bike), null, Modifier.fillMaxSize())
+        }
+    }
+}
+
+/** the drawings a project can have */
+internal val PROJECT_ART: Map<String, Int> = linkedMapOf(
+    "rocket" to R.drawable.art_rocket, "book" to R.drawable.art_book, "bag" to R.drawable.art_bag, "shop" to R.drawable.art_shop,
+    "plant" to R.drawable.art_plant, "screen" to R.drawable.art_screen, "deck" to R.drawable.art_deck, "email" to R.drawable.art_email,
+)
+internal fun artNameOf(p: com.aura.agent.data.ProjectInfo): String = p.art.takeIf { it in PROJECT_ART } ?: PROJECT_ART.keys.elementAt(Math.floorMod(p.id.hashCode(), PROJECT_ART.size))
+
 @DrawableRes internal fun artOf(kind: String?): Int = when (kind) {
     "web" -> R.drawable.art_web; "options" -> R.drawable.art_options; "wireframe" -> R.drawable.art_wireframe; "prototype" -> R.drawable.art_prototype
     "deck" -> R.drawable.art_deck; "print" -> R.drawable.art_print; "email" -> R.drawable.art_email; "system" -> R.drawable.art_system; else -> R.drawable.art_screen

@@ -193,6 +193,8 @@ fun ChatHost(vm: MainVM) {
     var contextDialog by remember { mutableStateOf(false) }
     var branchNote by remember { mutableStateOf("") }
     val projects by vm.extras.projects.collectAsState()
+    val tandemMode by vm.extras.tandemMode.collectAsState()
+    val tandemHome = remember(currentId, tandemMode, projects) { if (com.aura.agent.agent.Tandem.isHome(vm.appRef, currentId)) com.aura.agent.agent.Tandem.homeOf(vm.appRef, currentId) else null }
     val chatProject by vm.extras.chatProject.collectAsState()
     var projectFilter by remember { mutableStateOf<String?>(null) }
     var projectDialog by remember { mutableStateOf<com.aura.agent.data.ProjectInfo?>(null) }
@@ -238,7 +240,8 @@ fun ChatHost(vm: MainVM) {
         drawerState = drawer,
         drawerContent = {
             DrawerContent(
-                chats = chats, selected = currentId,
+                // the Tandem chats are opened from Tandem, not from the list
+                chats = if (tandemMode) chats.filter { !com.aura.agent.agent.Tandem.isHome(vm.appRef, it.id) } else chats, selected = currentId,
                 onNew = { vm.openChat(null); scope.launch { drawer.close() } },
                 onOpen = { vm.openChat(it); scope.launch { drawer.close() } },
                 onRename = vm::rename, onDelete = vm::delete,
@@ -246,7 +249,8 @@ fun ChatHost(vm: MainVM) {
                 onSettings = { scope.launch { drawer.close() }; vm.go(Route.Settings) },
                 onPanels = { scope.launch { drawer.close() }; vm.go(Route.Panels) },
                 onCanvas = { scope.launch { drawer.close() }; vm.go(Route.Canvas) },
-                onTandem = { scope.launch { drawer.close() }; vm.go(Route.Tandem) }, tandemNeeds = vm.extras.tandem.collectAsState().value.count { it.status == com.aura.agent.agent.Tandem.NEEDS || it.status == com.aura.agent.agent.Tandem.READY },
+                onTandem = { scope.launch { drawer.close() }; if (vm.extras.tandemMode.value) vm.openTandem(projectFilter) else vm.go(Route.Tandem) },
+                showTandem = tandemMode || vm.extras.tandem.collectAsState().value.any { it.status != com.aura.agent.agent.Tandem.DONE }, tandemNeeds = vm.extras.tandem.collectAsState().value.count { it.status == com.aura.agent.agent.Tandem.NEEDS || it.status == com.aura.agent.agent.Tandem.READY },
                 projects = projects, chatProject = chatProject, filter = projectFilter,
                 onFilter = { projectFilter = it; vm.pendingProject.value = it },
                 onNewProject = { projectDialog = com.aura.agent.data.ProjectInfo("", "") },
@@ -309,6 +313,7 @@ fun ChatHost(vm: MainVM) {
                     }
                 }
             }
+            if (tandemHome != null) TandemHeader(vm, tandemHome)
             WeatherPill(vm, Modifier.align(Alignment.End).padding(end = 14.dp, bottom = 2.dp))
             val findOpen by vm.findOpen.collectAsState()
             if (findOpen) {
@@ -318,7 +323,8 @@ fun ChatHost(vm: MainVM) {
                     onClose = { vm.closeFind() })
             }
             Box(Modifier.weight(1f).fillMaxWidth()) {
-                if (messages.isEmpty()) {
+                if (messages.isEmpty() && tandemHome != null) TandemWelcome(vm, tandemHome, hasModel) { input = it }
+                else if (messages.isEmpty()) {
                     EmptyState(hasModel = hasModel, onSuggest = { input = it }, onSetup = { vm.go(Route.Settings) }, panels = vm.extras.panels.collectAsState().value, onPanel = { vm.go(Route.PanelView(it)) }, waiting = vm.extras.scheduled.collectAsState().value.size)
                 } else {
                     // the chat's text size (Settings > Answers): every message grows or shrinks with it
@@ -1671,7 +1677,7 @@ private fun RepoRow(title: String, sub: String, selected: Boolean, lock: Boolean
 @Composable
 private fun DrawerContent(
     chats: List<ChatEntity>, selected: String?, onNew: () -> Unit, onOpen: (String) -> Unit,
-    onRename: (String, String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onPanels: () -> Unit = {}, onTandem: () -> Unit = {}, onCanvas: () -> Unit = {}, tandemNeeds: Int = 0,
+    onRename: (String, String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onPanels: () -> Unit = {}, onTandem: () -> Unit = {}, onCanvas: () -> Unit = {}, tandemNeeds: Int = 0, showTandem: Boolean = false,
     projects: List<com.aura.agent.data.ProjectInfo> = emptyList(), chatProject: Map<String, String> = emptyMap(), filter: String? = null,
     onFilter: (String?) -> Unit = {}, onNewProject: () -> Unit = {}, onEditProject: (com.aura.agent.data.ProjectInfo) -> Unit = {},
     pinned: Set<String> = emptySet(), onPin: (String, Boolean) -> Unit = { _, _ -> }, showWallpaper: Boolean = false,
@@ -1751,7 +1757,7 @@ private fun DrawerContent(
                     }
                 }
             }
-            Row(
+            if (showTandem) Row(
                 Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onTandem).padding(horizontal = 12.dp, vertical = 13.dp).testTag("drawer-tandem"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {

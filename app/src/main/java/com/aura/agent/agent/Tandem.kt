@@ -70,22 +70,57 @@ object Tandem {
 
     fun itemOf(app: App, chatId: String): TandemItem? = app.extras.tandem.value.firstOrNull { it.chatId == chatId }
 
-    fun on(app: App) = app.extras.tandemOn.value
+    fun on(app: App) = app.extras.tandemMode.value && app.extras.tandemOn.value
+
+    // ------------------------------------------------------------ the one chat where everything happens, and one like it per project
+
+    private const val HOME = "tandem-home"
+    fun homeId(projectId: String? = null) = if (projectId.isNullOrBlank()) HOME else "$HOME-$projectId"
+    /** the project of a home chat, "" for the main one, null for any other chat */
+    fun homeOf(app: App, chatId: String?): String? = when {
+        chatId == HOME -> ""
+        chatId != null && chatId.startsWith("$HOME-") -> chatId.removePrefix("$HOME-").takeIf { id -> app.extras.projects.value.any { it.id == id } }
+        else -> null
+    }
+    fun isHome(app: App, chatId: String?) = app.extras.tandemMode.value && homeOf(app, chatId) != null
+
+    /** the home chat of a project (or the main one), made when it is not there yet */
+    suspend fun home(app: App, projectId: String? = null): String {
+        val project = projectId?.let { id -> app.extras.projects.value.firstOrNull { it.id == id } }
+        val id = homeId(project?.id); val dao = app.db.dao()
+        val name = project?.name ?: "Tandem"
+        val there = dao.chat(id)
+        if (there == null) dao.upsertChat(ChatEntity(id, name, Ids.now(), Ids.now(), titled = true)) else if (there.title != name) dao.setTitle(id, name, true)
+        if (project != null) app.extras.setChatProject(id, project.id)
+        return id
+    }
+
+    /** what belongs to a home chat: its project's work, or in the main one the work of no project */
+    fun itemsOf(app: App, home: String): List<TandemItem> = app.extras.tandem.value.filter { (app.extras.projectOf(it.chatId)?.id ?: "") == home }
+
+    /** switching Tandem off also ends the daily brief; work that is under way goes on */
+    suspend fun setMode(app: App, on: Boolean) { app.extras.setTandemMode(on); if (!on) setBrief(app, null) }
+
+    private const val HOME_PROMPT = "This chat is the user's home for all their work with you: they bring everything here, big and small, and come back to it for days.\n" +
+        "- They see the card of every item right in this chat, with its state, its question and the buttons to answer. Do not repeat what a card says.\n" +
+        "- Split a message with several jobs into items yourself and name them in one sentence.\n" +
+        "- What they tell you here about how they like things done holds for later items too: put it into the briefs."
 
     /** the block for this chat's instructions, or "" */
     fun prompt(app: App, chatId: String): String {
         if (chatId == BRIEF) return BRIEF_PROMPT
         if (itemOf(app, chatId) != null) return ITEM_PROMPT
-        if (!on(app)) return ""
-        val open = app.extras.tandem.value.filter { it.status != DONE }
-        return MAIN_PROMPT + "\nOpen items:\n" + listing(open).ifBlank { "(none)" }
+        val home = if (isHome(app, chatId)) homeOf(app, chatId) else null
+        if (home == null && !on(app)) return ""
+        val open = (if (home != null) itemsOf(app, home) else app.extras.tandem.value).filter { it.status != DONE }
+        return MAIN_PROMPT + (if (home != null) "\n" + HOME_PROMPT else "") + "\nOpen items:\n" + listing(open).ifBlank { "(none)" }
     }
 
     /** the one Tandem tool a chat has: hand_off in a normal chat, report_back in a chat that carries an item; "" for none */
     fun toolFor(app: App, chatId: String): String = when {
         chatId == BRIEF -> ""
         itemOf(app, chatId) != null -> REPORT
-        on(app) -> HAND
+        isHome(app, chatId) || on(app) -> HAND
         else -> ""
     }
 
