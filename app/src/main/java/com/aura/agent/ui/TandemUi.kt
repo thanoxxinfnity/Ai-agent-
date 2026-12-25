@@ -145,7 +145,9 @@ fun TandemScreen(vm: MainVM) {
 private fun ItemCard(vm: MainVM, app: App, t: TandemItem, onRemove: () -> Unit) {
     var answer by rememberSaveable(t.id, t.status) { mutableStateOf("") }
     var menu by remember { mutableStateOf(false) }
-    fun send(s: String) { answer = ""; app.background { Tandem.tell(app, t, s) } }
+    // one tap is one answer: a second one before the card has changed would do the work twice
+    var sent by remember(t.id, t.updatedAt) { mutableStateOf(false) }
+    fun send(s: String) { if (sent) return; sent = true; answer = ""; app.background { Tandem.tell(app, t, s) } }
     Column(
         Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(16.dp)).background(A.surface).border(1.dp, if (t.status == Tandem.NEEDS) A.accent.copy(alpha = 0.55f) else A.border, RoundedCornerShape(16.dp))
             .clickable { vm.openChat(t.chatId) }.padding(start = 12.dp, end = 6.dp, top = 12.dp, bottom = 14.dp).animateContentSize().testTag("tandem-item"),
@@ -175,8 +177,24 @@ private fun ItemCard(vm: MainVM, app: App, t: TandemItem, onRemove: () -> Unit) 
                 if (t.options.isNotEmpty()) FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (o in t.options) Text(o, color = A.accent, fontSize = 13.5.sp, modifier = Modifier.clip(CircleShape).border(1.dp, A.accent.copy(alpha = 0.6f), CircleShape).clickable { send(o) }.padding(horizontal = 14.dp, vertical = 9.dp).testTag("tandem-option"))
                 }
+                if (t.changes.isNotEmpty()) {
+                    Column(Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, A.border, RoundedCornerShape(12.dp))) {
+                        t.changes.forEachIndexed { i, c ->
+                            if (i > 0) HorizontalDivider(color = A.border)
+                            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 10.dp).testTag("tandem-change")) {
+                                Text(c.what, color = A.text, fontSize = 13.5.sp, fontWeight = FontWeight.Medium, lineHeight = 18.sp)
+                                if (c.before.isNotBlank()) ChangeLine(if (c.after.isBlank()) "Remove" else "Now", c.before, A.dim)
+                                if (c.after.isNotBlank()) ChangeLine("New", c.after, A.text)
+                            }
+                        }
+                    }
+                    Row(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        PillButton("Approve", { send(Tandem.verdict(t.changes, true)) }, icon = R.drawable.ic_check, modifier = Modifier.testTag("tandem-approve"))
+                        PillButton("Reject", { send(Tandem.verdict(t.changes, false)) }, primary = false, modifier = Modifier.testTag("tandem-reject"))
+                    }
+                }
                 Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Field("", answer, { answer = it }, Modifier.weight(1f), placeholder = "Your answer", tag = "tandem-answer")
+                    Field("", answer, { answer = it }, Modifier.weight(1f), placeholder = if (t.changes.isEmpty()) "Your answer" else "Or say what to change", tag = "tandem-answer")
                     IconBtn(R.drawable.ic_send, { if (answer.isNotBlank()) send(answer.trim()) }, tint = if (answer.isBlank()) A.dim else A.accent, modifier = Modifier.testTag("tandem-send"))
                 }
             }
@@ -186,6 +204,12 @@ private fun ItemCard(vm: MainVM, app: App, t: TandemItem, onRemove: () -> Unit) 
             }
         }
     }
+}
+
+@Composable
+private fun ChangeLine(name: String, value: String, color: Color) = Row(Modifier.padding(top = 5.dp)) {
+    Text(name, color = A.dim, fontSize = 12.sp, lineHeight = 19.sp, modifier = Modifier.width(58.dp))
+    Text(value, color = color, fontSize = 13.5.sp, lineHeight = 19.sp, modifier = Modifier.weight(1f))
 }
 
 /** In a chat that carries handed-over work: what it is and the way back. In any other chat: work from here that wants the user. */

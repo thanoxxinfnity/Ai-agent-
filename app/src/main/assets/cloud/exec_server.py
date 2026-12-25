@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "39"
+VERSION = "40"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -4130,7 +4130,13 @@ TANDEM_TOOLS = {
     "report_back": _fn("report_back", "Tell the user how this handed-over work stands: ready with the result, or needs_you with one question. Call it once, at the end of the turn.",
         {"state": {"type": "string", "enum": ["ready", "needs_you"]}, "summary": {"type": "string", "description": "The result in under 50 words, the answer first"},
          "question": {"type": "string", "description": "needs_you: the one question"},
-         "options": {"type": "array", "items": {"type": "string"}, "description": "needs_you: up to 4 short answers to tap"}}, ["state", "summary"]),
+         "options": {"type": "array", "items": {"type": "string"}, "description": "needs_you: up to 4 short answers to tap"},
+         "changes": {"type": "array", "description": "needs_you, before anything that needs the user's yes: every single thing you would do, at most 8. "
+                     "The card shows them with Approve and Reject, so leave options empty",
+                     "items": {"type": "object", "properties": {"what": {"type": "string", "description": "What changes, and where"},
+                                                                "before": {"type": "string", "description": "The value now; empty for something new"},
+                                                                "after": {"type": "string", "description": "The exact new value or text; empty when it goes away"}},
+                               "required": ["what"]}}}, ["state", "summary"]),
 }
 
 
@@ -4147,13 +4153,26 @@ def _tandem_tool(task, name, a):
         return "Handed over. Tell the user in one short sentence and do not do this work here.", False
     if a.get("state") not in ("ready", "needs_you"):
         return "ERROR: state must be ready or needs_you", True
-    if a.get("state") == "needs_you" and not str(a.get("question") or "").strip():
+    changes = []
+    if a.get("state") == "needs_you" and isinstance(a.get("changes"), list):
+        for c in a["changes"]:
+            c = {k: str(c.get(k) or "").strip() for k in ("what", "before", "after")} if isinstance(c, dict) else {}
+            if not any(c.values()):
+                continue
+            if not c["what"] or not (c["before"] or c["after"]):
+                return "ERROR: every change needs what, and before or after", True
+            if max(len(v) for v in c.values()) > 700:
+                return "ERROR: a text in changes is longer than 700 characters, too long to approve on a card. Put it in this chat and ask with question instead", True
+            changes.append(c)
+        if len(changes) > 8:
+            return "ERROR: at most 8 changes at once. Ask about these first and the rest after", True
+    if a.get("state") == "needs_you" and not changes and not str(a.get("question") or "").strip():
         return "ERROR: question required: the one thing only the user can answer", True
-    if not str(a.get("summary") or a.get("question") or "").strip():
+    if not changes and not str(a.get("summary") or a.get("question") or "").strip():
         return "ERROR: summary required", True
     opts = a.get("options") if isinstance(a.get("options"), list) else []
     task["tandem_out"] = {"state": a["state"], "summary": str(a.get("summary") or "")[:4000], "question": str(a.get("question") or "")[:1000],
-                          "options": [str(o)[:60] for o in opts if str(o).strip()][:4]}
+                          "options": [str(o)[:60] for o in opts if str(o).strip()][:4], "changes": changes}
     return "The user sees it on the card. End your turn now, without repeating it.", False
 
 

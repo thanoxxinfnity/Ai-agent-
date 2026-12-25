@@ -12,6 +12,8 @@ SCRIPTS = {
     "hand": [("hand_off", {"title": "x", "brief": ""}), ("hand_off", {"title": "Find a flight", "brief": "Delhi to Goa in March, cheapest"})],
     "report": [("report_back", {"state": "needs_you", "summary": "Two found"}),
                ("report_back", {"state": "needs_you", "summary": "Two found", "question": "Morning or evening?", "options": ["Morning", "Evening"]})],
+    "change": [("report_back", {"state": "needs_you", "summary": "x", "changes": [{"what": "Price", "after": "a" * 701}]}),
+               ("report_back", {"state": "needs_you", "summary": "x", "changes": [{"what": "Price", "before": "40", "after": "45"}]})],
     "none": [],
 }
 SCRIPT = []
@@ -49,7 +51,7 @@ try:
     for _ in range(50):
         try: call("GET", "/health"); break
         except Exception: time.sleep(0.2)
-    for mode, tandem in (("hand", "hand_off"), ("report", "report_back"), ("none", "")):
+    for mode, tandem in (("hand", "hand_off"), ("report", "report_back"), ("change", "report_back"), ("none", "")):
         SCRIPT[:] = SCRIPTS[mode]
         tid = call("POST", "/agent/start", {"spec": {"url": "http://127.0.0.1:%d/v1/chat/completions" % PORT, "model": "m", "headers": {}},
             "system": "s", "messages": [{"role": "user", "content": "go"}], "chat": mode, "tandem": tandem})["task"]

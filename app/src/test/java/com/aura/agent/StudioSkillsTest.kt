@@ -61,6 +61,11 @@ class StudioSkillsTest {
         val ecc = StudioSkills.GENERAL.filter { "github.com/affaan-m/ECC" in it.instructions }
         assertEquals(12, ecc.size); assertTrue(ecc.all { it.instructions.startsWith("# ") && "MIT License" in it.instructions })
         ecc.forEach { s -> Regex("[Ss]kill:? `?([a-z]+-[a-z-]+)").findAll(s.instructions).forEach { assertTrue(s.name + " points to " + it.groupValues[1], it.groupValues[1] in names) } }
+        val mad = StudioSkills.GENERAL.filter { "github.com/zernio-dev/madison" in it.instructions }
+        assertEquals(7, mad.size); assertTrue(mad.all { it.instructions.startsWith("# ") && "Apache License 2.0; changed for Aura" in it.instructions })
+        val lic = app.assets.open("licenses-madison.txt").bufferedReader().readText()
+        assertTrue(mad.all { it.name in lic } && "Version 2.0, January 2004" in lic && "ZERNIO SOFTWARE SL" in lic)
+        mad.forEach { s -> Regex("skill ([a-z]+(?:-[a-z]+)*)").findAll(s.instructions).forEach { assertTrue(s.name + " points to " + it.groupValues[1], it.groupValues[1] in names) } }
         assertEquals("no two skills share a name", app.store.allSkills().size, app.store.allSkills().map { it.name }.distinct().size)
     }
 

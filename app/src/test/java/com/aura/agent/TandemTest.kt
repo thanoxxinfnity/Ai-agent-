@@ -110,6 +110,17 @@ class TandemTest {
             assertTrue(Tandem.run(app, chat, "report_back", args("""{"state":"ready","summary":"x"}""")).startsWith("ERROR"))
             assertTrue(Tandem.run(app, one.chatId, "report_back", args("""{"state":"needs_you","summary":"x"}""")).startsWith("ERROR: question"))
             app.extras.setTandemOn(false); assertTrue(Tandem.run(app, chat, "hand_off", args("""{"title":"x","brief":"more work"}""")).startsWith("ERROR")); assertEquals("", Tandem.prompt(app, chat))
+            // what needs a yes: the card gets the exact lines; half a line, too many or one too long to read are refused
+            Tandem.began(app, one.chatId)
+            assertTrue(Tandem.run(app, one.chatId, "report_back", args("""{"state":"needs_you","summary":"x","changes":[{"what":"Price"}]}""")).startsWith("ERROR: every change"))
+            assertTrue(Tandem.run(app, one.chatId, "report_back", args("""{"state":"needs_you","summary":"x","changes":[{"what":"Text","after":"${"a".repeat(701)}"}]}""")).startsWith("ERROR: a text"))
+            assertTrue(Tandem.run(app, one.chatId, "report_back", args("""{"state":"needs_you","summary":"x","changes":[${List(9) { """{"what":"a","after":"b"}""" }.joinToString(",")}]}""")).startsWith("ERROR: at most"))
+            assertFalse(Tandem.run(app, one.chatId, "report_back", args("""{"state":"needs_you","summary":"x","options":["Yes"],"changes":[{"what":"Price of tea","before":"40","after":"45"},{"what":"Old offer","before":"10% off"}]}""")).startsWith("ERROR"))
+            val asks = app.extras.tandem.value.first { it.id == one.id }
+            assertEquals(Triple(Tandem.NEEDS, "May I do this?", 2), Triple(asks.status, asks.question, asks.changes.size)); assertTrue(asks.options.isEmpty())
+            assertEquals("Approved. Do exactly this and nothing more:\n- Price of tea: 40 -> 45\n- Old offer: remove: 10% off", Tandem.verdict(asks.changes, true))
+            Tandem.began(app, one.chatId); assertTrue(app.extras.tandem.value.first { it.id == one.id }.changes.isEmpty())
+            Tandem.run(app, one.chatId, "report_back", args("""{"state":"ready","summary":"All good"}"""))
             assertTrue("work already handed over still reports", Tandem.toolFor(app, one.chatId) == "report_back")
         }
         assertEquals("Find the cheapest flight from Delhi to Goa in the...", Tandem.titleOf("Find the cheapest flight from Delhi to Goa in the first week of March\nand tell me"))
@@ -191,6 +202,8 @@ class TandemTest {
             assertEquals(listOf(true, false), res("hand").map { it["err"]!!.jsonPrimitive.boolean })
             assertEquals("Find a flight", res("hand")[1]["tandem"]!!.jsonObject["title"]!!.jsonPrimitive.content); assertEquals(JsonNull, res("hand")[0]["tandem"])
             assertEquals(listOf(true, false), res("report").map { it["err"]!!.jsonPrimitive.boolean })
+            assertEquals("45", res("change")[1]["tandem"]!!.jsonObject["changes"]!!.jsonArray.single().jsonObject["after"]!!.jsonPrimitive.content)
+            assertEquals(listOf(true, false), res("change").map { it["err"]!!.jsonPrimitive.boolean })
             assertEquals("Morning or evening?", res("report")[1]["tandem"]!!.jsonObject["question"]!!.jsonPrimitive.content)
         } finally { dir.deleteRecursively() }
     }
@@ -230,6 +243,14 @@ class TandemUiTest : UiBase() {
             assertTrue(text("Which colour?")); tap("tandem-option", 1)
             until { started.size == 2 }
             assertEquals("Black", runBlocking { vm.appRef.db.dao().messagesOnce(t.chatId) }.last().content); assertEquals(Tandem.WORKING, ex.tandem.value.single().status)
+            // a change is shown whole, before and after, and nothing goes on without a tap
+            val ch = listOf(com.aura.agent.data.TandemChange("Price on the page", "40", "45"))
+            for ((n, tag) in listOf("tandem-approve", "tandem-reject").withIndex()) {
+                ex.editTandem(t.id) { it.copy(status = Tandem.NEEDS, question = "May I do this?", options = emptyList(), changes = ch) }
+                assertTrue(text("Price on the page") && text("40") && text("45")); assertEquals(2 + n, started.size); tap(tag)
+                until { started.size == 3 + n }
+                assertEquals(Tandem.verdict(ch, n == 0), runBlocking { vm.appRef.db.dao().messagesOnce(t.chatId) }.last().content); assertTrue(ex.tandem.value.single().changes.isEmpty())
+            }
             ex.editTandem(t.id) { it.copy(status = Tandem.READY, note = "The black one with two pockets.") }
             assertTrue(text("The black one with two pockets.")); tap("tandem-done"); assertEquals(Tandem.DONE, ex.tandem.value.single().status)
             tap("tandem-menu"); tap("tandem-remove"); tap("tandem-remove-confirm"); until { ex.tandem.value.isEmpty() }

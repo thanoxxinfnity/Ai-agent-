@@ -42,6 +42,14 @@ object StudioSkills {
         Meta("html-email", "Designed emails that hold up in real mail programs: tables, inline styles, dark mode, a plain text version, checked before sending.", needsStudio = false),
         Meta("print-document", "Flyers, posters, menus, certificates, letters and resumes for paper or PDF, with right sizes, margins and picture quality.", needsStudio = false),
         Meta("writing-voice", "Write mails, messages and posts the way the user writes: learn their style from their own texts, then draft, cut and get a yes.", needsStudio = false),
+        // adapted from Madison (Apache-2.0, see assets/licenses-madison.txt), rewritten for what Aura can do without an ad account
+        Meta("business-profile", "Learn the user's business once (what they sell, to whom, prices, proof, voice, competitors) and remember it, so every later text and plan fits it. Load it when they want their business known, or before marketing work when nothing is saved.", needsStudio = false),
+        Meta("ad-copy", "Headlines, hooks, taglines and full ad texts for Google, Facebook, Instagram or a poster: many lines by named techniques, true claims only, counted to each platform's limits.", needsStudio = false),
+        Meta("ad-creative-brief", "Plan an ad picture, carousel or video: one idea, the exact words on it, sizes, layout and a shot list, then make it when a tool for it is there.", needsStudio = false),
+        Meta("keyword-research", "Find what buyers type into search: seeds, intent, groups with a page for each, and the words to exclude. Never invents search volumes.", needsStudio = false),
+        Meta("competitor-research", "Look at a competitor with dated sources: what they promise, what they charge, which ads can be seen, and where the user can win.", needsStudio = false),
+        Meta("landing-page-check", "Judge a page against the ad or post that sends people to it: same promise, price, one clear next step, trust, phone view, then the few fixes that matter most.", needsStudio = false),
+        Meta("ab-test", "Plan a fair test of one change, with sample size and an end date fixed before it starts, or read the result of one honestly.", needsStudio = false),
         Meta("teach-me", "Teach a subject in small rounds with examples, practice and hints, from where the user stands now.", needsStudio = false),
         Meta("pixel-games-web", "Make a 2.5D pixel-art browser game in one HTML file with the ply2d library: voxel characters made in code, top-down camera, effects, phone touch controls, sound, and a browser test.", needsStudio = false),
     )

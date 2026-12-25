@@ -31,7 +31,13 @@ data class ImageEndpoint(val id: String, val name: String, val baseUrl: String, 
 data class TandemItem(
     val id: String, val title: String, val chatId: String, val fromChat: String = "", val status: String, val note: String = "", val question: String = "",
     val options: List<String> = emptyList(), val createdAt: Long = 0, val updatedAt: Long = 0, val key: String = "",
+    /** what the AI wants to do and may only do after the user approved it, line by line */
+    val changes: List<TandemChange> = emptyList(),
 )
+
+/** One thing that would change: [before] is empty for something new, [after] is empty for something that goes away. */
+@Serializable
+data class TandemChange(val what: String, val before: String = "", val after: String = "")
 
 /** A moment the agent asked to be woken up at, to look at a chat again without the user typing "continue". */
 @Serializable

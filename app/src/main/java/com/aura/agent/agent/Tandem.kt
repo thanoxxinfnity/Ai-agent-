@@ -5,6 +5,7 @@ import com.aura.agent.data.ChatEntity
 import com.aura.agent.data.Ids
 import com.aura.agent.data.MessageEntity
 import com.aura.agent.data.ScheduledCheck
+import com.aura.agent.data.TandemChange
 import com.aura.agent.data.TandemItem
 import com.aura.agent.net.ToolDef
 import kotlinx.coroutines.CancellationException
@@ -28,6 +29,8 @@ object Tandem {
     const val MAX_WORKING = 3
     const val MAX_OPEN = 20
     const val BRIEF = "tandem-brief"
+    /** the card shows every change whole, so what is approved is what was read */
+    const val MAX_CHANGES = 8; const val MAX_CHANGE_TEXT = 700
 
     const val WAITING = "waiting"; const val WORKING = "working"; const val NEEDS = "needs"; const val READY = "ready"; const val DONE = "done"
 
@@ -47,7 +50,7 @@ object Tandem {
     private const val ITEM_PROMPT = "TANDEM: the user handed this work over. They are not watching this chat; they see one card with its state, and your report on it.\n" +
         "- Take it all the way to the end. Look things up instead of asking; make the small choices yourself and mention them.\n" +
         "- Check before you say it: what you found earlier may have changed, and work is done only when you saw that it is.\n" +
-        "- $RULES Get everything ready up to that point, then ask.\n" +
+        "- $RULES Get everything ready up to that point, then ask: list what you would do in changes, each with the value before and after (for a message: who gets it, and its full text). The user approves or rejects exactly that list on the card, and this is their yes for those lines only. After it, look first whether the values before are still the same; if not, ask again.\n" +
         "- Finish every turn with one call to $REPORT. state ready: the result is there; the summary leads with the answer or the pick, then what could change their mind, in under 50 words, in the user's language. " +
         "state needs_you: you cannot go on without them; ask one clear question, with up to 4 short answers as options when short answers fit. Details and files stay in this chat, where they can open them.\n" +
         "- When you must wait for something slow, use schedule_check and do not report yet."
@@ -107,6 +110,18 @@ object Tandem {
                 putJsonObject("summary") { put("type", "string"); put("description", "The result in under 50 words, the answer first") }
                 putJsonObject("question") { put("type", "string"); put("description", "needs_you: the one question") }
                 putJsonObject("options") { put("type", "array"); putJsonObject("items") { put("type", "string") }; put("description", "needs_you: up to 4 short answers to tap") }
+                putJsonObject("changes") {
+                    put("type", "array"); put("description", "needs_you, before anything that needs the user's yes: every single thing you would do, at most $MAX_CHANGES. The card shows them with Approve and Reject, so leave options empty")
+                    putJsonObject("items") {
+                        put("type", "object")
+                        putJsonObject("properties") {
+                            putJsonObject("what") { put("type", "string"); put("description", "What changes, and where") }
+                            putJsonObject("before") { put("type", "string"); put("description", "The value now; empty for something new") }
+                            putJsonObject("after") { put("type", "string"); put("description", "The exact new value or text; empty when it goes away") }
+                        }
+                        putJsonArray("required") { add("what") }
+                    }
+                }
             }
             putJsonArray("required") { add("state"); add("summary") }
         },
@@ -152,15 +167,25 @@ object Tandem {
     private fun report(app: App, chatId: String, a: JsonObject): String {
         val t = itemOf(app, chatId) ?: return "ERROR: this chat carries no handed-over work."
         val state = a.s("state").lowercase()
-        val summary = a.s("summary"); val question = a.s("question")
+        val changes = if (state != "needs_you") emptyList() else (a["changes"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
+            .map { TandemChange(it.s("what"), it.s("before"), it.s("after")) }.filter { it.what.isNotBlank() || it.before.isNotBlank() || it.after.isNotBlank() }
+        if (changes.size > MAX_CHANGES) return "ERROR: at most $MAX_CHANGES changes at once. Ask about these first and the rest after."
+        if (changes.any { it.what.isBlank() || (it.before.isBlank() && it.after.isBlank()) }) return "ERROR: every change needs what, and before or after."
+        if (changes.any { maxOf(it.what.length, it.before.length, it.after.length) > MAX_CHANGE_TEXT }) return "ERROR: a text in changes is longer than $MAX_CHANGE_TEXT characters, too long to approve on a card. Put it in this chat and ask with question instead."
+        val summary = a.s("summary"); val question = a.s("question").ifBlank { if (changes.isEmpty()) "" else "May I do this?" }
         if (state !in setOf("ready", "needs_you")) return "ERROR: state must be ready or needs_you."
         if (state == "needs_you" && question.isBlank()) return "ERROR: question required: the one thing only the user can answer."
         if (summary.isBlank() && question.isBlank()) return "ERROR: summary required."
         val options = (a["options"] as? JsonArray).orEmpty().mapNotNull { (it as? JsonPrimitive)?.contentOrNull?.trim()?.take(60)?.takeIf { o -> o.isNotBlank() } }.distinct().take(4)
         val needs = state == "needs_you"
-        app.extras.editTandem(t.id) { it.copy(status = if (needs) NEEDS else READY, note = summary.take(1200), question = if (needs) question.take(400) else "", options = if (needs) options else emptyList(), updatedAt = Ids.now()) }
+        app.extras.editTandem(t.id) { it.copy(status = if (needs) NEEDS else READY, note = summary.take(1200), question = if (needs) question.take(400) else "", options = if (needs && changes.isEmpty()) options else emptyList(), changes = changes, updatedAt = Ids.now()) }
         return "The user sees it on the card. End your turn now, without repeating it."
     }
+
+    /** what goes into the chat when the user taps Approve or Reject: the list itself, so the yes covers these lines and nothing else */
+    fun verdict(changes: List<TandemChange>, yes: Boolean): String = (if (yes) "Approved. Do exactly this and nothing more:" else "Rejected. Do not do any of this:") + "\n" +
+        changes.joinToString("\n") { c -> "- ${c.what}: " + when { c.before.isBlank() -> "new: ${c.after}"; c.after.isBlank() -> "remove: ${c.before}"; else -> "${c.before} -> ${c.after}" } } +
+        if (yes) "" else "\nTell me in one line what you suggest instead, or finish without it."
 
     // ------------------------------------------------------------ carrying the work
 
@@ -239,7 +264,7 @@ object Tandem {
     /** a run started in this chat (also when the user writes in it themselves) */
     fun began(app: App, chatId: String) {
         val t = itemOf(app, chatId) ?: return
-        if (t.status != WORKING) app.extras.editTandem(t.id) { it.copy(status = WORKING, question = "", options = emptyList(), updatedAt = Ids.now()) }
+        if (t.status != WORKING) app.extras.editTandem(t.id) { it.copy(status = WORKING, question = "", options = emptyList(), changes = emptyList(), updatedAt = Ids.now()) }
     }
 
     /** a run ended. Without a report, the end itself says how it stands: an error, a question, or the last answer. */
