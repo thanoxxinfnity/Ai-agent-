@@ -336,13 +336,25 @@ object McpFeatured {
         e("featured/exa", "Exa Search", "Web search and page content for AI agents.", "https://mcp.exa.ai/mcp", "Search", "https://exa.ai"),
         e("featured/huggingface", "Hugging Face", "Search models, datasets, Spaces and papers on the Hub. Works without a token; add one for private items.", "https://huggingface.co/mcp", "Data", "https://huggingface.co"),
         e("featured/github", "GitHub", "Repositories, issues, pull requests and code search with your own token.", "https://api.githubcopilot.com/mcp/", "Developer", "https://github.com", token("Authorization", "Bearer YOUR_GITHUB_TOKEN")),
-        e("featured/stripe", "Stripe", "Customers, payments and products with a restricted Stripe key.", "https://mcp.stripe.com", "Data", "https://stripe.com", token("Authorization", "Bearer YOUR_RESTRICTED_KEY")),
         e("featured/linear", "Linear", "Issues and projects with a Linear API key.", "https://mcp.linear.app/mcp", "Developer", "https://linear.app", token("Authorization", "Bearer YOUR_LINEAR_API_KEY")),
     )
     fun matching(query: String, category: String): List<RegistryEntry> = all.filter { f ->
         (category == "All" || f.category == category) &&
             (query.isBlank() || query.trim().lowercase().split(Regex("\\s+")).all { w -> w in f.title.lowercase() || w in f.description.lowercase() || w in f.category.lowercase() })
     }
+}
+
+/**
+ * Payment services are not offered as MCP servers and cannot be connected: a leaked key or a wrong step there costs real money. This looks
+ * at the server's address and its own name, not at every description that mentions a price.
+ */
+object McpPay {
+    const val MSG = "Payment services cannot be connected in Aura, to keep your money safe."
+    private val names = "stripe|paypal|razorpay|square(?:up)?|adyen|braintree|plaid|paddle|payu|paytm|phonepe|cashfree|mollie|klarna|payoneer|wise|venmo|revolut|gocardless|checkoutcom|lemonsqueezy|flutterwave|paystack|mercadopago|xendit|worldpay|instamojo|coinbase|binance|x402|alipay"
+    private val word = Regex("(?:^|[^a-z0-9])(?:$names|payments?|wallets?|checkout|billing|invoic(?:e|es|ing))(?:$|[^a-z0-9])")
+    private val about = Regex("(?:accept|process|collect|make|send|manage|create)\\w*\\s+(?:\\w+\\s+){0,2}(?:payments?|payouts?|refunds?|money)|payment (?:gateway|processing|links?|provider)|(?:crypto|bitcoin|usdc) (?:wallet|payments?|transfers?)")
+    fun blocked(name: String, url: String, description: String = ""): Boolean =
+        word.containsMatchIn(name.lowercase().substringBefore(" (")) || word.containsMatchIn(url.lowercase().substringAfter("://").substringBefore('?')) || about.containsMatchIn(description.lowercase())
 }
 
 object McpRegistry {
@@ -391,6 +403,6 @@ object McpRegistry {
                 icon = ((s["icons"] as? JsonArray)?.firstOrNull() as? JsonObject)?.get("src").let { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(),
             )
         }
-        return out.distinctBy { it.name }
+        return out.distinctBy { it.name }.filterNot { McpPay.blocked(it.name, it.url, it.description) }
     }
 }

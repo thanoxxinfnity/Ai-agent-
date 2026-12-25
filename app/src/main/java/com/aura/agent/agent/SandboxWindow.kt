@@ -98,6 +98,7 @@ class SandboxWindow(private val app: App) {
         // a YouTube link in the message is read on the phone first, so the sandbox model gets the video with the message
         runCatching { LinkReader.readNow(app, chatId) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }
         closeBrowser(chatId)   // the finished browser card belongs to the task before
+        Tandem.began(app, chatId)
         val row = MessageEntity(Ids.id(), chatId, "switch", SENDING, Ids.now() + 1, toolName = WINDOW, toolArgs = "0")
         dao.upsertMessage(row)
         nameChat(chatId)
@@ -174,7 +175,10 @@ class SandboxWindow(private val app: App) {
             if (CoreCode.guarded(mode)) put("corecode", true)
             if (mode == ThinkMode.KILLER) put("killer", true)
             val tasks = app.tasks.of(chatId)
-            put("system", app.runner.windowPrompt(github = ghToken.isNotBlank(), team = team, tasks = com.aura.agent.data.TaskList.promptBlock(tasks)))
+            val tandem = Tandem.toolFor(app, chatId)
+            put("system", app.runner.windowPrompt(github = ghToken.isNotBlank(), team = team, tandem = tandem,
+                tasks = listOf(Tandem.prompt(app, chatId), Canvas.prompt(app, chatId), com.aura.agent.data.TaskList.promptBlock(tasks)).filter { it.isNotBlank() }.joinToString("\n\n")))
+            if (tandem.isNotBlank()) put("tandem", tandem)
             // the chat's task list: the sandbox keeps its own copy while it works and sends back each task it changes
             put("tasks", com.aura.agent.data.AppJson.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(com.aura.agent.data.ChatTask.serializer()), tasks))
             // the AI team the lead runs on the sandbox: each member's instructions and, where the sandbox can call it, its own model
@@ -304,6 +308,8 @@ class SandboxWindow(private val app: App) {
                         val note = if (file != null && got == null) "\n(The file could not be fetched from the sandbox. Ask the AI to send it again.)" else ""
                         // a task the sandbox added or changed (task_create / task_update): the chat's list shows it at once
                         (ev["tasks"] as? JsonArray)?.forEach { o -> (o as? JsonObject)?.let { app.tasks.fromSandbox(chatId, com.aura.agent.data.TaskList.fromServer(it)) } }
+                        // work handed over to Tandem, or how the handed-over work of this chat stands
+                        (ev["tandem"] as? JsonObject)?.let { o -> runCatching { Tandem.run(app, chatId, call.toolName.orEmpty(), o, key = "$id-$i") } }
                         ev["task_gone"]?.jsonPrimitive?.contentOrNull?.let { app.tasks.fromSandbox(chatId, null, deletedId = it) }
                         dao.upsertMessage(call.copy(content = s("d") + note, isError = ev["err"]?.jsonPrimitive?.booleanOrNull == true || (file != null && got == null),
                             attachments = got?.let { com.aura.agent.data.Attachments.toJson(listOf(it)) } ?: call.attachments))
@@ -621,6 +627,7 @@ class SandboxWindow(private val app: App) {
         dao.deleteMessage(row.id)
         for (m in dao.messagesOnce(chatId)) if (m.role == "user" && (m.toolName == QUEUED || m.toolName == GIVEN)) dao.upsertMessage(m.copy(toolName = null))
         if (!quiet) dao.upsertMessage(MessageEntity(Ids.id(), chatId, "assistant", "Stopped.", Ids.now(), isError = true))
+        if (!quiet) Tandem.ended(app, chatId, stopped = true)
         row.toolCallId?.let { id ->
             runCatching { kotlinx.coroutines.withTimeout(20_000) { client(chatId).agentCancel(id) } }
             runCatching { kotlinx.coroutines.withTimeout(20_000) { client(chatId).agentDelete(id) } }
@@ -646,6 +653,7 @@ class SandboxWindow(private val app: App) {
         dao.upsertMessage(MessageEntity(Ids.id(), row.chatId, "assistant", text, Ids.now() + 2, isError = true))
         dao.deleteMessage(row.id)
         dao.touch(row.chatId, Ids.now())
+        Tandem.ended(app, row.chatId, text)
     }
 
     /** Everything was read: show the end of the task, remove the task (and its key) from the sandbox, and tell the user if the app is closed. */
@@ -663,6 +671,7 @@ class SandboxWindow(private val app: App) {
         val waiting = dao.messagesOnce(row.chatId).filter { it.role == "user" && (it.toolName == QUEUED || it.toolName == GIVEN) }
         if (waiting.isNotEmpty() && error != STOPPED) { submit(row.chatId); return }
         for (m in waiting) dao.upsertMessage(m.copy(toolName = null))
+        Tandem.ended(app, row.chatId, error?.takeIf { it != STOPPED }, stopped = error == STOPPED)
         val chat = dao.chat(row.chatId)
         if (!app.foreground && error == null) app.cloud.notifyDone(chat?.title ?: "Aura")
     }

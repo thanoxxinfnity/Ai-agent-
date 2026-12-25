@@ -24,6 +24,9 @@ sealed interface Route {
     data object McpBrowse : Route
     data object Browse : Route
     data object Panels : Route
+    data object Tandem : Route
+    data object Canvas : Route
+    data class CanvasView(val chatId: String) : Route
     data class PanelView(val id: String) : Route
     data class Provider(val id: String?, val preset: String? = null) : Route
 }
@@ -427,6 +430,9 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         runner.stop(id)
         val files = dao.attachmentJsonOf(id)
         dao.deleteMessages(id); dao.deleteChat(id); a.tasks.forget(id)
+        a.extras.tandem.value.filter { it.chatId == id }.forEach { a.extras.removeTandem(it.id) }
+        a.extras.setDesign(id, null)
+        runCatching { com.aura.agent.agent.Tandem.pump(a) }
         runCatching { com.aura.agent.agent.PhoneStorage.forget(a, files) }
         if (currentId.value == id) currentId.value = null
     }
@@ -544,6 +550,39 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
 
     /** the file in another app the user picks; the result is shown in the preview when it fails */
     fun openWith(f: java.io.File): String = com.aura.agent.agent.AndroidActions.openWith(a, f)
+
+    // ---- Canvas ----
+    fun openDesign(chatId: String) { openChat(chatId); go(Route.CanvasView(chatId)) }
+
+    /** a message into this chat, from a screen that is not the chat itself */
+    fun sendTo(chatId: String, text: String) { if (currentId.value != chatId) { val r = route.value; openChat(chatId); route.value = r }; send(text) }
+
+    fun newDesign(kind: String, look: String, text: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val id = Ids.id()
+            dao.upsertChat(ChatEntity(id, com.aura.agent.agent.Tandem.titleOf(text).take(50), Ids.now(), Ids.now(), titled = true))
+            a.extras.setDesign(id, kind)
+            withContext(Dispatchers.Main) {
+                openDesign(id)
+                send((com.aura.agent.agent.Canvas.kind(kind)?.title ?: "Design") + ": " + text + (if (look == com.aura.agent.agent.Canvas.LOOKS[0]) "" else "\nLook: " + look.lowercase()))
+            }
+        }
+    }
+
+    fun saveAdjusted(chatId: String, title: String, html: String, changes: Map<String, String>) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val c = com.aura.agent.agent.Canvas
+            dao.upsertMessage(MessageEntity(Ids.id(), chatId, "assistant", c.adjustedMessage(title, c.adjusted(html, changes), changes), Ids.now())); dao.touch(chatId, Ids.now())
+        }
+    }
+
+    fun shareDesign(title: String, html: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val f = java.io.File(java.io.File(a.filesDir, "generated").apply { mkdirs() }, title.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().take(40).ifBlank { "design" } + ".html")
+            f.writeText(html)
+            withContext(Dispatchers.Main) { shareFile(Attachment(f.name, "text/html", f.length(), f.path, "text")) }
+        }
+    }
 
     fun shareFile(att: Attachment) {
         if (att.remoteOnly) { shareLink(att); return }

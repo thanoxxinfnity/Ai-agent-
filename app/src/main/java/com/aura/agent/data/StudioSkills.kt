@@ -33,6 +33,16 @@ object StudioSkills {
         Meta("seo", "Improve a site's search visibility: crawling, titles, structured data, Core Web Vitals, keywords.", needsStudio = false),
         Meta("content-engine", "Write posts, threads, video scripts and content calendars made for each platform from the user's own material, without filler.", needsStudio = false),
         Meta("short-video-distribution", "Get a finished vertical video ready for YouTube Shorts, Instagram Reels and TikTok: check the file, captions per platform, privacy and disclosure, the user's yes, then posting.", needsStudio = false),
+        Meta("design-options", "Show two or three really different looks for a screen, page or graphic side by side, then settle on one with the user.", needsStudio = false),
+        Meta("wireframe", "Plan what goes where before the look: the flow, the screens and their states as simple grey boxes.", needsStudio = false),
+        Meta("clickable-prototype", "A demo to tap through in one HTML file: the whole main path with states, sample data and an optional panel to adjust the look.", needsStudio = false),
+        Meta("slide-deck", "Make a presentation: the story as titles first, then clear slides as HTML, PDF or an editable .pptx, each one checked by eye.", needsStudio = false),
+        Meta("design-system", "Turn scattered colours, sizes and components into one system: named tokens for light and dark, components with all states, a DESIGN.md.", needsStudio = false),
+        Meta("design-handoff", "Pack an agreed design so a developer or another tool can build it without this chat: README, screens, states, tokens, assets.", needsStudio = false),
+        Meta("html-email", "Designed emails that hold up in real mail programs: tables, inline styles, dark mode, a plain text version, checked before sending.", needsStudio = false),
+        Meta("print-document", "Flyers, posters, menus, certificates, letters and resumes for paper or PDF, with right sizes, margins and picture quality.", needsStudio = false),
+        Meta("writing-voice", "Write mails, messages and posts the way the user writes: learn their style from their own texts, then draft, cut and get a yes.", needsStudio = false),
+        Meta("teach-me", "Teach a subject in small rounds with examples, practice and hints, from where the user stands now.", needsStudio = false),
         Meta("pixel-games-web", "Make a 2.5D pixel-art browser game in one HTML file with the ply2d library: voxel characters made in code, top-down camera, effects, phone touch controls, sound, and a browser test.", needsStudio = false),
     )
 

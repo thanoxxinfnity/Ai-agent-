@@ -103,7 +103,7 @@ class App : Application() {
             lockscreenVisibility = android.app.Notification.VISIBILITY_SECRET
         })
         ProcessLifecycleOwner.get().lifecycle.addObserver(object : DefaultLifecycleObserver {
-            override fun onStart(owner: LifecycleOwner) { foreground = true; refreshModels(false) }
+            override fun onStart(owner: LifecycleOwner) { foreground = true; refreshModels(false); appScope.launch { runCatching { com.aura.agent.agent.Tandem.wake(this@App) } } }
             override fun onStop(owner: LifecycleOwner) { foreground = false }
         })
     }

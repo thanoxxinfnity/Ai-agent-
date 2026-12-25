@@ -111,7 +111,8 @@ class SandboxPool(private val app: App) {
             }
         }
         val opts = options(chatId)
-        val pick = if (app.extras.sandboxPick.value == "free") bestFree(opts) else askUser(chatId, opts, onStatus)
+        // work running in the background (Tandem) never stops to ask which one
+        val pick = if (app.extras.sandboxPick.value == "free" || chatId == Tandem.BRIEF || Tandem.itemOf(app, chatId) != null) bestFree(opts) else askUser(chatId, opts, onStatus)
         app.extras.bindSandbox(chatId, pick.id)
         return pick
     }

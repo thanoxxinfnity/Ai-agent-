@@ -1111,7 +1111,7 @@ fun ChatVoiceDialog(vm: MainVM, onDismiss: () -> Unit) {
     )
 }
 
-// ------------------------------------------------------------------ handoff and decisions
+// ------------------------------------------------------------------ project notes
 
 /** What Aura wrote down about this project: the note from the last session, the decisions to keep and the approaches not to retry. */
 @Composable
@@ -1127,7 +1127,7 @@ fun NotesDialog(vm: MainVM, onDismiss: () -> Unit) {
     val mine = key?.let { k -> decisions.filter { it.key == k } }.orEmpty()
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = A.surface,
-        title = { Text("Handoff and decisions", fontFamily = FontFamily.Serif) },
+        title = { Text("Project notes", fontFamily = FontFamily.Serif) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("When a session stops, Aura writes a short note about it, and the AI keeps a list of decisions and of approaches that failed. The next session of this project starts from them. They stay on this phone.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)

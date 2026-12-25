@@ -37,6 +37,7 @@ object Scheduler {
         val due = app.extras.takeDue(now)
         var woken = 0
         for (c in due) {
+            if (c.chatId == Tandem.BRIEF) { runCatching { Tandem.fireBrief(app, c, now) }; woken++; continue }
             val chat = app.db.dao().chat(c.chatId) ?: continue
             if (app.runner.isActive(c.chatId)) { app.extras.addScheduled(c.copy(atMillis = now + fireDelayMs)); continue }   // still working: look again shortly
             val recurring = c.repeatMin > 0

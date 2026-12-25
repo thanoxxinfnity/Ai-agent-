@@ -26,6 +26,13 @@ data class LocalFolder(
 @Serializable
 data class ImageEndpoint(val id: String, val name: String, val baseUrl: String, val key: String = "", val model: String = "")
 
+/** One piece of work the user handed over (see Tandem): the chat that carries it, and how it stands. */
+@Serializable
+data class TandemItem(
+    val id: String, val title: String, val chatId: String, val fromChat: String = "", val status: String, val note: String = "", val question: String = "",
+    val options: List<String> = emptyList(), val createdAt: Long = 0, val updatedAt: Long = 0, val key: String = "",
+)
+
 /** A moment the agent asked to be woken up at, to look at a chat again without the user typing "continue". */
 @Serializable
 data class ScheduledCheck(val id: String, val chatId: String, val atMillis: Long, val note: String, val repeatMin: Int = 0, val repeatsLeft: Int = 0)
@@ -476,6 +483,30 @@ class Extras(ctx: Context) {
     fun setImageActive(id: String) { val v = if (id == POLLINATIONS || _images.value.any { it.id == id }) id else POLLINATIONS; _imageActive.value = v; prefs.edit().putString("imageActive", v).apply() }
     /** the endpoint chosen for pictures, or null when Pollinations is the choice */
     fun activeImage(): ImageEndpoint? = _images.value.firstOrNull { it.id == _imageActive.value }
+
+    // ---- Canvas: the chats that make a design, and what kind of design each one is ----
+    private val _designs = MutableStateFlow(runCatching { AppJson.decodeFromString<Map<String, String>>(prefs.getString("designs", "{}") ?: "{}") }.getOrDefault(emptyMap()))
+    val designs: StateFlow<Map<String, String>> = _designs.asStateFlow()
+    @Synchronized fun setDesign(chatId: String, kind: String?) {
+        if (kind == null && chatId !in _designs.value) return
+        _designs.value = if (kind == null) _designs.value - chatId else _designs.value + (chatId to kind); prefs.edit().putString("designs", AppJson.encodeToString(_designs.value)).apply()
+    }
+
+    // ---- Tandem: the work the user handed over ----
+    private val _tandem = MutableStateFlow(runCatching { AppJson.decodeFromString<List<TandemItem>>(prefs.getString("tandem", "[]") ?: "[]") }.getOrDefault(emptyList()))
+    val tandem: StateFlow<List<TandemItem>> = _tandem.asStateFlow()
+    private fun saveTandem(l: List<TandemItem>) { _tandem.value = l; prefs.edit().putString("tandem", AppJson.encodeToString(l)).apply() }
+    @Synchronized fun addTandem(t: TandemItem) {
+        // finished items beyond the newest 40 leave the list (their chats stay)
+        val old = _tandem.value.filter { it.status == "done" }.sortedByDescending { it.updatedAt }.drop(40).toSet()
+        saveTandem(_tandem.value - old + t)
+    }
+    @Synchronized fun editTandem(id: String, f: (TandemItem) -> TandemItem) = saveTandem(_tandem.value.map { if (it.id == id) f(it) else it })
+    @Synchronized fun removeTandem(id: String) = saveTandem(_tandem.value.filterNot { it.id == id })
+    /** the AI may hand work over by itself */
+    private val _tandemOn = MutableStateFlow(prefs.getBoolean("tandem_on", true))
+    val tandemOn: StateFlow<Boolean> = _tandemOn.asStateFlow()
+    fun setTandemOn(on: Boolean) { _tandemOn.value = on; prefs.edit().putBoolean("tandem_on", on).apply() }
 
     // ---- scheduled checks (the agent wakes itself up later) ----
     private val _sched = MutableStateFlow(runCatching { AppJson.decodeFromString<List<ScheduledCheck>>(prefs.getString("scheduled", "[]") ?: "[]") }.getOrDefault(emptyList()))

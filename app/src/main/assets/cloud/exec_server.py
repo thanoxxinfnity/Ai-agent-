@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "37"
+VERSION = "38"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1231,6 +1231,10 @@ def _activity(name, a):
         return "Stopping job " + str(a.get("id") or "")
     if name == "schedule_check":
         return "Scheduling a check"
+    if name == "hand_off":
+        return "Handing over: " + short(a.get("title") or a.get("brief"), 45)
+    if name == "report_back":
+        return "Reporting back"
     if name == "send_file":
         return "Sending " + (os.path.basename(str(a.get("path") or "")) or "a file")
     if name == "generate_image":
@@ -4072,6 +4076,44 @@ BROWSER_TOOLS = [
         {"reason": {"type": "string"}}, ["reason"]),
 ]
 
+# ---- Tandem: work the user hands over is carried in a chat of its own. The phone keeps the list and starts it; here the tools only check
+# what the model gave and send it along with the step's result.
+TANDEM_TOOLS = {
+    "hand_off": _fn("hand_off", "Hand work over to Tandem: it is carried in the background in a chat of its own and the user gets a card with its state. "
+        "Give item (its id) instead of a title to pass something on to an item that is already open.",
+        {"title": {"type": "string", "description": "What will be done, 3 to 8 plain words, in the user's language"},
+         "brief": {"type": "string", "description": "What an Aura that never saw this chat needs: the goal, what is known and from where, limits the user set, what to bring back"},
+         "item": {"type": "string", "description": "Only to add to an open item: its id from the list"}}, ["brief"]),
+    "report_back": _fn("report_back", "Tell the user how this handed-over work stands: ready with the result, or needs_you with one question. Call it once, at the end of the turn.",
+        {"state": {"type": "string", "enum": ["ready", "needs_you"]}, "summary": {"type": "string", "description": "The result in under 50 words, the answer first"},
+         "question": {"type": "string", "description": "needs_you: the one question"},
+         "options": {"type": "array", "items": {"type": "string"}, "description": "needs_you: up to 4 short answers to tap"}}, ["state", "summary"]),
+}
+
+
+def _tandem_tool(task, name, a):
+    if task.get("tandem") != name:
+        return "ERROR: %s is not available in this chat" % name, True
+    if name == "hand_off":
+        if len(str(a.get("brief") or "").strip()) < 5:
+            return "ERROR: brief required: what is to be done and what to bring back", True
+        n = task["handed"] = task.get("handed", 0) + 1
+        if n > 8:
+            return "ERROR: that is enough for one message: tell the user what you handed over", True
+        task["tandem_out"] = {k: str(a.get(k) or "")[:8000] for k in ("title", "brief", "item")}
+        return "Handed over. Tell the user in one short sentence and do not do this work here.", False
+    if a.get("state") not in ("ready", "needs_you"):
+        return "ERROR: state must be ready or needs_you", True
+    if a.get("state") == "needs_you" and not str(a.get("question") or "").strip():
+        return "ERROR: question required: the one thing only the user can answer", True
+    if not str(a.get("summary") or a.get("question") or "").strip():
+        return "ERROR: summary required", True
+    opts = a.get("options") if isinstance(a.get("options"), list) else []
+    task["tandem_out"] = {"state": a["state"], "summary": str(a.get("summary") or "")[:4000], "question": str(a.get("question") or "")[:1000],
+                          "options": [str(o)[:60] for o in opts if str(o).strip()][:4]}
+    return "The user sees it on the card. End your turn now, without repeating it.", False
+
+
 def _task_tools(task):
     # the MCP servers' tools this machine reached itself; the phone keeps only the ones it could not
     mcp = _mcp_setup(task)
@@ -4090,6 +4132,8 @@ def _task_tools(task):
         tools += COMPANY_TOOLS
     if task.get("cc") is not None:
         tools += [RESTORE_TOOL, LESSON_TOOL]
+    if task.get("tandem") in TANDEM_TOOLS:
+        tools.append(TANDEM_TOOLS[task["tandem"]])
     return tools
 
 
@@ -4145,6 +4189,8 @@ def _extra_tool(name, a, task):
         return "Scheduled: you will be woken in %g minutes with your note. End your turn now with a short message for the user." % mins, False
     if name == "send_file":
         return _send_file(task, a)
+    if name in TANDEM_TOOLS:
+        return _tandem_tool(task, name, a)
     if name in ("task_create", "task_update", "task_list"):
         return _task_tool(task, name, a)
     if name == "team_assign":
@@ -4185,7 +4231,7 @@ TEAM_MAX = 6
 TEAM_STEPS = 14
 TEAM_PARALLEL = 3
 TEAM_READ_TOOLS = {"read_file", "list_dir", "search_files", "web_search", "research", "fetch_url", "use_skill", "find_skills"}
-TEAM_NEVER = {"team_assign", "aurion_run", "aurion_status", "company_run", "company_status", "schedule_check", "watch", "watch_stop", "send_file", "task_create", "task_update", "browser_open", "browser_handoff"}
+TEAM_NEVER = {"hand_off", "report_back", "team_assign", "aurion_run", "aurion_status", "company_run", "company_status", "schedule_check", "watch", "watch_stop", "send_file", "task_create", "task_update", "browser_open", "browser_handoff"}
 
 
 class _MemberTask(dict):
@@ -6585,6 +6631,9 @@ def _agent_run(tid):
                     changed = task.pop("task_changed", None)
                     if changed:
                         ev["tasks"] = [dict(x) for x in changed]   # the phone puts them in the chat's task list
+                    handed = task.pop("tandem_out", None)
+                    if handed:
+                        ev["tandem"] = handed   # the phone starts the work, or puts the report on its card
                     gone = task.pop("task_gone", None)
                     if gone:
                         ev["task_gone"] = gone
@@ -6698,7 +6747,7 @@ def _agent_start(data):
                        "system": data.get("system") or "", "messages": data.get("messages") or [], "chat": str(data.get("chat") or ""),
                        "gh": {"token": str(gh.get("token") or ""), "user": str(gh.get("user") or "")}, "skills": skills, "library": _library_clean(data.get("library")),
                        "keys": keys, "key_info": info, "team": _team_clean(data.get("team")), "relay": bool(data.get("relay")), "asks": {},
-                       "store": _store_clean(data.get("store")), "todo": _tasks_clean(data.get("tasks")),
+                       "store": _store_clean(data.get("store")), "todo": _tasks_clean(data.get("tasks")), "tandem": str(data.get("tandem") or ""),
                        "phone_tools": [t for t in (data.get("phone_tools") or []) if isinstance(t, dict) and isinstance(t.get("function"), dict)
                                        and str(t["function"].get("name") or "").startswith(("studio_", "mcp__"))][:200],
                        "studio": _studio_clean_cfg(data.get("studio")), "mcp": _mcp_clean(data.get("mcp")), "image": _image_clean(data.get("image")),

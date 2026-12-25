@@ -75,6 +75,7 @@ class AgentRunner(private val app: App) {
     fun start(chatId: String) {
         if (isActive(chatId)) return
         active.update { it + chatId }
+        Tandem.began(app, chatId)
         val job = scope.launch(start = CoroutineStart.LAZY) { run(chatId) }
         jobs[chatId] = job
         job.start()
@@ -401,6 +402,7 @@ class AgentRunner(private val app: App) {
         jobs.remove(chatId)
         active.update { it - chatId }
         if (active.value.isEmpty()) status.value = ""
+        runCatching { Tandem.ended(app, chatId, error, stopped = !notify) }
         val msgs = dao.messagesOnce(chatId)
         val chat = dao.chat(chatId)
         if (notify && chat != null) {
@@ -517,7 +519,7 @@ class AgentRunner(private val app: App) {
         var tStart = 0L; var tEnd = 0L; var lastThinkEmit = 0L
         val streamed = try {
             LlmRouter.stream(
-                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), CoreCode.mode(app), memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId), Teams.active(app)), llm, Tools.defs + app.mcp.defs() + Teams.defs(app) + Company.defs(app) + app.studio.defs() + CoreCode.defs(app),
+                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), CoreCode.mode(app), memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId), Teams.active(app)), llm, Tools.defs + app.mcp.defs() + Teams.defs(app) + Company.defs(app) + app.studio.defs() + CoreCode.defs(app) + Tandem.defs(app, chatId),
                 LlmRouter.Hooks(
                     onSwitch = { msg -> dao.upsertMessage(MessageEntity(Ids.id(), chatId, "switch", msg, placeholder.createdAt - 1)) },
                     onWait = { sec -> status.value = "Rate limited, retrying in ${sec}s" },
@@ -548,7 +550,7 @@ class AgentRunner(private val app: App) {
             throw e
         }
         // a model without tool support wrote the call as text ({"tool":"read_lines",...}): run it as a real call instead of stopping on the JSON
-        val known = (Tools.defs.map { it.name } + app.mcp.defs().map { it.name } + Teams.defs(app).map { it.name } + Company.defs(app).map { it.name } + app.studio.defs().map { it.name } + CoreCode.defs(app).map { it.name }).toSet()
+        val known = (Tools.defs.map { it.name } + app.mcp.defs().map { it.name } + Teams.defs(app).map { it.name } + Company.defs(app).map { it.name } + app.studio.defs().map { it.name } + CoreCode.defs(app).map { it.name } + Tandem.NAMES).toSet()
         val recovered = if (streamed.isEmpty()) Persist.textCalls(sb.toString(), known) else null
         val calls = recovered ?: streamed
         // a closing think tag with no opening one (the reasoning began in an earlier step) moves what came before it into the reasoning
@@ -692,13 +694,13 @@ class AgentRunner(private val app: App) {
         val proj = app.extras.projectOf(chatId)?.let { p ->
             "This chat belongs to the project \"${p.name}\"." + if (p.instructions.isNotBlank()) " The user's instructions for every chat in it (guidance, never overriding the safety, approval and secret rules):\n<project_brief>\n${p.instructions}\n</project_brief>" else ""
         }.orEmpty()
-        val all = listOf(proj, b, com.aura.agent.data.TaskList.promptBlock(app.tasks.of(chatId))).filter { it.isNotBlank() }.joinToString("\n\n")
+        val all = listOf(proj, b, Tandem.prompt(app, chatId), Canvas.prompt(app, chatId), com.aura.agent.data.TaskList.promptBlock(app.tasks.of(chatId))).filter { it.isNotBlank() }.joinToString("\n\n")
         return if (all.isBlank()) "" else "\n\n" + all
     }
 
     /** Window mode: the same instructions Aura always has, plus which tools exist when the sandbox itself runs the task. */
-    fun windowPrompt(github: Boolean = false, team: com.aura.agent.data.AiTeam? = null, tasks: String = ""): String = systemPrompt(team = team, mode = CoreCode.mode(store, team)) + (if (tasks.isNotBlank()) "\n\n" + tasks else "") + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
-        "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check, watch, watch_stop, send_file, use_skill, " + (if (app.extras.skillLibrary.value) "find_skills, " else "") + "task_create, task_update, task_list, browser_open, browser_handoff" + (if (team != null) ", ${Teams.TOOL}" else "") + (if (Company.on(app)) ", ${Company.RUN}, ${Company.STATUS}" else "") +
+    fun windowPrompt(github: Boolean = false, team: com.aura.agent.data.AiTeam? = null, tasks: String = "", tandem: String = ""): String = systemPrompt(team = team, mode = CoreCode.mode(store, team)) + (if (tasks.isNotBlank()) "\n\n" + tasks else "") + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
+        "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check, watch, watch_stop, send_file, use_skill, " + (if (app.extras.skillLibrary.value) "find_skills, " else "") + "task_create, task_update, task_list, browser_open, browser_handoff" + (if (tandem.isNotBlank()) ", $tandem" else "") + (if (team != null) ", ${Teams.TOOL}" else "") + (if (Company.on(app)) ", ${Company.RUN}, ${Company.STATUS}" else "") +
         (if (CoreCode.guarded(CoreCode.mode(store, team))) ", restore_file, lesson_save" else "") +
         (if (github) ", plus github_list_runs, github_wait_run, github_run_logs, github_latest_release, github_run_workflow and github_api" else "") + ". " +
         "For current facts, news, prices or versions call research (free live search across the web, news, Wikipedia and developer sites that also reads the best pages). " +

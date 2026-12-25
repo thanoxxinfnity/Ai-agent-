@@ -81,6 +81,7 @@ class McpHub(private val extras: Extras) {
      * (a wrong address or a refused token is not), and [onRetry] says so.
      */
     suspend fun connect(s: McpServer, client: McpClient = McpClient(s), onRetry: (String) -> Unit = {}): Result<Int> {
+        if (McpPay.blocked(s.name, s.url)) { conns.remove(s.id)?.client?.close(); client.close(); rebuildNames(); setStatus(s.id, McpStatus.Failed(McpPay.MSG)); return Result.failure(McpException(McpPay.MSG)) }
         setStatus(s.id, McpStatus.Connecting)
         var attempt = 0
         while (true) {
@@ -124,7 +125,7 @@ class McpHub(private val extras: Extras) {
      * minute is left alone (the Settings switch still connects it at once).
      */
     suspend fun ensureConnected(waitMs: Long = 10_000, onRetry: (String) -> Unit = {}) {
-        val want = servers().filter { it.enabled }
+        val want = servers().filter { it.enabled && !McpPay.blocked(it.name, it.url) }
         conns.keys.filter { id -> want.none { it.id == id } }.forEach { disconnect(it) }
         val now = System.currentTimeMillis()
         val jobs = want.filter { w -> conns[w.id]?.server != w && (failedAt[w.id]?.let { now - it > FAILED_PAUSE_MS } ?: true) }.map { s ->
@@ -157,7 +158,7 @@ class McpHub(private val extras: Extras) {
      * The servers a sandbox task uses itself (Settings > MCP, the ones switched on): their address and headers go with the task, so the
      * sandbox calls them without the phone. The cloud browser stays on the phone: the sandbox has a browser of its own.
      */
-    fun forSandbox(): List<McpServer> = extras.mcpServers.value.filter { it.enabled }
+    fun forSandbox(): List<McpServer> = extras.mcpServers.value.filter { it.enabled && !McpPay.blocked(it.name, it.url) }
 
     /** the same servers' tools as this phone knows them: the sandbox gives the phone only those it cannot reach itself */
     fun sandboxDefs(): List<ToolDef> = defsOf(names.filterValues { it.first.server.id != CLOUD_BROWSER })
@@ -263,6 +264,7 @@ object ToolsMcp {
             "mcp_connect" -> {
                 val url = a.s("url") ?: return "ERROR: url required"
                 if (!url.startsWith("https://") && !url.startsWith("http://")) return "ERROR: the address must start with https://"
+                if (McpPay.blocked(a.s("name").orEmpty(), url)) return "ERROR: ${McpPay.MSG} Tell the user; do not look for a way around it."
                 if (!ctx.approve("Connect MCP server", url)) return "DENIED: the user did not approve connecting $url."
                 hub.addAndConnect(a.s("name").orEmpty(), url).fold(
                     { "Connected. It offers $it tools: " + hub.summary() },

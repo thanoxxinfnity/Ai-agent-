@@ -110,7 +110,7 @@ fun MainScreen(vm: MainVM) {
     val covered = route != Route.Chat && scene.mode != "default"
     Box(Modifier.fillMaxSize().background(A.bg)) {
         Wallpaper(scene)
-        Box(Modifier.fillMaxSize().alpha(if (covered) 0f else 1f)) { ChatHost(vm) }
+        Box(Modifier.fillMaxSize().alpha(if (covered) 0f else 1f)) { CompositionLocalProvider(LocalOpenChat provides { vm.openChat(it) }) { ChatHost(vm) } }
         AnimatedVisibility(
             visible = route != Route.Chat,
             enter = slideInHorizontally(tween(260, easing = FastOutSlowInEasing)) { it / 3 } + fadeIn(tween(220)),
@@ -124,6 +124,9 @@ fun MainScreen(vm: MainVM) {
                     Route.McpBrowse -> McpBrowseScreen(vm)
                     Route.Browse -> FolderBrowserScreen(vm)
                     Route.Panels -> PanelsScreen(vm)
+                    Route.Tandem -> TandemScreen(vm)
+                    Route.Canvas -> CanvasScreen(vm)
+                    is Route.CanvasView -> CanvasViewScreen(vm, r.chatId)
                     is Route.PanelView -> PanelViewScreen(vm, r.id)
                     else -> SettingsScreen(vm)
                 }
@@ -131,7 +134,7 @@ fun MainScreen(vm: MainVM) {
         }
         if (ghToken.isBlank() && !skipped) LoginGate(vm) { skipped = true }
     }
-    BackHandler0(route != Route.Chat) { vm.go(when { route == Route.McpBrowse -> Route.Mcp; route == Route.Browse -> if (vm.browseUp()) Route.Browse else Route.Settings; route is Route.PanelView -> Route.Panels; route == Route.Panels -> Route.Chat; route is Route.Provider || route == Route.Memory || route == Route.Mcp -> Route.Settings; else -> Route.Chat }) }
+    BackHandler0(route != Route.Chat) { vm.go(when { route == Route.McpBrowse -> Route.Mcp; route == Route.Browse -> if (vm.browseUp()) Route.Browse else Route.Settings; route is Route.PanelView -> Route.Panels; route is Route.CanvasView -> Route.Canvas; route == Route.Panels || route == Route.Tandem || route == Route.Canvas -> Route.Chat; route is Route.Provider || route == Route.Memory || route == Route.Mcp -> Route.Settings; else -> Route.Chat }) }
 }
 
 @Composable
@@ -242,6 +245,8 @@ fun ChatHost(vm: MainVM) {
                 pinned = vm.extras.pinnedChats.collectAsState().value, onPin = { id, on -> vm.extras.setPinned(id, on) },
                 onSettings = { scope.launch { drawer.close() }; vm.go(Route.Settings) },
                 onPanels = { scope.launch { drawer.close() }; vm.go(Route.Panels) },
+                onCanvas = { scope.launch { drawer.close() }; vm.go(Route.Canvas) },
+                onTandem = { scope.launch { drawer.close() }; vm.go(Route.Tandem) }, tandemNeeds = vm.extras.tandem.collectAsState().value.count { it.status == com.aura.agent.agent.Tandem.NEEDS || it.status == com.aura.agent.agent.Tandem.READY },
                 projects = projects, chatProject = chatProject, filter = projectFilter,
                 onFilter = { projectFilter = it; vm.pendingProject.value = it },
                 onNewProject = { projectDialog = com.aura.agent.data.ProjectInfo("", "") },
@@ -298,7 +303,7 @@ fun ChatHost(vm: MainVM) {
                         AuraMenuDivider()
                         // what happened in it
                         AuraMenuItem("Work summary", R.drawable.ic_summary, { chatMenu = false; workDialog = true }, Modifier.testTag("menu-worklog"))
-                        AuraMenuItem("Handoff and decisions", R.drawable.ic_handoff, { chatMenu = false; notesDialog = true }, Modifier.testTag("menu-notes"))
+                        AuraMenuItem("Project notes", R.drawable.ic_handoff, { chatMenu = false; notesDialog = true }, Modifier.testTag("menu-notes"))
                         AuraMenuItem("What fills the context", R.drawable.ic_layers, { chatMenu = false; contextDialog = true }, Modifier.testTag("menu-context"))
                         AuraMenuItem("Usage and cost", R.drawable.ic_chart, { chatMenu = false; usageDialog = true }, Modifier.testTag("menu-usage"))
                     }
@@ -383,6 +388,9 @@ fun ChatHost(vm: MainVM) {
             TaskStrip(chatTasks, running || remoteBusy) { taskSheet = true }
             // the Company at work: tickets done, who works on what, Pause and Resume
             CompanyStrip(vm, currentId)
+            // work handed over from this chat, or, in a chat that carries such work, where it came from
+            TandemStrip(vm, currentId)
+            CanvasStrip(vm, currentId)
             // the browser a sandbox task is using: live, and the user can take it over
             BrowserStrip(vm, currentId) { browserSheet = true }
             val offlineWaiting by vm.extras.offlineChats.collectAsState()
@@ -651,7 +659,7 @@ private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, thin
         "note" -> {}
         "switch" -> if (m.toolName == "gateway" || m.toolName == "window") LiveWorkRow(m.content, m.createdAt, onStop) else Text(m.content, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
         "summary" -> SummaryRow(m)
-        else -> if (m.toolName == "suggest_actions") { if (suggestOk) SuggestedActions(m, onSuggest) } else ToolStep(m, live, onShare, onSave, onPreview, onEdit)
+        else -> if (m.toolName == "suggest_actions") { if (suggestOk) SuggestedActions(m, onSuggest) } else if (m.toolName == com.aura.agent.agent.Tandem.HAND && !m.isError && !m.content.startsWith("ERROR")) TandemInChat(m) else ToolStep(m, live, onShare, onSave, onPreview, onEdit)
     }
 }
 
@@ -983,7 +991,8 @@ internal sealed class ChatRow(val key: String) {
             }
             return out
         }
-        private fun isStep(m: MessageEntity) = m.role == "tool" && m.toolName != "suggest_actions" && Attachments.parse(m.attachments).isEmpty()
+        private fun isStep(m: MessageEntity) = m.role == "tool" && m.toolName != "suggest_actions" && Attachments.parse(m.attachments).isEmpty() &&
+            (m.toolName != com.aura.agent.agent.Tandem.HAND || m.isError || m.content.startsWith("ERROR"))
         private fun hidden(m: MessageEntity, live: Set<String>) = m.id !in live && (m.role == "note" ||
             (m.role == "assistant" && !m.isError && m.content.isBlank() && m.thinking.isNullOrBlank() && Attachments.parse(m.attachments).isEmpty()))
     }
@@ -1662,7 +1671,7 @@ private fun RepoRow(title: String, sub: String, selected: Boolean, lock: Boolean
 @Composable
 private fun DrawerContent(
     chats: List<ChatEntity>, selected: String?, onNew: () -> Unit, onOpen: (String) -> Unit,
-    onRename: (String, String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onPanels: () -> Unit = {},
+    onRename: (String, String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onPanels: () -> Unit = {}, onTandem: () -> Unit = {}, onCanvas: () -> Unit = {}, tandemNeeds: Int = 0,
     projects: List<com.aura.agent.data.ProjectInfo> = emptyList(), chatProject: Map<String, String> = emptyMap(), filter: String? = null,
     onFilter: (String?) -> Unit = {}, onNewProject: () -> Unit = {}, onEditProject: (com.aura.agent.data.ProjectInfo) -> Unit = {},
     pinned: Set<String> = emptySet(), onPin: (String, Boolean) -> Unit = { _, _ -> }, showWallpaper: Boolean = false,
@@ -1743,7 +1752,24 @@ private fun DrawerContent(
                 }
             }
             Row(
-                Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onPanels).padding(horizontal = 12.dp, vertical = 13.dp).testTag("drawer-panels"),
+                Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp)).clickable(onClick = onTandem).padding(horizontal = 12.dp, vertical = 13.dp).testTag("drawer-tandem"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AIcon(R.drawable.ic_handoff, size = 22.dp)
+                Spacer(Modifier.width(12.dp))
+                Text("Tandem", color = A.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
+                if (tandemNeeds > 0) Text("$tandemNeeds", color = A.onAccent, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(CircleShape).background(A.accent).padding(horizontal = 8.dp, vertical = 2.dp).testTag("drawer-tandem-count"))
+            }
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onCanvas).padding(horizontal = 12.dp, vertical = 13.dp).testTag("drawer-canvas"),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AIcon(R.drawable.ic_palette, size = 22.dp)
+                Spacer(Modifier.width(12.dp))
+                Text("Canvas", color = A.text, fontSize = 15.sp)
+            }
+            Row(
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable(onClick = onPanels).padding(horizontal = 12.dp, vertical = 13.dp).testTag("drawer-panels"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AIcon(R.drawable.ic_sparkle, size = 22.dp)

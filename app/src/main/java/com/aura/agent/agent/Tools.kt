@@ -183,6 +183,7 @@ object Tools {
         }
         if (name == Teams.TOOL) return if (ctx.readOnly) "ERROR: team members cannot assign work; report back to the lead instead." else Teams.run(ctx, a)
         if (name in Company.RUN_NAMES) return if (ctx.readOnly) "ERROR: only the CEO runs Aurion." else Company.run(ctx, a)
+        if (name in Tandem.NAMES) return if (ctx.readOnly) "ERROR: only the lead does that." else Tandem.run(ctx.app, ctx.chatId, name, a)
         if (name in Company.STATUS_NAMES) return Company.status(ctx, a)
         if (name in ToolsPro.NAMES) return ToolsPro.run(ctx, name, a)
         if (name in ToolsVercel.NAMES) return ToolsVercel.run(ctx, name, a)
@@ -563,6 +564,8 @@ object Tools {
         "android_scroll" -> "Scrolling"
         "android_press" -> "Pressing a button"
         "suggest_actions" -> "Suggesting next steps"
+        "hand_off" -> "Handing it over"
+        "report_back" -> "Reporting back"
         "create_panel" -> "Building a panel"
         "update_panel" -> "Updating a panel"
         "read_panel" -> "Reading a panel"
