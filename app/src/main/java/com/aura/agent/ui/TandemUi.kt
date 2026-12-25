@@ -35,6 +35,7 @@ import com.aura.agent.data.TandemItem
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.coroutines.launch
 import java.util.Date
 
 /** opens a chat from inside a message */
@@ -66,7 +67,6 @@ private fun StateMark(status: String) {
 @Composable
 fun TandemScreen(vm: MainVM) {
     val projects by vm.extras.projects.collectAsState(); val places by vm.extras.chatProject.collectAsState()
-    val mode by vm.extras.tandemMode.collectAsState()
     val app = LocalContext.current.applicationContext as App
     val all by vm.extras.tandem.collectAsState()
     val on by vm.extras.tandemOn.collectAsState()
@@ -75,25 +75,61 @@ fun TandemScreen(vm: MainVM) {
     var text by rememberSaveable { mutableStateOf("") }
     var removing by remember { mutableStateOf<TandemItem?>(null) }
     var picking by remember { mutableStateOf(false) }
+    var only by rememberSaveable { mutableStateOf<String?>(null) }
+    var editing by remember { mutableStateOf<com.aura.agent.data.ProjectInfo?>(null) }
+    val list = androidx.compose.foundation.lazy.rememberLazyListState(); val scope = rememberCoroutineScope()
+    val providers by vm.store.providers.collectAsState(); val noModel = remember(providers) { vm.store.candidates().isEmpty() }
     val groups = listOf("Needs you" to setOf(Tandem.NEEDS), "Ready" to setOf(Tandem.READY), "Working" to setOf(Tandem.WORKING, Tandem.WAITING), "Done" to setOf(Tandem.DONE))
     Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding().imePadding()) {
         TopBar("Tandem", { vm.go(Route.Chat) })
-        LazyColumn(Modifier.weight(1f).testTag("tandem-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
+        LazyColumn(Modifier.weight(1f).testTag("tandem-list"), state = list, contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
             item(key = "new") {
                 TandemHero(Modifier.padding(bottom = 14.dp))
                 Text("Hand work over and get on with your day. Aura carries it in a chat of its own and comes back when it is ready or needs you.", color = A.dim, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(bottom = 12.dp))
                 Field("", text, { text = it }, placeholder = "What should Aura take over?", singleLine = false, minLines = 2, tag = "tandem-text")
                 PillButton("Hand over", { val t = text.trim(); text = ""; app.background { Tandem.create(app, Tandem.titleOf(t), t) } }, enabled = text.isNotBlank(), icon = R.drawable.ic_tandem,
-                    modifier = Modifier.padding(top = 8.dp, bottom = 18.dp).testTag("tandem-hand"))
+                    modifier = Modifier.padding(top = 8.dp, bottom = 14.dp).testTag("tandem-hand"))
+                if (noModel) PillButton("Connect a model first", { vm.go(Route.Settings) }, primary = false, modifier = Modifier.padding(bottom = 14.dp).testTag("tandem-page-connect"))
+            }
+            // how much there is of each; a tap shows only that
+            if (all.isNotEmpty()) item(key = "counts") {
+                Row(Modifier.fillMaxWidth().padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    for ((name, states) in groups) {
+                        val sel = only == name
+                        Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(if (sel) A.accent.copy(alpha = 0.16f) else A.surface).border(1.dp, if (sel) A.accent else A.border, RoundedCornerShape(16.dp))
+                            .clickable { only = if (sel) null else name }.padding(vertical = 9.dp).testTag("tandem-count"), horizontalAlignment = Alignment.CenterHorizontally) {
+                            ArtTile(when (name) { "Needs you" -> R.drawable.art_needs; "Ready" -> R.drawable.art_ready; "Done" -> R.drawable.art_done; else -> R.drawable.art_wheel }, 32.dp)
+                            Text("${all.count { it.status in states }}", color = A.text, fontFamily = HeadFont, fontSize = 19.sp, lineHeight = 24.sp)
+                            Text(name, color = A.dim, fontSize = 11.sp, maxLines = 1)
+                        }
+                    }
+                }
             }
             for ((name, states) in groups) {
-                val list = all.filter { it.status in states }.sortedByDescending { it.updatedAt }
-                if (list.isEmpty()) continue
-                item(key = "h-$name") { Text("$name  ${list.size}", color = A.dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 2.dp, top = 6.dp, bottom = 8.dp)) }
-                items(list, key = { it.id }) { t -> Box(Modifier.animateItemPlacement()) { ItemCard(vm, app, t, projects.firstOrNull { it.id == places[t.chatId] }?.name.orEmpty(), onRemove = { removing = t }) } }
+                val shown = all.filter { it.status in states }.sortedByDescending { it.updatedAt }
+                if (shown.isEmpty() || only != null && only != name) continue
+                item(key = "h-$name") { Text("$name  ${shown.size}", color = A.dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 2.dp, top = 6.dp, bottom = 8.dp)) }
+                items(shown, key = { it.id }) { t -> Box(Modifier.animateItemPlacement()) { ItemCard(vm, app, t, projects.firstOrNull { it.id == places[t.chatId] }?.name.orEmpty(), onRemove = { removing = t }) } }
             }
             if (all.isEmpty()) item(key = "none") { QuietPage(R.drawable.art_plant, "Nothing handed over yet.", "tandem-empty") }
-            if (mode) item(key = "auto") {
+            item(key = "ideas") {
+                PageHead("What Aura can take on", "Pick one and say what it is about.")
+                IDEAS.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        for (i in pair) Tile(i.art, i.name, i.about, "tandem-idea", Modifier.weight(1f)) { text = i.start; scope.launch { list.animateScrollToItem(0) } }
+                    }
+                }
+            }
+            item(key = "places") {
+                PageHead("Talk it over", "One chat for everything, and one for each project.")
+                val tiles = listOf<@Composable (Modifier) -> Unit>({ Tile(R.drawable.art_home, "Home", "Everything that is not in a project", "tandem-open-home", it) { vm.openTandem() } }) +
+                    projects.map { p -> @Composable { m: Modifier -> Tile(PROJECT_ART.getValue(artNameOf(p)), p.name, "${all.count { places[it.chatId] == p.id && it.status != Tandem.DONE }} open", "tandem-open-project", m) { vm.openTandem(p.id) } } } +
+                    listOf<@Composable (Modifier) -> Unit>({ Tile(R.drawable.art_box, "New project", "Its own chat, work and instructions", "tandem-page-project", it) { editing = com.aura.agent.data.ProjectInfo("", "") } })
+                tiles.chunked(2).forEach { pair ->
+                    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) { for (t in pair) t(Modifier.weight(1f)); if (pair.size == 1) Spacer(Modifier.weight(1f)) }
+                }
+            }
+            item(key = "auto") {
                 CardRow(Modifier.padding(top = 10.dp)) {
                     Column(Modifier.weight(1f)) {
                         Text("Aura may hand work over", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
@@ -103,7 +139,7 @@ fun TandemScreen(vm: MainVM) {
                     AuraSwitch(on, "tandem-auto") { vm.extras.setTandemOn(it) }
                 }
             }
-            if (mode) item(key = "brief") {
+            item(key = "brief") {
                 CardRow {
                     ArtTile(R.drawable.art_brief, 46.dp)
                     Spacer(Modifier.width(12.dp))
@@ -118,6 +154,7 @@ fun TandemScreen(vm: MainVM) {
             }
         }
     }
+    editing?.let { p -> ProjectDialog(vm, p, onMade = { vm.openTandem(it.id) }) { editing = null } }
     if (picking) {
         val start = brief?.repeatsLeft ?: (8 * 60)
         val time = rememberTimePickerState(start / 60, start % 60, android.text.format.DateFormat.is24HourFormat(app))
@@ -142,6 +179,33 @@ fun TandemScreen(vm: MainVM) {
             dismissButton = { TextButton({ removing = null }) { Text("Cancel", color = A.dim) } },
         )
     }
+}
+
+private class Idea(val art: Int, val name: String, val about: String, val start: String)
+private val IDEAS = listOf(
+    Idea(R.drawable.art_options, "Find and compare", "The best options, side by side", "Compare the best options for me: "),
+    Idea(R.drawable.art_brief, "Plan it", "Dates, steps and what to do first", "Make a plan with dates and steps for: "),
+    Idea(R.drawable.art_email, "Get it ready to send", "You only approve the last step", "Write this so that I only have to approve it: "),
+    Idea(R.drawable.art_book, "Look into it", "A short report with its sources", "Find out what is known about this and write a short report with sources: "),
+    Idea(R.drawable.art_web, "Build a page", "A finished page to look at", "Build a web page for: "),
+    Idea(R.drawable.art_deck, "Make slides", "A deck with a clear story", "Make a slide deck about: "),
+    Idea(R.drawable.art_tools, "Fix the code", "Finds it, fixes it, checks it", "Find and fix this problem in my repository: "),
+    Idea(R.drawable.art_clock, "Keep an eye on it", "Looks again and tells you", "Check this again later and tell me when it changes: "),
+)
+
+@Composable
+private fun PageHead(title: String, line: String) = Column(Modifier.padding(start = 2.dp, top = 16.dp, bottom = 12.dp)) {
+    Text(title, color = A.text, fontFamily = HeadFont, fontSize = 21.sp, lineHeight = 27.sp)
+    Text(line, color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+}
+
+@Composable
+private fun Tile(art: Int, name: String, about: String, tag: String, modifier: Modifier, onClick: () -> Unit) = Column(
+    modifier.fillMaxHeight().clip(RoundedCornerShape(18.dp)).background(A.surface).border(1.dp, A.border, RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(12.dp).testTag(tag),
+) {
+    ArtTile(art, 46.dp)
+    Text(name, color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 9.dp))
+    Text(about, color = A.dim, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.padding(top = 2.dp))
 }
 
 @Composable
@@ -236,7 +300,7 @@ internal fun TandemStrip(vm: MainVM, chatId: String?) {
     if (own == null && waiting.isEmpty()) return
     Row(
         Modifier.padding(horizontal = 16.dp, vertical = 3.dp).fillMaxWidth().clip(RoundedCornerShape(16.dp)).border(1.dp, A.border, RoundedCornerShape(16.dp)).background(A.surface)
-            .clickable { if (own != null && vm.extras.tandemMode.value) vm.openTandem(vm.extras.projectOf(own.chatId)?.id) else vm.go(Route.Tandem) }.padding(horizontal = 12.dp, vertical = 10.dp).testTag("tandem-strip"),
+            .clickable { if (own != null) vm.openTandem(vm.extras.projectOf(own.chatId)?.id) else vm.go(Route.Tandem) }.padding(horizontal = 12.dp, vertical = 10.dp).testTag("tandem-strip"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         AIcon(R.drawable.ic_tandem, tint = A.accent, size = 15.dp)

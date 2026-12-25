@@ -89,9 +89,8 @@ val LocalScene = compositionLocalOf { Scene() }
 @Composable
 fun rememberScene(vm: MainVM, wantDark: Boolean = false): Scene {
     val chosen by vm.store.bgMode.collectAsState()
-    // the drawn look has its own paper; the wallpaper comes back when Tandem is switched off
-    val drawn by vm.extras.tandemMode.collectAsState()
-    val mode = if (drawn) "default" else chosen
+    // the drawn look has its own paper, also where only Tandem wears it over a wallpaper
+    val mode = if (drawnLook(vm)) "default" else chosen
     var phase by remember { mutableStateOf(DayPhase.now()) }
     val owner = LocalLifecycleOwner.current
     val ctx = LocalContext.current.applicationContext
@@ -297,31 +296,13 @@ fun WeatherPill(vm: MainVM, modifier: Modifier = Modifier) {
 // ───────── Settings > Appearance ─────────
 
 @Composable
-fun TandemModeSettings(vm: MainVM) {
-    val on by vm.extras.tandemMode.collectAsState()
-    Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(20.dp)).background(A.surface).border(1.dp, if (on) A.accent.copy(alpha = 0.55f) else A.border, RoundedCornerShape(20.dp)).padding(12.dp)) {
-        TandemHero()
-        Row(Modifier.padding(start = 4.dp, top = 12.dp, end = 2.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Tandem", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("One chat for everything you want done, and one for each project. Aura works in the background and comes back with cards. The app opens in it, and all of it takes the drawn look.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-            }
-            Spacer(Modifier.width(10.dp))
-            AuraSwitch(on, "tandem-mode") { vm.setTandemMode(it) }
-        }
-        if (on) PillButton("Open Tandem", { vm.openTandem() }, icon = R.drawable.ic_tandem, modifier = Modifier.padding(top = 8.dp).testTag("tandem-mode-open"))
-    }
-}
-
-@Composable
 fun BackgroundThemeSettings(vm: MainVM) {
     val mode by vm.store.bgMode.collectAsState()
     val ctx = LocalContext.current
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got -> if (got.values.any { it }) WeatherRefresh.again(vm) }
     var choosing by remember { mutableStateOf(false) }
     if (choosing) PlaceDialog(vm) { choosing = false }
-    TandemModeSettings(vm)
-    Text(if (A.sketch) "Background theme. While Tandem is on, its paper is the background." else "Background theme", color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 2.dp, bottom = 8.dp))
+    Text("Background theme", color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 2.dp, bottom = 8.dp))
     CardRow {
         Column(Modifier.weight(1f)) {
             Text("Beautiful UI", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
@@ -352,5 +333,12 @@ fun BackgroundThemeSettings(vm: MainVM) {
             Text("A burning city with rising embers and smoke.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
         }
         AuraSwitch(mode == "destroyed", "bg-destroyed") { on -> vm.store.setBgMode(if (on) "destroyed" else "default") }
+    }
+    CardRow {
+        Column(Modifier.weight(1f)) {
+            Text("Drawn UI", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text("The look of Tandem for the whole app: paper, hand-drawn lines and icons, handwritten headings.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        AuraSwitch(mode == DRAWN, "bg-drawn") { on -> vm.store.setBgMode(if (on) DRAWN else "default") }
     }
 }

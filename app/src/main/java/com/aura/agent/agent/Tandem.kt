@@ -70,7 +70,7 @@ object Tandem {
 
     fun itemOf(app: App, chatId: String): TandemItem? = app.extras.tandem.value.firstOrNull { it.chatId == chatId }
 
-    fun on(app: App) = app.extras.tandemMode.value && app.extras.tandemOn.value
+    fun on(app: App) = app.extras.tandemOn.value
 
     // ------------------------------------------------------------ the one chat where everything happens, and one like it per project
 
@@ -82,7 +82,7 @@ object Tandem {
         chatId != null && chatId.startsWith("$HOME-") -> chatId.removePrefix("$HOME-").takeIf { id -> app.extras.projects.value.any { it.id == id } }
         else -> null
     }
-    fun isHome(app: App, chatId: String?) = app.extras.tandemMode.value && homeOf(app, chatId) != null
+    fun isHome(app: App, chatId: String?) = homeOf(app, chatId) != null
 
     /** the home chat of a project (or the main one), made when it is not there yet */
     suspend fun home(app: App, projectId: String? = null): String {
@@ -97,9 +97,6 @@ object Tandem {
 
     /** what belongs to a home chat: its project's work, or in the main one the work of no project */
     fun itemsOf(app: App, home: String): List<TandemItem> = app.extras.tandem.value.filter { (app.extras.projectOf(it.chatId)?.id ?: "") == home }
-
-    /** switching Tandem off also ends the daily brief; work that is under way goes on */
-    suspend fun setMode(app: App, on: Boolean) { app.extras.setTandemMode(on); if (!on) setBrief(app, null) }
 
     private const val HOME_PROMPT = "This chat is the user's home for all their work with you: they bring everything here, big and small, and come back to it for days.\n" +
         "- They see the card of every item right in this chat, with its state, its question and the buttons to answer. Do not repeat what a card says.\n" +

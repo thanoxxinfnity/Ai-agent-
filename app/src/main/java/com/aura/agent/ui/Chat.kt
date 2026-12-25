@@ -192,8 +192,7 @@ fun ChatHost(vm: MainVM) {
     var contextDialog by remember { mutableStateOf(false) }
     var branchNote by remember { mutableStateOf("") }
     val projects by vm.extras.projects.collectAsState()
-    val tandemMode by vm.extras.tandemMode.collectAsState()
-    val tandemHome = remember(currentId, tandemMode, projects) { if (com.aura.agent.agent.Tandem.isHome(vm.appRef, currentId)) com.aura.agent.agent.Tandem.homeOf(vm.appRef, currentId) else null }
+    val tandemHome = remember(currentId, projects) { com.aura.agent.agent.Tandem.homeOf(vm.appRef, currentId) }
     val chatProject by vm.extras.chatProject.collectAsState()
     var projectFilter by remember { mutableStateOf<String?>(null) }
     var projectDialog by remember { mutableStateOf<com.aura.agent.data.ProjectInfo?>(null) }
@@ -240,7 +239,7 @@ fun ChatHost(vm: MainVM) {
         drawerContent = {
             DrawerContent(
                 // the Tandem chats are opened from Tandem, not from the list
-                chats = if (tandemMode) chats.filter { !com.aura.agent.agent.Tandem.isHome(vm.appRef, it.id) } else chats, selected = currentId,
+                chats = chats.filter { !com.aura.agent.agent.Tandem.isHome(vm.appRef, it.id) }, selected = currentId,
                 onNew = { vm.openChat(null); scope.launch { drawer.close() } },
                 onOpen = { vm.openChat(it); scope.launch { drawer.close() } },
                 onRename = vm::rename, onDelete = vm::delete,
@@ -248,8 +247,8 @@ fun ChatHost(vm: MainVM) {
                 onSettings = { scope.launch { drawer.close() }; vm.go(Route.Settings) },
                 onPanels = { scope.launch { drawer.close() }; vm.go(Route.Panels) },
                 onCanvas = { scope.launch { drawer.close() }; vm.go(Route.Canvas) },
-                onTandem = { scope.launch { drawer.close() }; if (vm.extras.tandemMode.value) vm.openTandem(projectFilter) else vm.go(Route.Tandem) },
-                tandemOn = tandemMode, onTandemSwitch = { on -> scope.launch { drawer.close() }; vm.switchTandem(on, projectFilter) }, tandemNeeds = vm.extras.tandem.collectAsState().value.count { it.status == com.aura.agent.agent.Tandem.NEEDS || it.status == com.aura.agent.agent.Tandem.READY },
+                onTandem = { scope.launch { drawer.close() }; vm.go(Route.Tandem) },
+                tandemNeeds = vm.extras.tandem.collectAsState().value.count { it.status == com.aura.agent.agent.Tandem.NEEDS || it.status == com.aura.agent.agent.Tandem.READY },
                 projects = projects, chatProject = chatProject, filter = projectFilter,
                 onFilter = { projectFilter = it; vm.pendingProject.value = it },
                 onNewProject = { projectDialog = com.aura.agent.data.ProjectInfo("", "") },
@@ -1678,7 +1677,7 @@ private fun RepoRow(title: String, sub: String, selected: Boolean, lock: Boolean
 @Composable
 private fun DrawerContent(
     chats: List<ChatEntity>, selected: String?, onNew: () -> Unit, onOpen: (String) -> Unit,
-    onRename: (String, String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onPanels: () -> Unit = {}, onTandem: () -> Unit = {}, onCanvas: () -> Unit = {}, tandemNeeds: Int = 0, tandemOn: Boolean = false, onTandemSwitch: (Boolean) -> Unit = {},
+    onRename: (String, String) -> Unit, onDelete: (String) -> Unit, onSettings: () -> Unit, onPanels: () -> Unit = {}, onTandem: () -> Unit = {}, onCanvas: () -> Unit = {}, tandemNeeds: Int = 0,
     projects: List<com.aura.agent.data.ProjectInfo> = emptyList(), chatProject: Map<String, String> = emptyMap(), filter: String? = null,
     onFilter: (String?) -> Unit = {}, onNewProject: () -> Unit = {}, onEditProject: (com.aura.agent.data.ProjectInfo) -> Unit = {},
     pinned: Set<String> = emptySet(), onPin: (String, Boolean) -> Unit = { _, _ -> }, showWallpaper: Boolean = false,
@@ -1761,8 +1760,7 @@ private fun DrawerContent(
             }
             Spacer(Modifier.height(8.dp))
             DrawerRow(R.drawable.ic_tandem, R.drawable.art_bicycle, "Tandem", "drawer-tandem", onTandem) {
-                if (tandemNeeds > 0) { Text("$tandemNeeds", color = A.onAccent, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(PillShape).background(A.accent).padding(horizontal = 8.dp, vertical = 2.dp).testTag("drawer-tandem-count")); Spacer(Modifier.width(10.dp)) }
-                AuraSwitch(tandemOn, "drawer-tandem-switch", onTandemSwitch)
+                if (tandemNeeds > 0) { Text("$tandemNeeds", color = A.onAccent, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(PillShape).background(A.accent).padding(horizontal = 8.dp, vertical = 2.dp).testTag("drawer-tandem-count")) }
             }
             DrawerRow(R.drawable.ic_palette, R.drawable.art_palette, "Canvas", "drawer-canvas", onCanvas)
             DrawerRow(R.drawable.ic_sparkle, R.drawable.art_panels, "Panels", "drawer-panels", onPanels)

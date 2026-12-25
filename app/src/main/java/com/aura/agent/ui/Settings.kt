@@ -79,7 +79,7 @@ fun Field(
 
 @Composable
 fun PillButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, primary: Boolean = true, enabled: Boolean = true, loading: Boolean = false, danger: Boolean = false, icon: Int? = null) {
-    val bg = when { !enabled -> A.border; danger -> Color.Transparent; primary -> A.accent; else -> Color.Transparent }
+    val bg = when { !enabled -> if (A.sketch) A.bubble else A.border; danger -> Color.Transparent; primary -> A.accent; else -> Color.Transparent }
     val fg = when { !enabled -> A.dim; danger -> A.danger; primary -> A.onAccent; else -> A.text }
     Row(
         modifier.clip(PillShape).background(bg)

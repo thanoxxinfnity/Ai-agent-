@@ -47,7 +47,7 @@ class MainActivity : ComponentActivity() {
                     isAppearanceLightNavigationBars = !dark
                 }
             }
-            val sketch by vm.extras.tandemMode.collectAsState()
+            val sketch = com.aura.agent.ui.drawnLook(vm)
             val serif by vm.store.serifAnswers.collectAsState()
             com.aura.agent.ui.WithAppLanguage(vm) {
                 AuraTheme(dark, wallpaper = scene.mode != "default", fire = scene.mode == "destroyed", sketch = sketch) {
@@ -68,8 +68,6 @@ class MainActivity : ComponentActivity() {
         i.getStringExtra("chatId")?.let { vm.openChat(it) }
         if (!fresh) return
         when (i.action) {
-            // with Tandem switched on, the app opens in its chat
-            Intent.ACTION_MAIN -> if (!i.hasExtra("chatId") && vm.extras.tandemMode.value && vm.currentId.value == null) vm.openTandem()
             // text, a link, pictures or files shared from another app: a new chat with them in the message box
             Intent.ACTION_SEND, Intent.ACTION_SEND_MULTIPLE -> {
                 val text = listOfNotNull(i.getStringExtra(Intent.EXTRA_SUBJECT), i.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString())

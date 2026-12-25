@@ -512,13 +512,10 @@ class Extras(ctx: Context) {
     @Synchronized fun editTandem(id: String, f: (TandemItem) -> TandemItem) = saveTandem(_tandem.value.map { if (it.id == id) f(it) else it })
     @Synchronized fun removeTandem(id: String) = saveTandem(_tandem.value.filterNot { it.id == id })
     /** the AI may hand work over by itself */
-    /** Tandem itself, switched on by the user in the menu or in Settings > Appearance; the app takes the drawn look with it; [tandemOn] only says whether other chats may hand work over too */
-    private val _tandemMode = MutableStateFlow(prefs.getBoolean("tandem_mode", false))
-    val tandemMode: StateFlow<Boolean> = _tandemMode.asStateFlow()
-    fun setTandemMode(on: Boolean) { _tandemMode.value = on; prefs.edit().putBoolean("tandem_mode", on).apply() }
-    private val _tandemOn = MutableStateFlow(prefs.getBoolean("tandem_on", true))
+    /** whether other chats may hand work over to Tandem too: off for a new user, as it was for whoever had Tandem itself switched off before it became a page */
+    private val _tandemOn = MutableStateFlow(prefs.getBoolean("tandem_mode", false).let { had -> if (prefs.contains("tandem_auto")) prefs.getBoolean("tandem_auto", false) else had && prefs.getBoolean("tandem_on", true) })
     val tandemOn: StateFlow<Boolean> = _tandemOn.asStateFlow()
-    fun setTandemOn(on: Boolean) { _tandemOn.value = on; prefs.edit().putBoolean("tandem_on", on).apply() }
+    fun setTandemOn(on: Boolean) { _tandemOn.value = on; prefs.edit().putBoolean("tandem_auto", on).apply() }
 
     // ---- scheduled checks (the agent wakes itself up later) ----
     private val _sched = MutableStateFlow(runCatching { AppJson.decodeFromString<List<ScheduledCheck>>(prefs.getString("scheduled", "[]") ?: "[]") }.getOrDefault(emptyList()))

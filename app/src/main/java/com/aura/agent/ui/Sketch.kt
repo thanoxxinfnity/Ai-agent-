@@ -31,8 +31,17 @@ import com.aura.agent.R
 import kotlin.math.sin
 import androidx.compose.foundation.shape.RoundedCornerShape as PlainCorners
 
+internal const val DRAWN = "drawn"
+
+/** whether what is on the screen now is drawn: Tandem and its chats, or everything when the user chose it */
+@Composable
+fun drawnLook(vm: com.aura.agent.MainVM): Boolean {
+    val mode by vm.store.bgMode.collectAsState(); val route by vm.route.collectAsState(); val chat by vm.currentId.collectAsState()
+    return mode == DRAWN || route == com.aura.agent.Route.Tandem || route == com.aura.agent.Route.Chat && com.aura.agent.agent.Tandem.isHome(vm.appRef, chat)
+}
+
 /**
- * The drawn look: while Tandem is on, the whole app looks like Aura's own drawings. Paper behind everything, edges and lines as if
+ * The drawn look: Tandem always wears it, the whole app when it is chosen in Settings > Appearance. Everything looks like Aura's own drawings. Paper behind everything, edges and lines as if
  * drawn by hand, headings in handwriting and drawn icons. The screens do not know about it: they use [RoundedCornerShape], [border],
  * [HeadFont] and [AIcon] of this package, which draw the usual look or this one depending on the theme.
  */
@@ -128,7 +137,7 @@ internal fun Modifier.border(width: Dp, color: Color, shape: Shape = RectangleSh
 }
 
 /** the drawn icons: the line, which takes the colour it is asked for, and the flat colour printed under it */
-private val DRAWN: Map<Int, Pair<Int, Int?>> = mapOf(
+private val DRAWN_ICONS: Map<Int, Pair<Int, Int?>> = mapOf(
     R.drawable.ic_attach to (R.drawable.ink_attach to null), R.drawable.ic_back to (R.drawable.ink_back to null),
     R.drawable.ic_bolt to (R.drawable.ink_bolt to R.drawable.ink_bolt_fill), R.drawable.ic_brain to (R.drawable.ink_brain to R.drawable.ink_brain_fill),
     R.drawable.ic_branch to (R.drawable.ink_branch to R.drawable.ink_branch_fill), R.drawable.ic_chart to (R.drawable.ink_chart to R.drawable.ink_chart_fill),
@@ -157,7 +166,7 @@ private val DRAWN: Map<Int, Pair<Int, Int?>> = mapOf(
 )
 
 /** the drawn icon in place of [id], or null when there is none */
-internal fun drawnIcon(@DrawableRes id: Int): Pair<Int, Int?>? = DRAWN[id]
+internal fun drawnIcon(@DrawableRes id: Int): Pair<Int, Int?>? = DRAWN_ICONS[id]
 
 private class Doodle(@DrawableRes val id: Int, val x: Float, val y: Float, val turn: Float)
 private val DOODLES = listOf(

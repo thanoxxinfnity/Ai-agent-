@@ -1293,7 +1293,6 @@ fun ProjectDialog(vm: MainVM, project: com.aura.agent.data.ProjectInfo, onMade: 
     var name by remember(project.id) { mutableStateOf(project.name) }
     var brief by remember(project.id) { mutableStateOf(project.instructions) }
     var art by remember(project.id) { mutableStateOf(if (isNew) "" else artNameOf(project)) }
-    val tandem = vm.extras.tandemMode.collectAsState().value
     var err by remember { mutableStateOf("") }
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = A.surface,
@@ -1301,7 +1300,7 @@ fun ProjectDialog(vm: MainVM, project: com.aura.agent.data.ProjectInfo, onMade: 
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Field("Name", name, { name = it.take(40); err = "" }, placeholder = "Job search, Trip planning, App launch", tag = "project-name")
-                if (tandem) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((k, id) in PROJECT_ART) ArtTile(id, 52.dp, Modifier.border(if (art == k) 2.dp else 0.dp, if (art == k) A.accent else Color.Transparent, RoundedCornerShape(12.5.dp)).clickable { art = k }.testTag("project-art-$k"))
                 }
                 Field("Instructions for the AI (optional)", brief, { brief = it.take(4000) }, singleLine = false, minLines = 3, placeholder = "What this project is about and how the AI should work in it", tag = "project-brief")
