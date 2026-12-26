@@ -333,6 +333,10 @@ class Extras(ctx: Context) {
     /** the AI may look for a fitting skill in the public library by itself */
     val skillLibrary: StateFlow<Boolean> = _skillLib.asStateFlow()
     fun setSkillLibrary(on: Boolean) { _skillLib.value = on; prefs.edit().putBoolean("skillLibrary", on).apply() }
+    private val _skillWeb = MutableStateFlow(prefs.getBoolean("skillOnline", true))
+    /** the search for a skill also asks the online catalogue */
+    val skillOnline: StateFlow<Boolean> = _skillWeb.asStateFlow()
+    fun setSkillOnline(on: Boolean) { _skillWeb.value = on; prefs.edit().putBoolean("skillOnline", on).apply() }
     private val _ytWatch = MutableStateFlow(prefs.getBoolean("youtubeWatch", true))
     /** also watch the picture, with the user's Gemini key */
     val youtubeWatch: StateFlow<Boolean> = _ytWatch.asStateFlow()

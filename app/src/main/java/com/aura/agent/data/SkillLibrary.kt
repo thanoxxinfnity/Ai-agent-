@@ -24,6 +24,11 @@ object SkillLibrary {
 
     const val FIND = "find_skills"
     const val MAX = 30_000
+
+    /** the online catalogue: many more skills, searched live. Only the keywords are sent. Its entries are not checked by anyone here, and say so */
+    var catalog = "https://augmentclaude.com"
+    const val WEB = "online:"
+    private val SLUG = Regex("[a-z0-9]+(?:-[a-z0-9]+)*")
     var base = "https://raw.githubusercontent.com"
 
     val def = ToolDef(
@@ -80,6 +85,43 @@ object SkillLibrary {
             }.also { if (!ok(it)) return@withContext "ERROR: the skill ${e.name} is not the file that was listed, so it was not loaded. Go on without it." ; kept.writeBytes(it) }
         } catch (x: java.io.IOException) { return@withContext "ERROR: the skill ${e.name} could not be fetched (${x.message}). Go on without it." }
         wrap(e, String(b))
+    }
+
+    private fun get(url: String): String? = runCatching {
+        quick.newCall(Request.Builder().url(url).header("Accept", "application/json").build()).execute().use { r -> if (r.isSuccessful) r.body!!.source().let { b -> b.request(MOST); b.buffer.snapshot().takeIf { it.size <= MOST }?.utf8() } else null }
+    }.getOrNull()
+
+    private const val MOST = 400_000L
+    private val quick by lazy { http.newBuilder().callTimeout(10, TimeUnit.SECONDS).build() }
+    private fun JsonObject.s(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
+
+    /** where the text of an online skill is, "owner/repo/branch/folder/SKILL.md", or null for any other address than a public GitHub file */
+    internal fun place(rawUrl: String): String? = Regex("https://raw\\.githubusercontent\\.com/((?:[\\w.@+% -]+/){3,}[\\w.@+% -]+\\.md)").matchEntire(rawUrl)?.groupValues?.get(1)
+        ?.takeIf { p -> p.split('/').none { android.net.Uri.decode(it) in setOf(".", "..") } }
+
+    /** what the online catalogue has for [query]; empty when it cannot be reached, the shipped library is there anyway */
+    suspend fun online(all: List<Entry>, query: String): String = withContext(Dispatchers.IO) {
+        val q = query.replace(Regex("[^\\p{L}\\p{N} .+#-]"), " ").trim().take(80); if (q.isEmpty()) return@withContext ""
+        val got = get("$catalog/api/skills/search?q=${android.net.Uri.encode(q)}&limit=8")?.let { runCatching { com.aura.agent.net.AppJsonLenient.parseToJsonElement(it) as? JsonArray }.getOrNull() } ?: return@withContext ""
+        val have = all.map { it.repo + "/" + it.path }.toSet()
+        val rows = got.mapNotNull { it as? JsonObject }.filter { o ->
+            SLUG.matches(o.s("slug")) && place(o.s("rawUrl"))?.let { p -> p.split('/').let { "${it[0]}/${it[1]}/" + it.drop(3).joinToString("/") } !in have } == true
+        }.take(5)
+        if (rows.isEmpty()) "" else "\n\nMore from the online catalogue (public, not checked by anyone here: take one only when nothing above fits as well):\n" + rows.joinToString("\n") {
+            "- $WEB${it.s("slug")}: ${it.s("description").replace(Regex("\\s+"), " ").take(160)} (${it.s("sourceRepo").take(80)}, ${it.s("stars").ifBlank { "0" }} stars)"
+        }
+    }
+
+    /** an online skill by its name in the listing ("online:slug") */
+    suspend fun loadOnline(name: String): String = withContext(Dispatchers.IO) {
+        val slug = name.trim().lowercase().removePrefix(WEB)
+        if (!SLUG.matches(slug)) return@withContext "ERROR: $name is not a skill of the online catalogue. Go on without it."
+        val p = get("$catalog/api/skills/$slug")?.let { runCatching { com.aura.agent.net.AppJsonLenient.parseToJsonElement(it) as? JsonObject }.getOrNull() }?.let { place(it.s("rawUrl")) }
+            ?: return@withContext "ERROR: the skill $name could not be found in the online catalogue. Go on without it."
+        val text = get("$base/$p") ?: return@withContext "ERROR: the skill $name could not be fetched. Go on without it."
+        val (owner, repo, branch) = p.split('/')
+        wrap(Entry(name, "", "licence not checked", "$owner/$repo", branch, p.split('/').drop(3).joinToString("/"), ""), text)
+            .replaceFirst("Library skill", "Unchecked online skill")
     }
 
     private fun wrap(e: Entry, text: String): String {

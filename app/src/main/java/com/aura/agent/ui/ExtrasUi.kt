@@ -886,6 +886,15 @@ fun SkillLibrarySection(vm: MainVM) {
         }
         AuraSwitch(on, "skill-library") { vm.extras.setSkillLibrary(it) }
     }
+    val web by vm.extras.skillOnline.collectAsState()
+    if (on) CardRow {
+        Column(Modifier.weight(1f)) {
+            Text("Search the online catalogue too", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            Text("Many more public skills, found live. Only a few search words go to ${com.aura.agent.data.SkillLibrary.catalog.removePrefix("https://")}. These skills are written by other people and nobody has checked them, so the AI prefers the library above.",
+                color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        AuraSwitch(web, "skill-online") { vm.extras.setSkillOnline(it) }
+    }
 }
 
 /** Reading YouTube links: on or off, an optional Data API key, and a test with any link. */

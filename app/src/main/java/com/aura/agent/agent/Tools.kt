@@ -159,12 +159,16 @@ object Tools {
         if (name == "use_skill") {
             val n = a.s("name").orEmpty()
             val sk = store.enabledSkills().firstOrNull { it.name.equals(n, true) || it.id == n }
+            if (sk == null && ctx.app.extras.skillLibrary.value && ctx.app.extras.skillOnline.value && n.trim().startsWith(com.aura.agent.data.SkillLibrary.WEB, true)) return com.aura.agent.data.SkillLibrary.loadOnline(n)
             if (sk == null && ctx.app.extras.skillLibrary.value) com.aura.agent.data.SkillLibrary.entries(ctx.app).firstOrNull { it.name.equals(n, true) }
                 ?.let { return com.aura.agent.data.SkillLibrary.load(ctx.app, it) }
             return sk?.instructions ?: "ERROR: no enabled skill named '$n'. Available: ${store.enabledSkills().joinToString { it.name }}"
         }
         if (name == com.aura.agent.data.SkillLibrary.FIND) return if (!ctx.app.extras.skillLibrary.value) "The skill library is switched off in Settings; go on without it."
-            else com.aura.agent.data.SkillLibrary.listing(com.aura.agent.data.SkillLibrary.entries(ctx.app), a.s("query").orEmpty())
+            else com.aura.agent.data.SkillLibrary.entries(ctx.app).let { all ->
+                val q = a.s("query").orEmpty()
+                com.aura.agent.data.SkillLibrary.listing(all, q) + if (ctx.app.extras.skillOnline.value) com.aura.agent.data.SkillLibrary.online(all, q) else ""
+            }
         if (name == "create_skill") {
             val sk = com.aura.agent.data.Skill(
                 com.aura.agent.data.Ids.id(),
