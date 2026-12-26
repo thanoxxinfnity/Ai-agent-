@@ -38,7 +38,37 @@ data class Provider(
     val reasoning: String = "auto",
     /** model id -> why it cannot be used for normal chat (live/WebSocket only, speech, embeddings ...) */
     val blocked: Map<String, String> = emptyMap(),
+    /** models the provider has that the user did not choose: only the provider's own screen shows them */
+    val skipped: List<String> = emptyList(),
+    /** how the models were chosen: "all", "free", "paid" (a refreshed list is chosen the same way again) or "own" = one by one */
+    val pick: String = "all",
 )
+
+/** Which models of a provider are used: everything else in the app only sees Provider.models. */
+object ModelPick {
+    /** the models of [usable] that [pick] leaves out; null when the provider does not say enough for this choice, or nothing would be left */
+    fun off(usable: List<String>, free: Collection<String>, priced: Boolean, pick: String): Set<String>? = when (pick) {
+        "all" -> emptySet()
+        "free" -> if (priced) usable.filterNot { it in free }.toSet() else null
+        "paid" -> if (priced) usable.filter { it in free }.toSet() else null
+        else -> null
+    }?.takeIf { it.isEmpty() || it.size < usable.size }
+
+    /** the same choice for a freshly read model list; models that are new stay off when the user chose one by one */
+    fun again(list: List<String>, blocked: Map<String, String>, free: Collection<String>, priced: Boolean, pick: String, chosen: Collection<String>): Set<String> {
+        val usable = list.filter { (blocked[it] ?: com.aura.agent.net.ModelGuard.heuristic(it)) == null }
+        return off(usable, free, priced, pick) ?: usable.filterNot { it in chosen }.toSet().takeIf { it.size < usable.size } ?: emptySet()
+    }
+}
+
+/** This provider with a freshly read list, keeping what the user chose. */
+fun Provider.withList(l: com.aura.agent.net.ModelList): Provider {
+    val off = ModelPick.again(l.models, l.blocked, l.free, l.priced, pick, models)
+    val on = l.models.filterNot { it in off }
+    val def = defaultModel.takeIf { it.isNotBlank() && it !in off } ?: on.firstOrNull { it !in l.blocked }.orEmpty()
+    return copy(models = (if (defaultModel.isNotBlank() && def == defaultModel) on + def else on).distinct(), skipped = off.toList(), blocked = l.blocked,
+        free = l.free.toList(), priced = l.priced, contexts = l.contexts, prices = l.prices, defaultModel = if (defaultModel.isBlank()) "" else def)
+}
 
 val AppJson = Json { ignoreUnknownKeys = true; encodeDefaults = true; isLenient = true }
 

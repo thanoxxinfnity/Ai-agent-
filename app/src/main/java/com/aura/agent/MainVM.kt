@@ -685,7 +685,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         val draft = existing ?: Provider(id = Ids.id(), name = name, baseUrl = base, modelsUrl = models)
         val full = Llm.listModelsFull(draft)
         val list = full.models
-        val p = draft.copy(models = list, blocked = full.blocked, defaultModel = list.firstOrNull { it !in full.blocked }.orEmpty())
+        val p = draft.copy(models = list, skipped = emptyList(), pick = "all", blocked = full.blocked, defaultModel = list.firstOrNull { it !in full.blocked }.orEmpty())
         store.upsertProvider(p)
         store.select(p.id, p.defaultModel)
         "${list.size} models connected"
@@ -697,7 +697,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         val list = com.aura.agent.net.FreeCatalog.models(e)
         val old = com.aura.agent.net.FreeCatalog.connected(e, store.providers.value)
         val p = (old ?: Provider(id = Ids.id(), name = e.name, baseUrl = e.baseUrl, modelsUrl = e.modelsUrl))
-            .copy(models = list.models, blocked = list.blocked, free = list.models, priced = true, contexts = list.contexts, defaultModel = list.models.first())
+            .copy(models = list.models, skipped = emptyList(), pick = "all", blocked = list.blocked, free = list.models, priced = true, contexts = list.contexts, defaultModel = list.models.first())
         store.upsertProvider(p)
         if (store.activeProvider.value != p.id) store.select(p.id, p.defaultModel)
         "${list.models.size} free models connected"

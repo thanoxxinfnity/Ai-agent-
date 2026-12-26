@@ -1,7 +1,9 @@
-<resources>
+<resources xmlns:tools="http://schemas.android.com/tools">
     <style name="Theme.Aura" parent="android:Theme.Material.Light.NoActionBar">
         <item name="android:windowBackground">@color/aura_bg</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
+        <!-- some phones repaint light and dark by themselves, which turned dark words on light buttons white -->
+        <item name="android:forceDarkAllowed" tools:targetApi="q">false</item>
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">true</item>
         <item name="android:windowLayoutInDisplayCutoutMode">shortEdges</item>

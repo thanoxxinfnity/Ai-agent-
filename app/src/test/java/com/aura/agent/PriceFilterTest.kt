@@ -5,6 +5,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.aura.agent.data.Extras
 import com.aura.agent.data.Provider
 import com.aura.agent.data.fitsPrice
+import com.aura.agent.data.withList
 import com.aura.agent.net.Llm
 import com.aura.agent.net.Pricing
 import kotlinx.coroutines.runBlocking
@@ -107,11 +108,59 @@ class ProviderEditorPriceUiTest : UiBase() {
         vm().extras.setPriceFilter("all")
     }
 
+    private fun tap(tag: String) { rule.onNodeWithTag("editor-list").performScrollToNode(hasTestTag(tag)); rule.waitForIdle(); rule.onNodeWithTag(tag).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle() }
+
+    @Test fun choose_free_paid_all_or_one_by_one_and_only_those_models_are_used() {
+        rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
+        val st = vm().store; vm().extras.setPriceFilter("all")
+        st.providers.value.forEach { st.deleteProvider(it.id) }
+        st.upsertProvider(Provider("E", "Custom", "http://x/v1", "k", models = listOf("alpha-m", "beta-m", "gamma-m"), defaultModel = "alpha-m", free = listOf("beta-m"), priced = true)); st.select("E", "alpha-m")
+        fun open() { rule.runOnUiThread { vm().go(Route.Provider("E")) }; rule.waitForIdle() }
+        fun now() = st.providers.value.first { it.id == "E" }
+        open(); tap("choose-free"); tap("save-provider")
+        assertEquals(listOf("beta-m"), now().models); assertEquals(listOf("alpha-m", "gamma-m"), now().skipped); assertEquals("beta-m", now().defaultModel); assertEquals("the chat leaves the model that is gone", "beta-m", st.activeModel.value)
+        open(); tap("choose-paid"); tap("save-provider"); assertEquals(listOf("alpha-m", "gamma-m"), now().models); assertEquals("alpha-m", now().defaultModel)
+        open(); tap("use-alpha-m"); tap("use-gamma-m"); tap("save-provider")
+        assertEquals("the last one cannot be taken away", listOf("gamma-m"), now().models); assertEquals("gamma-m", now().defaultModel); assertEquals("own", now().pick)
+        open(); tap("choose-all"); tap("save-provider"); assertEquals(listOf("alpha-m", "beta-m", "gamma-m"), now().models); assertTrue(now().skipped.isEmpty())
+    }
+
+    @Test fun choose_free_without_prices_changes_nothing_and_says_why() {
+        rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
+        vm().store.upsertProvider(Provider("U", "Unpriced", "http://x/v1", "k", models = listOf("m1", "m2"), defaultModel = "m1"))
+        rule.runOnUiThread { vm().go(Route.Provider("U")) }; rule.waitForIdle()
+        tap("choose-free"); assertTrue(text("does not say which models are free or paid")); tap("save-provider")
+        assertEquals(listOf("m1", "m2"), vm().store.providers.value.first { it.id == "U" }.models)
+    }
+
     @Test fun a_provider_without_price_information_says_so() {
         rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
         vm().store.upsertProvider(Provider("U", "Unpriced", "http://x/v1", "k", models = listOf("m1", "m2"), defaultModel = "m1"))
         rule.runOnUiThread { vm().go(Route.Provider("U")) }; rule.waitForIdle()
         rule.onNodeWithTag("editor-list").performScrollToNode(hasTestTag("price-all")); rule.waitForIdle()
         assertTrue(text("does not say which of its models are free")); assertTrue(rule.onAllNodesWithTag("free-badge", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
+    }
+}
+
+class ModelPickTest {
+    private fun list(vararg m: String, free: Set<String> = emptySet(), priced: Boolean = true, blocked: Map<String, String> = emptyMap()) = com.aura.agent.net.ModelList(m.toList(), blocked, free, priced, emptyMap())
+    private val p = Provider("p", "P", "http://x", models = listOf("a", "b", "c"), defaultModel = "a", free = listOf("b"), priced = true)
+
+    @Test fun all_free_and_paid_choose_exactly_those() {
+        val m = listOf("a", "b", "c"); val pick = com.aura.agent.data.ModelPick
+        assertEquals(emptySet<String>(), pick.off(m, listOf("b"), true, "all")); assertEquals(setOf("a", "c"), pick.off(m, listOf("b"), true, "free")); assertEquals(setOf("b"), pick.off(m, listOf("b"), true, "paid"))
+        assertNull("no prices known", pick.off(m, emptyList(), false, "free")); assertNull(pick.off(m, emptyList(), false, "paid"))
+        assertNull("no free model at all", pick.off(m, emptyList(), true, "free")); assertNull("only free ones", pick.off(m, m, true, "paid"))
+    }
+
+    @Test fun a_refreshed_list_keeps_the_choice() {
+        p.copy(pick = "all").withList(list("a", "b", "c", "d")).let { assertEquals(listOf("a", "b", "c", "d"), it.models); assertTrue(it.skipped.isEmpty()) }
+        val f = p.copy(models = listOf("b"), skipped = listOf("a", "c"), pick = "free", defaultModel = "b")
+        f.withList(list("a", "b", "c", "d", "e", free = setOf("b", "e"))).let { assertEquals("a new free model comes in, a new paid one does not", listOf("b", "e"), it.models); assertEquals(listOf("a", "c", "d"), it.skipped); assertEquals("b", it.defaultModel) }
+        f.withList(list("a", "b", "c", free = setOf("a"))).let { assertEquals("b costs money now", listOf("a"), it.models); assertEquals("a", it.defaultModel) }
+        val own = p.copy(models = listOf("a", "c"), skipped = listOf("b"), pick = "own")
+        own.withList(list("a", "b", "c", "d")).let { assertEquals(listOf("a", "c"), it.models); assertEquals(listOf("b", "d"), it.skipped) }
+        own.withList(list("x", "y")).let { assertEquals("the old default is kept", listOf("x", "y").toSet() + "a", it.models.toSet()) }
+        f.withList(list("a", "b", "c", priced = false)).let { assertEquals("prices are gone: keep what was chosen", listOf("b"), it.models) }
     }
 }

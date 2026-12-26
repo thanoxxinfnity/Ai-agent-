@@ -23,6 +23,10 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.foundation.border
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.aura.agent.MainVM
@@ -706,7 +710,10 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
     var wire by remember(route) { mutableStateOf(existing?.wire ?: preset.wire) }
     var modelsUrl by remember(route) { mutableStateOf(existing?.modelsUrl ?: "") }
     var headers by remember(route) { mutableStateOf(existing?.headers?.entries?.joinToString("\n") { "${it.key}: ${it.value}" } ?: "") }
-    var models by remember(route) { mutableStateOf(existing?.models ?: emptyList()) }
+    var models by remember(route) { mutableStateOf(existing?.let { (it.models + it.skipped).distinct().let { l -> if (it.skipped.isEmpty()) l else l.sorted() } } ?: emptyList()) }
+    var off by remember(route) { mutableStateOf(existing?.skipped?.toSet() ?: emptySet()) }
+    var pick by remember(route) { mutableStateOf(existing?.pick ?: "all") }
+    var pickNote by remember(route) { mutableStateOf("") }
     var defaultModel by remember(route) { mutableStateOf(existing?.defaultModel ?: "") }
     var query by remember(route) { mutableStateOf("") }
     var busy by remember(route) { mutableStateOf(false) }
@@ -728,10 +735,16 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
         id = existing?.id ?: Ids.id(), name = name.trim(), baseUrl = baseUrl.trim().trimEnd('/'), apiKey = apiKey.trim(), wire = wire,
         modelsUrl = modelsUrl.trim(),
         headers = com.aura.agent.net.Llm.parseHeaders(headers),
-        models = models, defaultModel = defaultModel.ifBlank { models.firstOrNull().orEmpty() },
+        models = models.filter { it !in off }, skipped = models.filter { it in off }, pick = pick, defaultModel = defaultModel.ifBlank { models.firstOrNull { it !in off }.orEmpty() },
         rpm = rpm.toIntOrNull()?.coerceIn(0, 100000) ?: 0, reasoning = reasoning, blocked = blockedMap, free = freeList.filter { it in models }, priced = priced, contexts = contextMap.filterKeys { it in models }, prices = priceMap.filterKeys { it in models }, fallbackId = fallbackId,
     )
     val built = remember { mutableStateOf<Provider?>(null) }
+    fun usable(m: String) = (blockedMap[m] ?: com.aura.agent.net.ModelGuard.heuristic(m)) == null
+    /** takes over which models are off; the default is always one that is on */
+    fun choose(now: Set<String>, how: String) {
+        off = now; pick = how; pickNote = ""
+        if (defaultModel.isBlank() || defaultModel in now) defaultModel = models.firstOrNull { it !in now && usable(it) }.orEmpty()
+    }
     val badHeader = remember(headers) { com.aura.agent.net.Llm.headerProblem(headers) }
 
     val filtered = remember(models, query, priceFilter, freeList, blockedMap) { models.filter { (query.isBlank() || it.contains(query, true)) && (blockedMap[it] ?: com.aura.agent.net.ModelGuard.heuristic(it)) == null && when (priceFilter) { "free" -> it in freeList; "paid" -> it !in freeList; else -> true } } }
@@ -791,16 +804,18 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Models", color = A.text, fontFamily = HeadFont, fontSize = 20.sp, modifier = Modifier.weight(1f))
-                        Text("${models.size}", color = A.dim, fontSize = 14.sp)
+                        val can = models.count { usable(it) }
+                        if (can > 0) Text("${models.count { usable(it) && it !in off }} of $can chosen", color = A.dim, fontSize = 14.sp, modifier = Modifier.testTag("chosen-count"))
                     }
                     Spacer(Modifier.height(10.dp))
                     PillButton(if (models.isEmpty()) "Fetch models" else "Refresh models", {
                         busy = true; error = ""
                         scope.launch {
                             vm.fetchModels(build()).onSuccess { full ->
-                                val list = full.models
+                                val list = full.models; val had = models.filter { it !in off }
                                 models = list; blockedMap = full.blocked; freeList = full.free.toList(); priced = full.priced; contextMap = full.contexts; priceMap = full.prices; limitedNote = full.limitedToFree
-                                if (defaultModel.isBlank() || defaultModel !in list || defaultModel in full.blocked) defaultModel = list.firstOrNull { it !in full.blocked }.orEmpty()
+                                off = if (had.isEmpty()) emptySet() else com.aura.agent.data.ModelPick.again(list, full.blocked, full.free, full.priced, pick, had); pickNote = ""
+                                if (defaultModel.isBlank() || defaultModel !in list || defaultModel in full.blocked || defaultModel in off) defaultModel = list.firstOrNull { it !in full.blocked && it !in off }.orEmpty()
                                 if (list.isEmpty()) error = "The endpoint returned no models. Add one manually below."
                                 else if (full.blocked.isNotEmpty()) error = "${full.blocked.size} models are greyed out: they cannot do normal chat (live, speech, embedding or image models)."
                             }.onFailure { error = it.message ?: "Could not fetch models" }
@@ -816,7 +831,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                             val m = manual.trim()
                             if (m.isNotEmpty()) {
                                 val why = com.aura.agent.net.ModelGuard.heuristic(m)
-                                if (why != null) error = "$m cannot be used for chat: $why." else { error = ""; if (m !in models) models = listOf(m) + models; if (defaultModel.isBlank()) defaultModel = m; manual = "" }
+                                if (why != null) error = "$m cannot be used for chat: $why." else { error = ""; if (m !in models) models = listOf(m) + models; off = off - m; if (defaultModel.isBlank()) defaultModel = m; manual = "" }
                             }
                         }, bg = A.bubble, modifier = Modifier.padding(top = 20.dp))
                     }
@@ -830,18 +845,44 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                 val hidden = models.count { (blockedMap[it] ?: com.aura.agent.net.ModelGuard.heuristic(it)) != null }
                 if (hidden > 0) Text("$hidden models that are not for chatting (images, music, speech, embeddings) are hidden.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 4.dp).testTag("hidden-note"))
                 if (limitedNote) Text("No API key is set, so only the free models are listed: paid ones need a key. Add a key and refresh to see them all.", color = A.accent, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 4.dp).testTag("limited-note"))
+                if (models.any { usable(it) }) Column(Modifier.padding(top = 6.dp, bottom = 10.dp)) {
+                    Text("Models to use", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("all" to "Choose all", "free" to "Choose free", "paid" to "Choose paid").forEach { (k, label) ->
+                            val on = pick == k
+                            Text(label, color = if (on) A.onAccent else A.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
+                                modifier = Modifier.testTag("choose-$k").clip(PillShape).background(if (on) A.accent else A.bubble).clickable {
+                                    val now = com.aura.agent.data.ModelPick.off(models.filter { usable(it) }, freeList, priced, k)
+                                    if (now != null) choose(now, k)
+                                    else pickNote = if (!priced) "This provider does not say which models are free or paid. Tap the circles to choose them yourself." else "This provider has no $k models."
+                                }.padding(horizontal = 16.dp, vertical = 9.dp))
+                        }
+                    }
+                    Text(pickNote.ifBlank { "Only chosen models appear in Aura. Tap a circle to add or remove one, tap a name to make it the default." }, color = if (pickNote.isBlank()) A.dim else A.accent, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp).testTag("choose-note"))
+                }
+                if (models.isNotEmpty()) Text("Show", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 2.dp))
                 PriceFilterRow(priceFilter, { vm.extras.setPriceFilter(it) }, Modifier.padding(top = 6.dp)); if (!priced && models.isNotEmpty()) Text(stringResource(R.string.price_unknown), color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 4.dp)) }
             items(filtered.take(300), key = { it }) { m ->
                 val sel = m == defaultModel
                 val why = blockedMap[m] ?: com.aura.agent.net.ModelGuard.heuristic(m)
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (sel) A.bubble else Color.Transparent)
-                        .clickable(enabled = why == null) { defaultModel = m }.padding(horizontal = 12.dp, vertical = 12.dp),
+                        .clickable(enabled = why == null) { defaultModel = m; if (m in off) { off = off - m; pick = "own" } }.padding(end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    val on = m !in off
+                    Box(Modifier.size(48.dp).testTag("use-$m").clip(androidx.compose.foundation.shape.CircleShape).toggleable(on, role = androidx.compose.ui.semantics.Role.Checkbox) {
+                        if (!on) choose(off - m, "own")
+                        else if (models.count { x -> usable(x) && x !in off } > 1) choose(off + m, "own")
+                        else pickNote = "At least one model stays chosen."
+                    }.semantics { contentDescription = "Use $m" }, contentAlignment = Alignment.Center) {
+                        Box(Modifier.size(22.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (on) A.accent else Color.Transparent).border(1.5.dp, if (on) A.accent else A.dim, androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
+                            if (on) AIcon(R.drawable.ic_check, tint = A.onAccent, size = 14.dp)
+                        }
+                    }
                     Column(Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(m, color = if (why == null) A.text else A.dim.copy(alpha = 0.6f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
+                            Text(m, color = if (why == null && on) A.text else if (why == null) A.dim else A.dim.copy(alpha = 0.6f), fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
                             if (m in freeList) FreeBadge()
                         }
                         if (why != null) Text(why, color = A.dim, fontSize = 11.sp, lineHeight = 15.sp)
@@ -850,6 +891,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                 }
             }
             item {
+                if (filtered.size > 300) Text("${filtered.size - 300} more. Use the search field to find them.", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 2.dp))
                 Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PillButton("Save provider", {
                         val p = build()
@@ -883,7 +925,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                     if (p == null) err = "No [model_providers.*] table with base_url found" else {
                         name = p.name; baseUrl = p.baseUrl; apiKey = p.apiKey; wire = p.wire; modelsUrl = p.modelsUrl
                         headers = p.headers.entries.joinToString("\n") { "${it.key}: ${it.value}" }
-                        if (p.models.isNotEmpty()) { models = (p.models + models).distinct(); defaultModel = p.defaultModel }
+                        if (p.models.isNotEmpty()) { models = (p.models + models).distinct(); off = off - p.models.toSet(); defaultModel = p.defaultModel }
                         importOpen = false
                     }
                 }, modifier = Modifier.testTag("import-config-go")) { Text("Import", color = A.accent) }

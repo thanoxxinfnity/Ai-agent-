@@ -27,6 +27,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (android.os.Build.VERSION.SDK_INT >= 29) window.decorView.isForceDarkAllowed = false
         enableEdgeToEdge()
         // a share or a shortcut is handled once, not again when the screen turns
         handle(intent, fresh = savedInstanceState == null)

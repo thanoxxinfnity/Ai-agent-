@@ -13,6 +13,7 @@ import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import androidx.room.Room
+import com.aura.agent.data.withList
 import com.aura.agent.agent.AgentRunner
 import com.aura.agent.agent.CloudSession
 import com.aura.agent.data.AppDb
@@ -163,11 +164,12 @@ class App : Application() {
             try {
                 for (p in store.providers.value) {
                     val full = runCatching { withTimeout(20_000) { Llm.listModelsFull(p) } }.getOrNull()
-                    val list = full?.models.orEmpty()
-                    if (list.isEmpty()) continue
+                    if (full == null || full.models.isEmpty()) continue
                     val cur = store.providers.value.firstOrNull { it.id == p.id } ?: continue
-                    val keep = if (cur.defaultModel.isNotBlank() && cur.defaultModel !in list) list + cur.defaultModel else list
-                    store.saveProviders(store.providers.value.map { if (it.id == p.id) cur.copy(models = keep.distinct(), blocked = full?.blocked.orEmpty(), free = full?.free.orEmpty().toList(), priced = full?.priced == true, contexts = full?.contexts.orEmpty(), prices = full?.prices.orEmpty()) else it })
+                    val next = cur.withList(full)
+                    store.saveProviders(store.providers.value.map { if (it.id == p.id) next else it })
+                    // chosen "free only" and the model in use now costs money: go on with one that is still chosen
+                    if (store.activeProvider.value == p.id && store.activeModel.value in next.skipped && next.defaultModel.isNotBlank()) store.select(p.id, next.defaultModel)
                 }
                 store.modelsRefreshedAt = System.currentTimeMillis()
             } finally {

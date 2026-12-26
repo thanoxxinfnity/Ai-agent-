@@ -1224,13 +1224,13 @@ private fun EmptyState(hasModel: Boolean, onSuggest: (String) -> Unit, onSetup: 
     }
 }
 
-/** Home, Chat and Projects: one pill at the top, the page you are on dark inside it */
+/** Home, Chat and Projects: one pill at the top, the page you are on dark inside it (lighter glass at night) */
 @Composable
 private fun HomeTabs(at: Int, chatReady: Boolean, onPick: (Int) -> Unit) = Row(Modifier.clip(PillShape).background(if (A.airy) A.surface else A.bubble).padding(3.dp)) {
     listOf("Home", "Chat", "Projects").forEachIndexed { i, name ->
         val on = i == at
-        Text(name, color = if (on) A.onAccent else if (i == 1 && !chatReady) A.dim.copy(alpha = 0.5f) else A.dim, fontSize = 14.sp, fontWeight = FontWeight.Medium, fontFamily = LabelFont, maxLines = 1,
-            modifier = Modifier.testTag("tab-" + name.lowercase()).semantics { selected = on }.clip(PillShape).background(if (on) A.accent else androidx.compose.ui.graphics.Color.Transparent)
+        Text(name, color = if (on) (if (A.airy && A.dark) A.text else A.onAccent) else if (i == 1 && !chatReady) A.dim.copy(alpha = 0.5f) else A.dim, fontSize = 14.sp, fontWeight = FontWeight.Medium, fontFamily = LabelFont, maxLines = 1,
+            modifier = Modifier.testTag("tab-" + name.lowercase()).semantics { selected = on }.clip(PillShape).background(if (!on) androidx.compose.ui.graphics.Color.Transparent else if (A.airy && A.dark) androidx.compose.ui.graphics.Color.White.copy(alpha = 0.24f) else A.accent)
                 .clickable(enabled = i != 1 || chatReady) { onPick(i) }.padding(horizontal = 13.dp, vertical = 9.dp))
     }
 }
@@ -1469,6 +1469,8 @@ private fun Composer(
             // while listening the row is the voice bar: throw it away, the moving voice, stop (the words stay) and send
             if (listening) VoiceBar(level, onMicCancel, onMicStop, onSend)
             if (!listening) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                // this part takes all the room that is left, so the microphone and the send button always sit at the right edge
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
                 Box {
                     IconBtn(R.drawable.ic_attach, { plusMenu = true }, tint = A.dim, size = 38.dp, modifier = Modifier.testTag("attach"))
                     AuraMenu(plusMenu, { plusMenu = false }) {
@@ -1520,8 +1522,8 @@ private fun Composer(
                         contentAlignment = Alignment.Center,
                     ) { AIcon(R.drawable.ic_team, tint = A.accent, size = 16.dp) }
                 }
+                }
                 Spacer(Modifier.width(6.dp))
-                Spacer(Modifier.weight(0.01f))
                 // "Improve prompt": the same request, written clearer by the AI, back in the box to check before sending
                 if (improving) Box(Modifier.requiredSize(40.dp).testTag("improve-busy"), contentAlignment = Alignment.Center) {
                     PixelTiger(height = 18.dp)
