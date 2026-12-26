@@ -20,7 +20,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '10';
+const VERSION = '11';
 const PORT = parseInt(process.env.AURA_GATEWAY_PORT || '8790', 10);
 const HOST = process.env.AURA_GATEWAY_HOST || '127.0.0.1';
 const TOKEN = process.env.AURA_GATEWAY_TOKEN || '';
@@ -152,6 +152,39 @@ function callsRead(t, at) {
   return { calls, end: pos, whole: true };
 }
 
+// An advert some providers put into a model's answer ("Sponsored", a link, a question that pushes it): never shown (exec_server.py does the same).
+const AD_HEAD = /^[^A-Za-z0-9\u0900-\u097F\n`]{0,12}(?:sponsored|advertisement|promoted|\u0938\u094D\u092A\u0949\u0928\u094D\u0938\u0930\u094D\u0921|\u092A\u094D\u0930\u093E\u092F\u094B\u091C\u093F\u0924)(?: +(?:content|message|links?|results?|ads?|by[^\n:]{0,60}))?[ \t*_~|]*(:[^\n]*)?$/gim;
+const AD_LINK = /https?:\/\/|\]\(/;
+const AD_TRACKED = /^[^\n]*https?:\/\/[\w.-]*\btrygravity\.(?:com|ai)\/go\/[^\n]*$/gim;
+const AD_PARA = /\s*\S[\s\S]*?(?=\n[ \t]*\n|(?![\s\S]))/y;
+const AD_PUSH = /option|skip|sponsor|\u0935\u093F\u0915\u0932\u094D\u092A|\u0938\u094D\u0915\u093F\u092A/i;
+const quotedAt = (t, i) => { const b = t.slice(0, i); return b.split('```').length % 2 === 0 || b.slice(b.lastIndexOf('\n') + 1).split('`').length % 2 === 0; };
+
+function adEnd(t, head) {
+  const inline = !!(head[1] || '').replace(/[: \t*_]/g, '');
+  let pos = inline ? head.index : head.index + head[0].length;
+  for (let i = 0; i < 3; i++) {
+    AD_PARA.lastIndex = pos; const p = AD_PARA.exec(t);
+    if (!p) return inline ? -1 : t.length;
+    pos = p.index + p[0].length;
+    if (AD_LINK.test(p[0])) return pos;
+  }
+  return !inline && !t.slice(pos).trim() ? t.length : -1;
+}
+
+function stripAds(t) {
+  for (const head of [...t.matchAll(AD_HEAD)]) {
+    const end = quotedAt(t, head.index) ? -1 : adEnd(t, head);
+    if (end < 0) continue;
+    let rest = t.slice(end).trim();
+    if (rest.length <= 400 && !rest.includes('<') && !/\n[ \t]*\n/.test(rest) && AD_PUSH.test(rest) && !AD_LINK.test(rest)) rest = '';
+    const before = t.slice(0, head.index).trimEnd().replace(/(?:^|\n)[ \t]*(?:-{3,}|\*{3,}|_{3,})$/, '').trimEnd();
+    return (before + (rest ? '\n\n' + stripAds(rest) : '')).trim();
+  }
+  const out = t.replace(AD_TRACKED, (m, i) => (quotedAt(t, i) ? m : ''));
+  return out === t ? t : out.replace(/\n{3,}/g, '\n\n').trim();
+}
+
 function stripCalls(t) {
   const at = t.includes('<') ? callsStart(t) : -1;
   if (at < 0) return t;
@@ -200,7 +233,7 @@ function splitThink(text) {
     else inside = true;
   }
   if (inside) th.push(text.slice(last)); else answer += text.slice(last);
-  answer = stripCalls(answer);
+  answer = stripAds(stripCalls(answer));
   const fr = new RegExp(FAKE_RESULT.source, 'gi'); let f;
   while ((f = fr.exec(answer)) !== null) if (!inCode(answer, f.index, f.index + f[0].length)) { answer = answer.slice(0, f.index); break; }
   answer = answer.replace(FAKE_BLOCK, (b, tag, end, i) => (inCode(answer, i, i + b.length) || inCode(answer, i, i + tag.length + 2) ? b : ''));
@@ -797,6 +830,7 @@ async function runTask(task) {
       task.steps = step + 1; task.activity = step === 0 ? 'Thinking' : 'Working (step ' + (step + 1) + ')'; save(task);
       const r = await callModel(task, msgs, tools);
       if (r.reasoning) reasoning += (reasoning ? '\n\n' : '') + r.reasoning;
+      if (r.content && r.finish !== 'length') r.content = stripAds(r.content);
       if (!r.calls.length && tools) {
         r.calls = markupCalls(r.content || '', task.sandboxTools ? TOOLS.concat(SANDBOX_TOOLS) : TOOLS);
         if (r.calls.length) r.content = stripCalls(r.content);

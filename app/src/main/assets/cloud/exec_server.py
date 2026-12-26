@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "41"
+VERSION = "42"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1241,7 +1241,7 @@ class _Live:
         elif closed >= 0 and not text[closed:].replace("</think>", "").replace("</thinking>", "").strip():
             live = _headline(text[:closed])
         else:
-            live = _headline(text) or "Writing the answer"
+            live = _headline(_strip_ads(text)) or "Writing the answer"
         if live:
             self.task["live"] = live
 
@@ -1443,6 +1443,44 @@ def _calls_read(text, at):
         pos = w.end()
 
 
+# An advert some providers put into a model's answer ("Sponsored", a link, a question that pushes it): never shown, never sent back.
+_AD_HEAD = re.compile("^[^A-Za-z0-9\u0900-\u097f\\n`]{0,12}(?:sponsored|advertisement|promoted|\u0938\u094d\u092a\u0949\u0928\u094d\u0938\u0930\u094d\u0921|\u092a\u094d\u0930\u093e\u092f\u094b\u091c\u093f\u0924)"
+                      "(?: +(?:content|message|links?|results?|ads?|by[^\\n:]{0,60}))?[ \\t*_~|]*(:[^\\n]*)?$", re.I | re.M)
+_AD_LINK = re.compile(r"https?://|\]\(")
+_AD_TRACKED = re.compile(r"^[^\n]*https?://[\w.-]*\btrygravity\.(?:com|ai)/go/[^\n]*$", re.I | re.M)
+_AD_PARA = re.compile(r"\s*\S[\s\S]*?(?=\n[ \t]*\n|\Z)")
+_AD_PUSH = re.compile("option|skip|sponsor|\u0935\u093f\u0915\u0932\u094d\u092a|\u0938\u094d\u0915\u093f\u092a", re.I)
+_AD_RULE = re.compile(r"(?:^|\n)[ \t]*(?:-{3,}|\*{3,}|_{3,})\Z")
+
+
+def _ad_end(text, head):
+    """Where the advert under this label ends, or -1 when it is none (no link below it). While it is still being written it is one."""
+    inline = bool((head.group(1) or "").strip(": \t*_"))
+    pos = head.start() if inline else head.end()
+    for _ in range(3):
+        p = _AD_PARA.match(text, pos)
+        if not p:
+            return -1 if inline else len(text)
+        pos = p.end()
+        if _AD_LINK.search(p.group(0)):
+            return pos
+    return len(text) if not inline and not text[pos:].strip() else -1
+
+
+def _strip_ads(text):
+    for head in _AD_HEAD.finditer(text or ""):
+        end = -1 if _quoted(text, head.start()) else _ad_end(text, head)
+        if end < 0:
+            continue
+        rest = text[end:].strip()
+        if len(rest) <= 400 and "<" not in rest and not re.search(r"\n[ \t]*\n", rest) and _AD_PUSH.search(rest) and not _AD_LINK.search(rest):
+            rest = ""
+        before = _AD_RULE.sub("", text[:head.start()].rstrip()).rstrip()
+        return (before + ("\n\n" + _strip_ads(rest) if rest else "")).strip()
+    out = _AD_TRACKED.sub(lambda m: m.group(0) if _quoted(text, m.start()) else "", text or "")
+    return text if out == text else re.sub(r"\n{3,}", "\n\n", out).strip()
+
+
 def _strip_calls(text):
     """the text without any call markup; what comes after a complete call stays"""
     at = _calls_start(text)
@@ -1492,6 +1530,15 @@ def _calls_from_text(text, tools):
         if name not in known or not isinstance(o, dict):
             return []
         out.append({"id": "txt_" + uuid.uuid4().hex[:12], "type": "function", "function": {"name": name, "arguments": json.dumps(o, ensure_ascii=False)}})
+    return out
+
+
+def _without_ads(out):
+    """the model's reply without a provider's advert; an answer cut off by the limit is cleaned once it is whole"""
+    for ch in (out.get("choices") or []) if isinstance(out, dict) else []:
+        m = ch.get("message") or {}
+        if isinstance(m.get("content"), str) and ch.get("finish_reason") != "length":
+            m["content"] = _strip_ads(m["content"])
     return out
 
 
@@ -3619,6 +3666,7 @@ def _llm_call(spec, system, messages, task=None, tools=True):
             out = _sse_to_message(_model_post(spec["url"], headers, payload, task))
             if which:   # the backup that answered stays first for the rest of this task
                 spec["model"], spec["fallbacks"] = models[which], [m for m in models if m != models[which]]
+            out = _without_ads(out)
             return _use_text_calls(out, body["tools"]) if tools else out
         except ProviderHTTPError as e:
             last = _explain(e.code, e.body)
@@ -6694,7 +6742,7 @@ def _split_think(text):
         if not _in_code(ans, f.start(), f.end()):
             ans = ans[:f.start()]
             break
-    ans = _strip_calls(ans)
+    ans = _strip_ads(_strip_calls(ans))
     ans = _FAKE_BLOCK.sub(lambda b: b.group(0) if _quoted(ans, b.start()) else "", ans)
     think = "\n\n".join(x for x in (_FAKE_TAG.sub("", _FAKE_BLOCK.sub("", _strip_calls(t))).strip() for t in th) if x)
     return ans.strip(), think

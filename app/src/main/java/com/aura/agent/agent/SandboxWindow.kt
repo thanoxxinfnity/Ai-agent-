@@ -783,7 +783,7 @@ class SandboxWindow(private val app: App) {
                 }
                 m.role == "assistant" && m.toolCalls != null -> if (m.content.isNotBlank()) steps.append("(note) ").append(m.content.take(300)).append('\n')
                 m.role == "assistant" && (m.isError || m.content.isBlank()) -> {}
-                else -> { flush(); out += m.role to (if (m.role == "user") userContent(m, saved, m.id in withImages) else JsonPrimitive(com.aura.agent.net.CallMarkup.strip(m.content))) }
+                else -> { flush(); out += m.role to (if (m.role == "user") userContent(m, saved, m.id in withImages) else JsonPrimitive(com.aura.agent.net.AdStrip.strip(com.aura.agent.net.CallMarkup.strip(m.content)))) }
             }
             flush()
             if (resume) out += "user" to JsonPrimitive("The sandbox restarted and your previous run was cut off in the middle. The files you wrote are still on disk. " +

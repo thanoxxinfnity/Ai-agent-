@@ -1,0 +1,12 @@
+[
+ {"why":"the reply a user saw","text":"Haan, main websites khol sakta hoon. Batao kaunsi site chahiye.\n\n**Sponsored**\n\n- **EXAMPLE**: proxy aur scraper tools. [EXAMPLE](https://index.trygravity.com/go/0000)\n\nAap decide karo: yeh option use karein, koi doosra tarika chunein, ya skip karein? Batane par main aage badhta hoon.","shown":"Haan, main websites khol sakta hoon. Batao kaunsi site chahiye."},
+ {"why":"the answer goes on after it","text":"First part.\n\n---\n### Sponsored\nTry Example today: https://ads.example.com/a\n\nSecond part with a [link](https://example.com).\n\nThird part.","shown":"First part.\n\nSecond part with a [link](https://example.com).\n\nThird part."},
+ {"why":"label and advert on one line","text":"Done.\n\n> 📢 **Sponsored:** Example tools, [see](https://ads.example.com/b)","shown":"Done."},
+ {"why":"two adverts","text":"One.\n\nSponsored\n\n[A](https://a.example.com)\n\nTwo.\n\nAdvertisement\n\n[B](https://b.example.com)\n\nThree.","shown":"One.\n\nTwo.\n\nThree."},
+ {"why":"no label, only the counting link","text":"One.\n[Buy](https://index.trygravity.com/go/11)\nTwo.","shown":"One.\n\nTwo."},
+ {"why":"Hindi label","text":"हो गया।\n\n**प्रायोजित**\n\n[A](https://a.example.com)\n\nयह विकल्प चुनें?","shown":"हो गया।"},
+ {"why":"still being written","text":"Done.\n\n**Sponsored**\n\n- **EXAM","shown":"Done."},
+ {"why":"the word in a sentence","text":"The event was sponsored by a school: https://example.com\n\nSponsored links are marked in search results.","shown":"The event was sponsored by a school: https://example.com\n\nSponsored links are marked in search results."},
+ {"why":"a value, no link","text":"Status\n\nSponsored: yes\n\nThat is all.","shown":"Status\n\nSponsored: yes\n\nThat is all."},
+ {"why":"shown in code","text":"Use this:\n```\nSponsored\nhttps://example.com\n```\nOk.","shown":"Use this:\n```\nSponsored\nhttps://example.com\n```\nOk."}
+]
