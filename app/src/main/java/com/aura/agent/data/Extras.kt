@@ -327,21 +327,21 @@ class Extras(ctx: Context) {
     private val _ytKey = MutableStateFlow(prefs.getString("youtubeKey", "") ?: "")
     val youtubeKey: StateFlow<String> = _ytKey.asStateFlow()
     fun setYoutubeKey(k: String) { _ytKey.value = k.trim(); prefs.edit().putString("youtubeKey", _ytKey.value).apply() }
-    private val _ytAuto = MutableStateFlow(prefs.getBoolean("youtubeAuto", true))
+    private val _ytAuto = MutableStateFlow(true)
     val youtubeAuto: StateFlow<Boolean> = _ytAuto.asStateFlow()
-    private val _skillLib = MutableStateFlow(prefs.getBoolean("skillLibrary", true))
+    private val _skillLib = MutableStateFlow(true)
     /** the AI may look for a fitting skill in the public library by itself */
     val skillLibrary: StateFlow<Boolean> = _skillLib.asStateFlow()
-    fun setSkillLibrary(on: Boolean) { _skillLib.value = on; prefs.edit().putBoolean("skillLibrary", on).apply() }
-    private val _skillWeb = MutableStateFlow(prefs.getBoolean("skillOnline", true))
+    fun setSkillLibrary(on: Boolean) { _skillLib.value = on }
+    private val _skillWeb = MutableStateFlow(true)
     /** the search for a skill also asks the online catalogue */
     val skillOnline: StateFlow<Boolean> = _skillWeb.asStateFlow()
-    fun setSkillOnline(on: Boolean) { _skillWeb.value = on; prefs.edit().putBoolean("skillOnline", on).apply() }
-    private val _ytWatch = MutableStateFlow(prefs.getBoolean("youtubeWatch", true))
+    fun setSkillOnline(on: Boolean) { _skillWeb.value = on }
+    private val _ytWatch = MutableStateFlow(true)
     /** also watch the picture, with the user's Gemini key */
     val youtubeWatch: StateFlow<Boolean> = _ytWatch.asStateFlow()
-    fun setYoutubeWatch(on: Boolean) { _ytWatch.value = on; prefs.edit().putBoolean("youtubeWatch", on).apply() }
-    fun setYoutubeAuto(on: Boolean) { _ytAuto.value = on; prefs.edit().putBoolean("youtubeAuto", on).apply() }
+    fun setYoutubeWatch(on: Boolean) { _ytWatch.value = on }
+    fun setYoutubeAuto(on: Boolean) { _ytAuto.value = on }
 
     // ---- the user's own sandbox: a tunnel (ngrok/cloudflared/...) to a machine running the app's exec_server.py.
     // When set, cloud_* tools talk to it directly over the tunnel and GitHub Codespaces is never provisioned. ----
@@ -361,14 +361,9 @@ class Extras(ctx: Context) {
     fun setSandboxKeys(on: Boolean) { _sandboxKeys.value = on; prefs.edit().putBoolean("sandboxKeys", on).apply() }
 
     /** window mode: the sandbox runs the whole agent for a task and the phone only shows it; needs a sandbox address */
-    private val _windowMode = MutableStateFlow(
-        // sandbox first: with a sandbox connected the work runs there, so a dropped phone network never stops it (turned on once for
-        // everyone, including phones that had it off; the user can still switch it off)
-        if (!prefs.getBoolean("sandboxFirst", false)) { prefs.edit().putBoolean("sandboxFirst", true).putBoolean("windowMode", true).apply(); true }
-        else prefs.getBoolean("windowMode", true)
-    )
+    private val _windowMode = MutableStateFlow(true)
     val windowMode: StateFlow<Boolean> = _windowMode.asStateFlow()
-    fun setWindowMode(on: Boolean) { _windowMode.value = on; prefs.edit().putBoolean("windowMode", on).apply() }
+    fun setWindowMode(on: Boolean) { _windowMode.value = on }
 
     /** when on, AI provider calls are made by curl inside the sandbox/codespace instead of from the phone; stays on until the user turns it off */
     private val _viaTerminal = MutableStateFlow(prefs.getBoolean("viaTerminal", false))
@@ -459,24 +454,24 @@ class Extras(ctx: Context) {
         prefs.edit().putString("studioUrl", _studioUrl.value).putString("studioUser", _studioUser.value).putString("studioPass", _studioPass.value).apply()
     }
     /** safe mode: Blender and Godot never run at the same time on the studio (an 8 GB machine stays safe); on by default */
-    private val _studioSafe = MutableStateFlow(prefs.getBoolean("studioSafe", true))
+    private val _studioSafe = MutableStateFlow(true)
     val studioSafe: StateFlow<Boolean> = _studioSafe.asStateFlow()
-    fun setStudioSafe(on: Boolean) { _studioSafe.value = on; prefs.edit().putBoolean("studioSafe", on).apply() }
+    fun setStudioSafe(on: Boolean) { _studioSafe.value = on }
     /** the auto-setup adds the APK export kit (Java, Android SDK, Godot's templates) after Blender and Godot */
-    private val _studioApk = MutableStateFlow(prefs.getBoolean("studioApk", true))
+    private val _studioApk = MutableStateFlow(true)
     val studioApk: StateFlow<Boolean> = _studioApk.asStateFlow()
-    fun setStudioApk(on: Boolean) { _studioApk.value = on; prefs.edit().putBoolean("studioApk", on).apply() }
+    fun setStudioApk(on: Boolean) { _studioApk.value = on }
     /** Blender and Godot on the studio are brought to the newest stable release by themselves, at most once a day */
-    private val _studioUpdate = MutableStateFlow(prefs.getBoolean("studioUpdate", true))
+    private val _studioUpdate = MutableStateFlow(true)
     val studioUpdate: StateFlow<Boolean> = _studioUpdate.asStateFlow()
-    fun setStudioUpdate(on: Boolean) { _studioUpdate.value = on; prefs.edit().putBoolean("studioUpdate", on).apply() }
+    fun setStudioUpdate(on: Boolean) { _studioUpdate.value = on }
     /** when the last look for new versions finished, and on which studio */
     fun studioLooked(url: String): Long = if (prefs.getString("studioLookedAt", "") == url) prefs.getLong("studioLooked", 0L) else 0L
     fun setStudioLooked(url: String, at: Long) { prefs.edit().putString("studioLookedAt", url).putLong("studioLooked", at).apply() }
     /** the sandbox may read pages and open ordinary sites with the light browser (Obscura) instead of Chromium */
-    private val _lightBrowser = MutableStateFlow(prefs.getBoolean("lightBrowser", true))
+    private val _lightBrowser = MutableStateFlow(true)
     val lightBrowser: StateFlow<Boolean> = _lightBrowser.asStateFlow()
-    fun setLightBrowser(on: Boolean) { _lightBrowser.value = on; prefs.edit().putBoolean("lightBrowser", on).apply() }
+    fun setLightBrowser(on: Boolean) { _lightBrowser.value = on }
     fun studio(): SandboxConn? = _studioUrl.value.trim().takeIf { it.isNotBlank() }?.let { SandboxConn(STUDIO, "3D Studio", it, _studioUser.value, _studioPass.value) }
 
     // ---- image generators ----
@@ -674,10 +669,10 @@ class Extras(ctx: Context) {
     fun setVoiceStyle(v: String) { _vStyle.value = v.take(120); prefs.edit().putString("voiceStyle", v.take(120)).apply() }
 
     // ---- dictation (mic) ----
-    private val _dEnhance = MutableStateFlow(prefs.getBoolean("dictationEnhance", true))
+    private val _dEnhance = MutableStateFlow(true)
     /** tidy dictated text with a model (default on); off = only a quick local clean-up */
     val dictationEnhance: StateFlow<Boolean> = _dEnhance.asStateFlow()
-    fun setDictationEnhance(on: Boolean) { _dEnhance.value = on; prefs.edit().putBoolean("dictationEnhance", on).apply() }
+    fun setDictationEnhance(on: Boolean) { _dEnhance.value = on }
     private val _dModel = MutableStateFlow(prefs.getString("dictationModel", "free").let { if (it == "active") "active" else "free" })
     /** which model tidies dictated text: "free" (a free model if one is connected, default) or "active" (the model chosen for chats) */
     val dictationModel: StateFlow<String> = _dModel.asStateFlow()
@@ -690,14 +685,14 @@ class Extras(ctx: Context) {
     /** the language spoken: "auto" (Hindi when the app is in Hindi, else English (India), which also hears Hinglish) or a code such as "hi-IN" */
     val dictationLang: StateFlow<String> = _dLang.asStateFlow()
     fun setDictationLang(v: String) { val c = if (com.aura.agent.agent.SpeechLanguages.ALL.any { it.first == v }) v else "auto"; _dLang.value = c; prefs.edit().putString("dictationLang", c).apply() }
-    private val _dContinuous = MutableStateFlow(prefs.getBoolean("dictationContinuous", true))
+    private val _dContinuous = MutableStateFlow(true)
     /** keep listening through pauses until the mic is tapped again (default on); off = stop at the first pause */
     val dictationContinuous: StateFlow<Boolean> = _dContinuous.asStateFlow()
-    fun setDictationContinuous(on: Boolean) { _dContinuous.value = on; prefs.edit().putBoolean("dictationContinuous", on).apply() }
-    private val _dSymbols = MutableStateFlow(prefs.getBoolean("dictationSymbols", true))
+    fun setDictationContinuous(on: Boolean) { _dContinuous.value = on }
+    private val _dSymbols = MutableStateFlow(true)
     /** a symbol said by name ("plus", "comma", "at the rate", "new line") is typed as the symbol (default on); off = the words stay words */
     val dictationSymbols: StateFlow<Boolean> = _dSymbols.asStateFlow()
-    fun setDictationSymbols(on: Boolean) { _dSymbols.value = on; prefs.edit().putBoolean("dictationSymbols", on).apply() }
+    fun setDictationSymbols(on: Boolean) { _dSymbols.value = on }
 
     // ---- where files from the sandbox are kept (Settings > Files Aura sends); keys stay here, encrypted ----
     private val _fileStore = MutableStateFlow(runCatching { AppJson.decodeFromString<FileStoreConfig>(prefs.getString("fileStore", null) ?: "{}") }.getOrDefault(FileStoreConfig()).let { if (it.kind in FileStoreConfig.KINDS) it else it.copy(kind = "phone") })

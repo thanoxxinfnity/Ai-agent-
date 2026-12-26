@@ -306,10 +306,12 @@ object Tandem {
         if (t.status == WORKING) {
             val said = app.db.dao().messagesOnce(chatId).lastOrNull { it.role == "assistant" && !it.isError && it.content.isNotBlank() }?.content?.let { plain(it) }.orEmpty()
             val at = Ids.now()
+            val asked = app.db.dao().messagesOnce(chatId).lastOrNull()?.takeIf { it.toolName == Ask.TOOL && !it.isError }?.let { Ask.parse(it.toolArgs) }
             app.extras.editTandem(t.id) {
                 when {
                     stopped -> it.copy(status = NEEDS, question = "You stopped this. Should I go on?", options = listOf("Go on"), updatedAt = at)
                     error != null -> it.copy(status = NEEDS, note = "It stopped: " + error.take(300), question = "Should I try again?", options = listOf("Try again"), updatedAt = at)
+                    asked != null -> it.copy(status = NEEDS, note = "", question = asked.text.take(400), options = asked.options.map { o -> o.label.take(60) }, updatedAt = at)
                     sleeps != null -> it.copy(note = said.take(1200), updatedAt = at)   // it asked to be woken up: still at work
                     said.trimEnd().endsWith("?") || said.trimEnd().endsWith("？") -> it.copy(status = NEEDS, note = "", question = lastQuestion(said), updatedAt = at)
                     else -> it.copy(status = READY, note = said.take(1200).ifBlank { "Finished. Open it to see the work." }, updatedAt = at)

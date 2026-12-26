@@ -1,0 +1,15 @@
+[
+ {"why":"a choice in the middle of work, with its own suggestion","text":"The maps are here.\n\nEk cheez tay karein, phir main seedha kaam par lagta hoon:\n\n**A)** Free CC0 model site se asli airliner laaun (mera sujhav, sabse tez).\n**B)** Blender me khud airliner banau.\n**C)** Abhi ke plane ko hi rehne do.","options":3,"best":0,"own":true},
+ {"why":"the question comes after the points","text":"Build is green.\n\nA) Deploy now and polish later\nB) Take screenshots first\n\nWhich one should I do?","options":2,"best":-1,"own":true},
+ {"why":"written as options","text":"Tell me what you prefer:\n- Option 1: dark header\n- Option 2: light header (recommended)","options":2,"best":1,"own":true},
+ {"why":"money is the user's","text":"Which one do you want?\nA) Buy the $20 model\nB) Use the free one (recommended)","options":2,"best":1,"own":false},
+ {"why":"their data is theirs","text":"Kya karun, batao:\nA) Purana database delete kar doon\nB) Rehne doon","options":2,"best":-1,"own":false},
+ {"why":"pushing needs their yes","text":"Should I go on?\nA) Push it to GitHub\nB) Keep it here","options":2,"best":-1,"own":false},
+ {"why":"Hindi","text":"एक बात बताइए:\nA) पहले डिज़ाइन\nB) पहले कोड (मेरा सुझाव)","options":2,"best":1,"own":true},
+ {"why":"a quiz has many questions","text":"1. Capital of France?\nA) Paris\nB) Rome\n\n2. Capital of Italy?\nA) Paris\nB) Rome","options":0},
+ {"why":"steps are no choice","text":"What I did:\n1. Made the page\n2. Built it\n3. Sent it\n\nAnything else?","options":0},
+ {"why":"a plain list with letters","text":"The parts of the engine are:\nA) the piston\nB) the valve","options":0},
+ {"why":"sections of a text","text":"Which tool fits?\n\nA) Hammer\n\nIt is for nails and used every day.\n\nB) Saw\n\nIt is for wood.","options":0},
+ {"why":"one point only","text":"Pick this:\nA) the only one","options":0},
+ {"why":"inside an open code block","text":"Which?\n```\nA) x\nB) y","options":0}
+]

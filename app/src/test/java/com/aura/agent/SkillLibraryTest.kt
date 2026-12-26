@@ -48,6 +48,15 @@ class SkillLibraryTest {
         }
     }
 
+    @Test fun the_app_picks_fitting_skills_by_itself_and_leaves_small_talk_alone() {
+        val all = SkillLibrary.entries(app); fun fit(s: String) = SkillLibrary.fit(all, s).map { it.name }
+        for ((q, part) in listOf("Ek 3D website bana do jisme Earth aur plane ho, scroll karne par cinematic lage" to "3d", "make a godot tilemap level for my game" to "tilemap",
+            "please create powerpoint slides about our pptx template" to "pptx", "logo animation bana do" to "logo", "ek khel banao unity me" to "unity"))
+            assertTrue("$q -> ${fit(q)}", fit(q).any { part in it })
+        for (q in listOf("hello bhai kaise ho", "make it", "thanks, very good work", "kya haal hai yaar aaj ka", "what is the time in Delhi?")) assertEquals(q, emptyList<String>(), fit(q))
+        assertTrue(SkillLibrary.fitNote(all, "logo animation bana do").contains("never ask the user which")); assertEquals("", SkillLibrary.fitNote(all, "hello bhai kaise ho"))
+    }
+
     @Test fun a_skill_is_fetched_once_and_a_changed_file_is_refused() = runBlocking {
         val body = "---\nname: x\n---\n# Hello skill\nDo it well."
         val hash = java.security.MessageDigest.getInstance("SHA-256").digest(body.toByteArray()).joinToString("") { "%02x".format(it) }.take(40)

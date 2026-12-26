@@ -7,6 +7,7 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.text
@@ -195,6 +196,9 @@ fun ChatHost(vm: MainVM) {
     val tandemHome = remember(currentId, projects) { com.aura.agent.agent.Tandem.homeOf(vm.appRef, currentId) }
     val chatProject by vm.extras.chatProject.collectAsState()
     var projectFilter by remember { mutableStateOf<String?>(null) }
+    var projectsOpen by rememberSaveable { mutableStateOf(false) }
+    var lastChat by rememberSaveable { mutableStateOf<String?>(null) }
+    LaunchedEffect(currentId) { if (currentId != null) { projectsOpen = false; if (tandemHome == null) lastChat = currentId } }
     var projectDialog by remember { mutableStateOf<com.aura.agent.data.ProjectInfo?>(null) }
     val pending by vm.pending.collectAsState()
     val attachMsg by vm.attachMsg.collectAsState()
@@ -260,28 +264,21 @@ fun ChatHost(vm: MainVM) {
     ) {
         Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconBtn(R.drawable.ic_menu, { scope.launch { drawer.open() } }, Modifier.testTag("open-menu"))
-                Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
+                IconBtn(R.drawable.ic_menu, { scope.launch { drawer.open() } }, Modifier.testTag("open-menu"), bg = if (A.airy) A.surface else androidx.compose.ui.graphics.Color.Transparent)
+                if (tandemHome == null) Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                    val back = lastChat?.takeIf { id -> chats.any { it.id == id } } ?: chats.firstOrNull { !com.aura.agent.agent.Tandem.isHome(vm.appRef, it.id) }?.id
+                    HomeTabs(if (projectsOpen) 2 else if (currentId != null) 1 else 0, chatReady = back != null) { tab ->
+                        projectsOpen = tab == 2
+                        if (tab == 0) vm.openChat(null) else if (tab == 1 && currentId == null) vm.openChat(back)
+                    }
+                } else Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                     Text(
                         chat?.title ?: "Aura", color = A.text, fontFamily = HeadFont, fontWeight = FontWeight.Medium,
                         fontSize = 19.sp, lineHeight = 23.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
-                    val attached = vm.repoList(chat)
-                    val extraSeen = pendingExtra.size   // read so the label follows changes made before the first message
-                    val repoLabel = attached.firstOrNull().orEmpty() + if (attached.size > 1) "  +${attached.size - 1}" else ""
-                    if (repoLabel.isNotBlank()) Text(repoLabel, color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("repo-label"))
-                    if (messages.isNotEmpty()) {
-                        val ctxSetting by vm.store.contextTokens.collectAsState()
-                        val ctxExplicit by vm.store.contextExplicit.collectAsState()
-                        val realMap by vm.runner.realUsage.collectAsState()
-                        val ctxLimit = remember(providers, activeProvider, activeModel, ctxSetting, ctxExplicit) { vm.store.contextLimit() }
-                        val (used, estimated) = remember(messages, realMap, currentId) { com.aura.agent.agent.ContextMeter.used(messages, realMap[currentId]) }
-                        ContextGauge(used, ctxLimit, estimated, Modifier.padding(top = 2.dp))
-                    }
                 }
-                IconBtn(R.drawable.ic_plus, { vm.openChat(null); input = "" })
                 Box {
-                    IconBtn(R.drawable.ic_more, { chatMenu = true }, tint = A.dim, modifier = Modifier.testTag("chat-menu"))
+                    IconBtn(R.drawable.ic_more, { chatMenu = true }, modifier = Modifier.testTag("chat-menu"), bg = if (A.airy) A.surface else androidx.compose.ui.graphics.Color.Transparent)
                     AuraMenu(chatMenu, { chatMenu = false }) {
                         // where the work happens: repositories and phone folders
                         AuraMenuItem(stringResource(R.string.add_repository), R.drawable.ic_repo, { chatMenu = false; addRepoMode = true; newRepoFirst = false; repoPicker = true }, Modifier.testTag("menu-add-repo"))
@@ -312,7 +309,27 @@ fun ChatHost(vm: MainVM) {
                 }
             }
             if (tandemHome != null) TandemHeader(vm, tandemHome)
-            WeatherPill(vm, Modifier.align(Alignment.End).padding(end = 14.dp, bottom = 2.dp))
+            if (projectsOpen) {
+                ProjectsPage(projects, chats, chatProject, Modifier.weight(1f), onOpen = { projectsOpen = false; vm.openChat(it) }, onEdit = { projectDialog = it },
+                    onNew = { p -> projectFilter = p.id; vm.pendingProject.value = p.id; projectsOpen = false; vm.openChat(null) }, onNewProject = { projectDialog = com.aura.agent.data.ProjectInfo("", "") })
+                return@Column
+            }
+            // the chat's name, its repository and how full its memory is, small under the tabs
+            if (chat != null || vm.repoList(chat).isNotEmpty()) Column(Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 2.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+                if (tandemHome == null) chat?.let { Text(it.title, color = A.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("chat-title")) }
+                    val attached = vm.repoList(chat)
+                    val extraSeen = pendingExtra.size   // read so the label follows changes made before the first message
+                    val repoLabel = attached.firstOrNull().orEmpty() + if (attached.size > 1) "  +${attached.size - 1}" else ""
+                    if (repoLabel.isNotBlank()) Text(repoLabel, color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("repo-label"))
+                    if (messages.isNotEmpty()) {
+                        val ctxSetting by vm.store.contextTokens.collectAsState()
+                        val ctxExplicit by vm.store.contextExplicit.collectAsState()
+                        val realMap by vm.runner.realUsage.collectAsState()
+                        val ctxLimit = remember(providers, activeProvider, activeModel, ctxSetting, ctxExplicit) { vm.store.contextLimit() }
+                        val (used, estimated) = remember(messages, realMap, currentId) { com.aura.agent.agent.ContextMeter.used(messages, realMap[currentId]) }
+                        ContextGauge(used, ctxLimit, estimated, Modifier.padding(top = 2.dp))
+                    }
+            }
             val findOpen by vm.findOpen.collectAsState()
             if (findOpen) {
                 val q by vm.findQuery.collectAsState(); val at by vm.findAt.collectAsState(); val total by vm.findTotal.collectAsState()
@@ -323,7 +340,7 @@ fun ChatHost(vm: MainVM) {
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 if (messages.isEmpty() && tandemHome != null) TandemWelcome(vm, tandemHome, hasModel) { input = it }
                 else if (messages.isEmpty()) {
-                    EmptyState(hasModel = hasModel, onSuggest = { input = it }, onSetup = { vm.go(Route.Settings) }, panels = vm.extras.panels.collectAsState().value, onPanel = { vm.go(Route.PanelView(it)) }, waiting = vm.extras.scheduled.collectAsState().value.size)
+                    EmptyState(hasModel = hasModel, weather = { WeatherCard(vm) }, recent = chats.filter { !com.aura.agent.agent.Tandem.isHome(vm.appRef, it.id) }.take(3), onOpen = { vm.openChat(it) }, onSuggest = { input = it }, onSetup = { vm.go(Route.Settings) }, panels = vm.extras.panels.collectAsState().value, onPanel = { vm.go(Route.PanelView(it)) }, waiting = vm.extras.scheduled.collectAsState().value.size)
                 } else {
                     // the chat's text size (Settings > Answers): every message grows or shrinks with it
                     val scale by vm.extras.chatTextScale.collectAsState()
@@ -562,9 +579,11 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
     // copy and read-aloud buttons only under the final answer of a finished turn, not under every progress remark
     // the newest set of suggested next steps stays on screen until the user says something else, and never while the AI is working
     val suggestId = remember(messages, running) {
-        val i = messages.indexOfLast { it.role == "tool" && it.toolName == "suggest_actions" && !it.isError }
+        val i = messages.indexOfLast { it.role == "tool" && (it.toolName == "suggest_actions" || it.toolName == com.aura.agent.agent.Ask.TOOL) && !it.isError }
         if (running || i < 0 || messages.drop(i + 1).any { it.role == "user" }) null else messages[i].id
     }
+    // an answer that ends with "A) ... B) ... which one?" gets the same card to tap
+    val menuId = remember(messages, running) { messages.lastOrNull()?.takeIf { !running && it.role == "assistant" && !it.isError && it.toolCalls == null }?.id }
     val finalIds = remember(messages) {
         val set = HashSet<String>()
         messages.forEachIndexed { i, m ->
@@ -607,7 +626,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
                 Text("Or reply to change the plan", color = A.dim, fontSize = 12.sp)
             }
         }
-        itemsIndexed(rowsReversed, key = { _, r -> r.key }) { i, row -> Box(if (i == litRow) Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.accent.copy(alpha = 0.13f)).testTag("find-hit") else Modifier) { if (row is ChatRow.Steps) ToolGroup(row.steps) { summaryStep = row.steps.first().id } else { val m = (row as ChatRow.One).m; MessageItem(m, liveState, thinkLiveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId, onSuggest = { vm.send(it) }, onStop = { vm.cloudStopWaiting() }, onUser = onUser, fresh = typingOn && m.id !in atOpen) { vm.speak(m.id, m.content) } } } }
+        itemsIndexed(rowsReversed, key = { _, r -> r.key }) { i, row -> Box(if (i == litRow) Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.accent.copy(alpha = 0.13f)).testTag("find-hit") else Modifier) { if (row is ChatRow.Steps) ToolGroup(row.steps) { summaryStep = row.steps.first().id } else { val m = (row as ChatRow.One).m; MessageItem(m, liveState, thinkLiveState, restoreFor[m.id]?.let { t -> cps[t] ?: 0 }, { restoreFor[m.id]?.let { t -> confirmTurn = t } }, voiceState, vm::shareFile, vm::saveFileToPhone, vm::openPreview, vm::openEditor, showActions = !running && m.id in finalIds, suggestOk = m.id == suggestId || m.id == menuId, onSuggest = { vm.send(it) }, onStop = { vm.cloudStopWaiting() }, onUser = onUser, fresh = typingOn && m.id !in atOpen) { vm.speak(m.id, m.content) } } } }
     }
     }
     AnimatedVisibility(
@@ -657,13 +676,18 @@ private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, thin
             Column(Modifier.fillMaxWidth()) {
             if (thought.isNotBlank() || tl != null) ThinkingCard(thought, tl?.startedAt, if (tl != null && streaming == null) 0L else m.thinkMs, answering = streaming != null)
             if (text.isBlank()) return@Column
-            if (m.isError) ErrorRow(text) else AssistantText(if (typing) typed + Typewriter.CARET else text, showActions = streaming == null && showActions && !typing, restoreCount = restoreCount, onRestore = onRestore, msgId = m.id, voice = voice, onSpeak = onSpeak)
+            val menu = remember(text, suggestOk) { if (suggestOk && !typing) com.aura.agent.agent.Ask.menu(text) else null }
+            if (m.isError) ErrorRow(text) else if (menu == null || menu.before.isNotBlank()) AssistantText(if (typing) typed + Typewriter.CARET else menu?.before ?: text, showActions = streaming == null && showActions && !typing, restoreCount = restoreCount, onRestore = onRestore, msgId = m.id, voice = voice, onSpeak = onSpeak)
+            menu?.let { Spacer(Modifier.height(10.dp)); AskCard(null, it.options, onSuggest) }
             }
         }
         "note" -> {}
         "switch" -> if (m.toolName == "gateway" || m.toolName == "window") LiveWorkRow(m.content, m.createdAt, onStop) else Text(m.content, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp))
         "summary" -> SummaryRow(m)
-        else -> if (m.toolName == "suggest_actions") { if (suggestOk) SuggestedActions(m, onSuggest) } else if (m.toolName == com.aura.agent.agent.Tandem.HAND && !m.isError && !m.content.startsWith("ERROR")) TandemInChat(m) else ToolStep(m, live, onShare, onSave, onPreview, onEdit)
+        else -> if (m.toolName == com.aura.agent.agent.Ask.TOOL && !m.isError && !m.content.startsWith("ERROR")) {
+            val q = remember(m.toolArgs) { com.aura.agent.agent.Ask.parse(m.toolArgs) }
+            if (q != null) { if (suggestOk) AskCard(q.text, q.options, onSuggest) else Text(q.text, color = A.dim, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.testTag("ask-done")) }
+        } else if (m.toolName == "suggest_actions") { if (suggestOk) SuggestedActions(m, onSuggest) } else if (m.toolName == com.aura.agent.agent.Tandem.HAND && !m.isError && !m.content.startsWith("ERROR")) TandemInChat(m) else ToolStep(m, live, onShare, onSave, onPreview, onEdit)
     }
 }
 
@@ -744,6 +768,23 @@ private fun CloudWaitRow(text: String, onStop: () -> Unit) {
         }
         Spacer(Modifier.width(2.dp))
         Text("Stop", color = A.dim, fontSize = 12.sp, modifier = Modifier.clip(PillShape).clickable(onClick = onStop).padding(horizontal = 8.dp, vertical = 5.dp).testTag("cloud-stop"))
+    }
+}
+
+/** A question only the user can answer: tap an answer, or type an own one below. */
+@Composable
+private fun AskCard(question: String?, options: List<com.aura.agent.agent.Ask.Option>, onTap: (String) -> Unit) {
+    val shape = RoundedCornerShape(24.dp); val line = if (A.airy) A.glassLine else A.border
+    Column(Modifier.fillMaxWidth().clip(shape).background(if (A.airy) A.answerFill else A.surface).border(1.dp, line, shape).padding(14.dp).testTag("ask-card"), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        question?.let { Text(it, color = A.text, fontFamily = HeadFont, fontSize = 19.sp, lineHeight = 26.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 4.dp, end = 4.dp, top = 2.dp, bottom = 4.dp)) }
+        options.forEach { o ->
+            val r = RoundedCornerShape(16.dp)
+            Row(Modifier.fillMaxWidth().clip(r).background(if (o.best) A.accent else A.bubble).clickable { onTap(o.label) }.padding(horizontal = 16.dp, vertical = 13.dp).testTag("ask-option"), verticalAlignment = Alignment.CenterVertically) {
+                Text(o.label, color = if (o.best) A.onAccent else A.text, fontSize = 15.sp, lineHeight = 21.sp, modifier = Modifier.weight(1f))
+                AIcon(R.drawable.ic_chevron_right, tint = if (o.best) A.onAccent else A.dim, size = 16.dp)
+            }
+        }
+        Text("Or type your own answer below.", color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 4.dp))
     }
 }
 
@@ -836,7 +877,7 @@ private fun UserBubble(text: String, attachments: List<Attachment>, sentAt: Long
             }
         }
         if (text.isNotBlank()) Box {
-            val shape = RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)
+            val shape = if (A.airy) RoundedCornerShape(22.dp) else RoundedCornerShape(20.dp, 20.dp, 6.dp, 20.dp)
             Box(
                 Modifier.widthIn(max = 330.dp).clip(shape).background(if (menu) A.border else A.userFill).border(1.dp, A.glassLine, shape)
                     .then(if (onAction == null) Modifier else Modifier.combinedClickable(onClick = {}, onLongClick = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); menu = true }))
@@ -897,7 +938,7 @@ private fun AssistantText(text: String, showActions: Boolean, restoreCount: Int?
     val clip = LocalClipboardManager.current
     Column(Modifier.fillMaxWidth()) {
         // over a wallpaper an answer sits on glass, so it reads well whatever is behind it
-        val glass = RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp)
+        val glass = if (A.airy) RoundedCornerShape(22.dp) else RoundedCornerShape(20.dp, 20.dp, 20.dp, 6.dp)
         Column(if (A.answerFill == androidx.compose.ui.graphics.Color.Transparent) Modifier else Modifier.clip(glass).background(A.answerFill).border(1.dp, A.glassLine, glass).padding(horizontal = 14.dp, vertical = 10.dp)) {
             if (com.aura.agent.agent.ArtifactParse.has(text)) AnswerWithArtifacts(text) else SelectionContainer { Markdown(text) }
         }
@@ -995,7 +1036,7 @@ internal sealed class ChatRow(val key: String) {
             }
             return out
         }
-        private fun isStep(m: MessageEntity) = m.role == "tool" && m.toolName != "suggest_actions" && Attachments.parse(m.attachments).isEmpty() &&
+        private fun isStep(m: MessageEntity) = m.role == "tool" && m.toolName != "suggest_actions" && (m.toolName != com.aura.agent.agent.Ask.TOOL || m.isError || m.content.startsWith("ERROR")) && Attachments.parse(m.attachments).isEmpty() &&
             (m.toolName != com.aura.agent.agent.Tandem.HAND || m.isError || m.content.startsWith("ERROR"))
         private fun hidden(m: MessageEntity, live: Set<String>) = m.id !in live && (m.role == "note" ||
             (m.role == "assistant" && !m.isError && m.content.isBlank() && m.thinking.isNullOrBlank() && Attachments.parse(m.attachments).isEmpty()))
@@ -1094,20 +1135,28 @@ fun ThinkingBubbles(modifier: Modifier = Modifier, color: androidx.compose.ui.gr
 // ---------------------------------------------------------------- empty state
 
 @Composable
-private fun EmptyState(hasModel: Boolean, onSuggest: (String) -> Unit, onSetup: () -> Unit, panels: List<com.aura.agent.data.PanelMeta> = emptyList(), onPanel: (String) -> Unit = {}, waiting: Int = 0) {
+private fun EmptyState(hasModel: Boolean, onSuggest: (String) -> Unit, onSetup: () -> Unit, panels: List<com.aura.agent.data.PanelMeta> = emptyList(), onPanel: (String) -> Unit = {}, waiting: Int = 0,
+    weather: @Composable () -> Unit = {}, recent: List<ChatEntity> = emptyList(), onOpen: (String) -> Unit = {}) {
     val hour = remember { Calendar.getInstance().get(Calendar.HOUR_OF_DAY) }
     val greeting = when { hour < 5 -> "Late night"; hour < 12 -> "Good morning"; hour < 17 -> "Good afternoon"; else -> "Good evening" }
     Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 24.dp),
-        verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = if (A.sketch) 24.dp else 16.dp),
+        verticalArrangement = if (A.sketch) Arrangement.Center else Arrangement.Top, horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        if (A.sketch && androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp >= 700) DayHero(hour)
-        else AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 44.dp)
-        Spacer(Modifier.height(18.dp))
-        Text(greeting, color = A.text, fontFamily = HeadFont, fontSize = 32.sp, fontWeight = FontWeight.Normal)
-        Spacer(Modifier.height(6.dp))
-        Text(stringResource(R.string.chat_empty), color = A.dim, fontSize = 16.sp)
-        Spacer(Modifier.height(28.dp))
+        if (A.sketch) {
+            if (A.sketch && androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp >= 700) DayHero(hour)
+            else AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 44.dp)
+            Spacer(Modifier.height(18.dp))
+            Text(greeting, color = A.text, fontFamily = HeadFont, fontSize = 32.sp, fontWeight = FontWeight.Normal)
+            Spacer(Modifier.height(6.dp))
+            Text(stringResource(R.string.chat_empty), color = A.dim, fontSize = 16.sp)
+            Spacer(Modifier.height(28.dp))
+        } else {
+            Spacer(Modifier.height(22.dp))
+            Text(greeting, color = A.text, fontFamily = HeadFont, fontSize = 34.sp, lineHeight = 40.sp, fontWeight = FontWeight.Medium, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))
+            Text(stringResource(R.string.chat_empty), color = A.text.copy(alpha = 0.72f), fontSize = 18.sp, modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp))
+            Spacer(Modifier.height(22.dp))
+        }
         if (!hasModel) {
             Column(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).border(1.dp, A.border, RoundedCornerShape(18.dp)).padding(18.dp),
@@ -1125,7 +1174,15 @@ private fun EmptyState(hasModel: Boolean, onSuggest: (String) -> Unit, onSetup: 
                 "Create a GitHub repo and set up the build workflow" to R.drawable.art_branch,
                 "Fix the failing build in my latest repository" to R.drawable.art_tools,
             ).forEach { (s, art) ->
-                Row(
+                // the verb is the button, the rest says what: "Build | a notes app ..."
+                if (!A.sketch) Row(
+                    Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(24.dp)).background(A.surface).border(1.dp, if (A.airy) A.glassLine else A.border, RoundedCornerShape(24.dp)).clickable { onSuggest(s) }.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Text(s.substringBefore(' '), color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(if (A.airy) A.answerFill else A.bubble).padding(horizontal = 12.dp, vertical = 8.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(s.substringAfter(' '), color = A.text, fontSize = 15.sp, lineHeight = 20.sp, modifier = Modifier.weight(1f))
+                } else Row(
                     Modifier.fillMaxWidth().padding(vertical = 5.dp).clip(RoundedCornerShape(16.dp))
                         .border(1.dp, A.border, RoundedCornerShape(16.dp)).clickable { onSuggest(s) }
                         .padding(horizontal = 16.dp, vertical = 14.dp),
@@ -1134,6 +1191,18 @@ private fun EmptyState(hasModel: Boolean, onSuggest: (String) -> Unit, onSetup: 
                     if (A.sketch) { ArtTile(art, 38.dp); Spacer(Modifier.width(12.dp)) }
                     Text(s, color = A.text, fontSize = 15.sp, modifier = Modifier.weight(1f))
                     AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 18.dp)
+                }
+            }
+        }
+        if (!A.sketch) {
+            Spacer(Modifier.height(8.dp)); weather()
+            if (recent.isNotEmpty()) Column(Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(24.dp)).background(A.surface).border(1.dp, if (A.airy) A.glassLine else A.border, RoundedCornerShape(24.dp)).padding(vertical = 10.dp).testTag("home-recent")) {
+                Text("Pick up where you left off", color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 4.dp))
+                recent.forEach { c ->
+                    Row(Modifier.fillMaxWidth().clickable { onOpen(c.id) }.padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text(c.title, color = A.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 16.dp)
+                    }
                 }
             }
         }
@@ -1151,6 +1220,44 @@ private fun EmptyState(hasModel: Boolean, onSuggest: (String) -> Unit, onSetup: 
             }
         }
         if (waiting > 0) Text("$waiting check(s) waiting: the AI will look again by itself.", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 14.dp).testTag("home-waiting"))
+        Spacer(Modifier.height(12.dp))
+    }
+}
+
+/** Home, Chat and Projects: one pill at the top, the page you are on dark inside it */
+@Composable
+private fun HomeTabs(at: Int, chatReady: Boolean, onPick: (Int) -> Unit) = Row(Modifier.clip(PillShape).background(if (A.airy) A.surface else A.bubble).padding(3.dp)) {
+    listOf("Home", "Chat", "Projects").forEachIndexed { i, name ->
+        val on = i == at
+        Text(name, color = if (on) A.onAccent else if (i == 1 && !chatReady) A.dim.copy(alpha = 0.5f) else A.dim, fontSize = 14.sp, fontWeight = FontWeight.Medium, fontFamily = LabelFont, maxLines = 1,
+            modifier = Modifier.testTag("tab-" + name.lowercase()).semantics { selected = on }.clip(PillShape).background(if (on) A.accent else androidx.compose.ui.graphics.Color.Transparent)
+                .clickable(enabled = i != 1 || chatReady) { onPick(i) }.padding(horizontal = 13.dp, vertical = 9.dp))
+    }
+}
+
+/** The projects as a calm list of names; a tap shows a project's chats under it */
+@Composable
+private fun ProjectsPage(projects: List<com.aura.agent.data.ProjectInfo>, chats: List<ChatEntity>, chatProject: Map<String, String>, modifier: Modifier, onOpen: (String) -> Unit,
+    onEdit: (com.aura.agent.data.ProjectInfo) -> Unit, onNew: (com.aura.agent.data.ProjectInfo) -> Unit, onNewProject: () -> Unit) {
+    var open by rememberSaveable { mutableStateOf("") }
+    LazyColumn(modifier.fillMaxWidth().testTag("projects-page"), contentPadding = PaddingValues(horizontal = 24.dp, vertical = 22.dp)) {
+        if (projects.isEmpty()) item { Text("A project keeps the chats of one topic together, with instructions of its own.", color = A.text, fontSize = 18.sp, lineHeight = 26.sp, modifier = Modifier.padding(bottom = 18.dp)) }
+        items(projects, key = { it.id }) { p ->
+            val mine = chats.filter { chatProject[it.id] == p.id }
+            Column(Modifier.fillMaxWidth()) {
+                Row(Modifier.fillMaxWidth().clickable { open = if (open == p.id) "" else p.id }.padding(vertical = 13.dp).testTag("project-row"), verticalAlignment = Alignment.CenterVertically) {
+                    Text(p.name, color = if (open.isEmpty() || open == p.id) A.text else A.dim, fontFamily = HeadFont, fontSize = 23.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                    Text("${mine.size}", color = A.dim, fontSize = 14.sp)
+                }
+                if (open == p.id) Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(24.dp)).background(A.surface).border(1.dp, if (A.airy) A.glassLine else A.border, RoundedCornerShape(24.dp)).padding(vertical = 8.dp)) {
+                    mine.take(20).forEach { c -> Text(c.title, color = A.text, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.fillMaxWidth().clickable { onOpen(c.id) }.padding(horizontal = 16.dp, vertical = 11.dp)) }
+                    Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PillButton("New chat", { onNew(p) }, modifier = Modifier.testTag("project-new-chat")); PillButton("Edit", { onEdit(p) }, primary = false)
+                    }
+                }
+            }
+        }
+        item { PillButton("New project", onNewProject, primary = projects.isEmpty(), modifier = Modifier.padding(top = 14.dp).testTag("projects-new")) }
     }
 }
 
@@ -1353,7 +1460,7 @@ private fun Composer(
                 )
                 BasicTextField(
                     value, onValue, modifier = Modifier.fillMaxWidth().testTag("input"),
-                    textStyle = TextStyle(color = A.text, fontSize = 16.sp, lineHeight = 23.sp),
+                    textStyle = TextStyle(color = A.text, fontSize = 16.sp, lineHeight = 23.sp, fontFamily = BodyFont),
                     cursorBrush = SolidColor(A.accent), maxLines = 7,
                 )
             }
@@ -1632,7 +1739,7 @@ private fun RepoPicker(vm: MainVM, attach: Boolean = false, createFirst: Boolean
                         Spacer(Modifier.width(10.dp))
                         Box(Modifier.weight(1f)) {
                             if (q.isEmpty()) Text("Search your repositories", color = A.dim, fontSize = 15.sp)
-                            BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 15.sp), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth())
+                            BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 15.sp, fontFamily = BodyFont), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth())
                         }
                     }
                     if (state == "loading") Row(Modifier.padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1717,7 +1824,7 @@ private fun DrawerContent(
                 Spacer(Modifier.width(10.dp))
                 Box(Modifier.weight(1f)) {
                     if (query.isEmpty()) Text(stringResource(R.string.search_chats), color = A.dim, fontSize = 15.sp)
-                    BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 15.sp), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth())
+                    BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 15.sp, fontFamily = BodyFont), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth())
                 }
             }
             Spacer(Modifier.height(10.dp))
@@ -1824,7 +1931,7 @@ private fun ModelPicker(
                 Spacer(Modifier.width(10.dp))
                 Box(Modifier.weight(1f)) {
                     if (q.isEmpty()) Text(stringResource(R.string.search_models), color = A.dim, fontSize = 15.sp)
-                    BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 15.sp), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth())
+                    BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 15.sp, fontFamily = BodyFont), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth())
                 }
             }
             LazyColumn(Modifier.weight(1f).testTag("model-list")) {

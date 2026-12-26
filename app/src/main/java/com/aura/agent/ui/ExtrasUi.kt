@@ -640,8 +640,6 @@ fun DictationSection(vm: MainVM) {
     val which by vm.extras.dictationModel.collectAsState()
     val engine by vm.extras.dictationEngine.collectAsState()
     val lang by vm.extras.dictationLang.collectAsState()
-    val continuous by vm.extras.dictationContinuous.collectAsState()
-    val symbols by vm.extras.dictationSymbols.collectAsState()
     val appLang by vm.extras.language.collectAsState()
     @Composable fun Chip(label: String, on: Boolean, tag: String, onClick: () -> Unit) {
         Text(label, color = if (on) A.onAccent else A.text, fontSize = 13.sp, fontWeight = FontWeight.Medium,
@@ -667,27 +665,6 @@ fun DictationSection(vm: MainVM) {
     }
     if (vm.dictation.hindiOrEnglish()) Text("Hindi is written in pure Hindi (Devanagari) letters, English words in it too. What you say in English is written in English letters, even when the speech service heard it in Hindi letters.",
         color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(start = 2.dp, top = 0.dp, bottom = 10.dp).testTag("dictation-script-note"))
-    CardRow {
-        Column(Modifier.weight(1f)) {
-            Text("Keep listening through pauses", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("Speak as long as you like, with pauses: it keeps listening until you tap the mic or Send (or a minute of silence). Off: it stops at your first pause. It never sends on its own.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-        }
-        AuraSwitch(continuous, "dictation-continuous") { vm.extras.setDictationContinuous(it) }
-    }
-    CardRow {
-        Column(Modifier.weight(1f)) {
-            Text("Type symbols by name", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("Say a symbol's name and the symbol is typed, in English or Hindi: plus +, minus -, equals =, comma , full stop . question mark ? at the rate @, dot . slash / underscore _ hash #, dollar \$, double quote \", colon :, open and close bracket ( ), new line, and more. Off: the names stay words.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-        }
-        AuraSwitch(symbols, "dictation-symbols") { vm.extras.setDictationSymbols(it) }
-    }
-    CardRow {
-        Column(Modifier.weight(1f)) {
-            Text("Tidy what I say (enhance)", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("Adds punctuation, removes umm and repeated words, fixes misheard words, keeps your language. It happens after the words are in the box, so you never wait; you can always show the original.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-        }
-        AuraSwitch(enhance, "dictation-enhance") { vm.extras.setDictationEnhance(it) }
-    }
     if (enhance) {
         Text("Which model tidies it", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
         Row(Modifier.fillMaxWidth().padding(bottom = 6.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -758,7 +735,6 @@ fun CloudServicesSection(vm: MainVM) {
     var sandboxName by remember(savedSandboxName) { mutableStateOf(savedSandboxName) }
     val moreSandboxes by vm.extras.extraSandboxes.collectAsState()
     val viaTerminal by vm.extras.viaTerminal.collectAsState()
-    val windowMode by vm.extras.windowMode.collectAsState()
     var note by remember { mutableStateOf("") }
     var bad by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
@@ -787,13 +763,6 @@ fun CloudServicesSection(vm: MainVM) {
                 Text("On: the AI provider is called by your sandbox or codespace terminal (curl), not by the phone. If the phone network or hotspot drops, the work keeps going, and the temporary files and job are deleted as soon as the answer is read. It stays on until you turn it off. If no sandbox or codespace can be reached, the phone calls the provider directly.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
             }
             AuraSwitch(viaTerminal, "via-terminal") { vm.extras.setViaTerminal(it) }
-        }
-        CardRow {
-            Column(Modifier.weight(1f)) {
-                Text("Run tasks on the sandbox", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("On (recommended): with a sandbox connected, the whole task (AI and commands) runs on your sandbox and the phone only shows it. If the phone loses signal, the sandbox keeps working and everything shows once the signal returns. If the sandbox does not answer, the task waits and Aura keeps reconnecting: the work starts or goes on there as soon as it answers, and it never moves to the phone. Works with providers that speak the standard chat, Google or Messages format. Off: the AI runs on the phone and only commands run on the sandbox.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-            }
-            AuraSwitch(windowMode, "window-mode") { vm.extras.setWindowMode(it) }
         }
         val useKeys by vm.extras.sandboxKeys.collectAsState()
         val vaultKeys by vm.extras.vault.collectAsState()
@@ -860,47 +829,9 @@ fun CloudServicesSection(vm: MainVM) {
 
 // ------------------------------------------------------------------ YouTube
 
-@Composable
-fun BrowserSection(vm: MainVM) {
-    val on by vm.extras.lightBrowser.collectAsState()
-    CardRow {
-        Column(Modifier.weight(1f)) {
-            Text("Light browser (Obscura)", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("Your sandbox reads web pages with a small browser that needs much less memory than Chromium, also pages built by JavaScript. It is downloaded there once (about 70 MB). " +
-                "Chromium is still used for uploads, video, games and exact looks, and whenever the light one cannot open a site.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-        }
-        AuraSwitch(on, "light-browser") { vm.extras.setLightBrowser(it) }
-    }
-}
-
-@Composable
-fun SkillLibrarySection(vm: MainVM) {
-    val on by vm.extras.skillLibrary.collectAsState()
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val count = remember { com.aura.agent.data.SkillLibrary.entries(ctx).size }
-    CardRow {
-        Column(Modifier.weight(1f)) {
-            Text("Find skills by itself", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("$count public skills for design, web, apps, games, 3D, video, slides, documents, code and more. The AI looks for the one that fits your task and works by it, you do not need to ask. " +
-                "A skill is fetched from its own GitHub repository when it is picked, and only the exact listed version is accepted.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-        }
-        AuraSwitch(on, "skill-library") { vm.extras.setSkillLibrary(it) }
-    }
-    val web by vm.extras.skillOnline.collectAsState()
-    if (on) CardRow {
-        Column(Modifier.weight(1f)) {
-            Text("Search the online catalogue too", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("Many more public skills, found live. Only a few search words go to ${com.aura.agent.data.SkillLibrary.catalog.removePrefix("https://")}. These skills are written by other people and nobody has checked them, so the AI prefers the library above.",
-                color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-        }
-        AuraSwitch(web, "skill-online") { vm.extras.setSkillOnline(it) }
-    }
-}
-
 /** Reading YouTube links: on or off, an optional Data API key, and a test with any link. */
 @Composable
 fun YouTubeSection(vm: MainVM) {
-    val auto by vm.extras.youtubeAuto.collectAsState()
     val key by vm.extras.youtubeKey.collectAsState()
     val gw by vm.extras.gatewayUrl.collectAsState()
     val sandbox by vm.extras.sandboxUrl.collectAsState()
@@ -912,23 +843,6 @@ fun YouTubeSection(vm: MainVM) {
     val scope = rememberCoroutineScope()
     Text("When a message has a YouTube link, Aura reads the video before the AI answers: its title, channel and everything said in it (from the captions). The AI then answers knowing the video, and you can open the step to see what was read.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        CardRow {
-            Column(Modifier.weight(1f)) {
-                Text("Read YouTube links automatically", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("Off: the AI can still read a video when it decides to (the youtube_info tool).", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-            }
-            AuraSwitch(auto, "youtube-auto") { vm.extras.setYoutubeAuto(it) }
-        }
-        CardRow {
-            val watch by vm.extras.youtubeWatch.collectAsState()
-            vm.store.providers.collectAsState().value; vm.store.voiceKeyOwn.collectAsState().value
-            Column(Modifier.weight(1f)) {
-                Text("Watch the picture too", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text((if (vm.store.voiceKey().isBlank()) "Needs a Google AI key (free at aistudio.google.com): add Google AI as a provider. " else "Your Google AI key is ready. ") +
-                    "Google AI opens the public video and notes scenes, actions and text on the screen, so any model can answer about them. Google gets the link and your question. It can take up to a minute; of long videos the first ${com.aura.agent.net.VideoWatch.MAX_SECONDS / 60} minutes are watched.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-            }
-            AuraSwitch(watch, "youtube-watch") { vm.extras.setYoutubeWatch(it) }
-        }
         if (key.isNotBlank()) CardRow {
             AIcon(R.drawable.ic_check, tint = A.ok, size = 18.dp)
             Spacer(Modifier.width(10.dp))

@@ -62,8 +62,15 @@ val DarkSketch = AuraColors(
 
 private val Hand = FontFamily(Font(R.font.kalam_regular), Font(R.font.kalam_bold, FontWeight.Bold))
 
-/** the font of headings: a serif, or handwriting in the drawn look */
-val HeadFont: FontFamily @Composable @ReadOnlyComposable get() = if (LocalAura.current.sketch) Hand else FontFamily.Serif
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private fun sans(w: FontWeight) = Font(R.font.figtree, w, variationSettings = androidx.compose.ui.text.font.FontVariation.Settings(androidx.compose.ui.text.font.FontVariation.weight(w.weight)))
+/** the typeface of the airy look (Figtree, see assets/licenses) */
+internal val Sans = FontFamily(sans(FontWeight.Normal), sans(FontWeight.Medium), sans(FontWeight.SemiBold), sans(FontWeight.Bold))
+/** for text fields, which do not take the theme's typeface by themselves */
+internal val BodyFont: FontFamily? @Composable @ReadOnlyComposable get() = if (LocalAura.current.airy) Sans else null
+
+/** the font of headings: a serif, a plain one over the sky, or handwriting in the drawn look */
+val HeadFont: FontFamily @Composable @ReadOnlyComposable get() = if (LocalAura.current.sketch) Hand else if (LocalAura.current.airy) Sans else FontFamily.Serif
 /** the font of buttons and menu rows: the phone's own, or handwriting in the drawn look */
 val LabelFont: FontFamily? @Composable @ReadOnlyComposable get() = if (LocalAura.current.sketch) Hand else null
 

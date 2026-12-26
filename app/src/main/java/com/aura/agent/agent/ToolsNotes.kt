@@ -6,9 +6,10 @@ import kotlinx.serialization.json.*
 
 /** Lets the agent write down lasting decisions and rejected approaches so a later session does not repeat or undo them. */
 object ToolsNotes {
-    val NAMES = setOf("record_decision", "suggest_actions")
+    val NAMES = setOf("record_decision", "suggest_actions", Ask.TOOL)
 
     val defs: List<com.aura.agent.net.ToolDef> = listOf(
+        Ask.def,
         com.aura.agent.net.ToolDef(
             "record_decision",
             "Write down a lasting decision (kind=decision: a library, structure, approach or rule chosen on purpose) or an approach that failed or the user rejected (kind=rejected), with the reason. They are shown to every later session of this project so nobody repeats the failed path or undoes the choice by accident. Keep each to one short sentence; do not record small details.",
@@ -24,7 +25,7 @@ object ToolsNotes {
         ),
         com.aura.agent.net.ToolDef(
             "suggest_actions",
-            "Show the user up to 4 one-tap buttons under your answer for the most likely next steps (for example \"Run the build\", \"Make it dark\", \"Pay the invoice\"). Tapping a button sends its text as the user's next message. Use it at the end of an answer when there are clear next steps, not for every answer, and keep the labels short.",
+            "Show the user up to 4 one-tap buttons under your answer for the most likely next steps (for example \"Run the build\", \"Make it dark\", \"Pay the invoice\"). Tapping a button sends its text as the user's next message. Use it at the end of finished work when there are clear next steps, never for steps you could simply do now, not for every answer, and keep the labels short.",
             buildJsonObject {
                 put("type", "object")
                 putJsonObject("properties") {
@@ -57,6 +58,7 @@ object ToolsNotes {
     }
 
     suspend fun run(ctx: ToolCtx, name: String, a: JsonObject): String {
+        if (name == Ask.TOOL) return Ask.run(a)
         if (name == "suggest_actions") {
             val n = parseActions(a.toString()).size
             return if (n == 0) "ERROR: give 1 to 4 actions, each with a label and a text." else "Shown to the user as $n button(s). Do not repeat them in words: end your turn."

@@ -25,6 +25,8 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -48,8 +50,8 @@ import kotlin.random.Random
 
 /** the part of the day, which picks the sky of the "Beautiful UI" wallpaper */
 enum class DayPhase(val colors: List<Color>) {
-    MORNING(listOf(Color(0xFFA9CBEA), Color(0xFFD9C3D6), Color(0xFFE8BFC0), Color(0xFFFFDCC4))),
-    AFTERNOON(listOf(Color(0xFF9CC9F2), Color(0xFFBEDCF6), Color(0xFFDDEDF9), Color(0xFFF6F8FA))),
+    MORNING(listOf(Color(0xFF7FB1DF), Color(0xFFA3CAEA), Color(0xFFC9DFEE), Color(0xFFEFE2D8))),
+    AFTERNOON(listOf(Color(0xFF6FA7DB), Color(0xFF94C2E8), Color(0xFFB7D7EA), Color(0xFFD3DAD9))),
     SUNSET(listOf(Color(0xFF4A607F), Color(0xFF6A7397), Color(0xFF94707F), Color(0xFFB96F68), Color(0xFFA9715F))),
     NIGHT(listOf(Color(0xFF0E1030), Color(0xFF151C45), Color(0xFF26225A), Color(0xFF423568)));
 
@@ -58,6 +60,9 @@ enum class DayPhase(val colors: List<Color>) {
         fun now() = clockOverride ?: at(Calendar.getInstance().get(Calendar.HOUR_OF_DAY))
     }
 }
+
+/** the typeface of answers: plain over the sky and the fire, a serif otherwise */
+internal fun answerFont(mode: String) = when (mode) { "beautiful" -> Sans; "destroyed" -> null; else -> androidx.compose.ui.text.font.FontFamily.Serif }
 
 /** the time of day a test looks at */
 internal var clockOverride: DayPhase? = null
@@ -94,14 +99,16 @@ fun rememberScene(vm: MainVM, wantDark: Boolean = false): Scene {
     val owner = LocalLifecycleOwner.current
     val ctx = LocalContext.current.applicationContext
     val asked by WeatherRefresh.count
+    // the weather is only asked for once the user gave a place: until then the sky just follows the clock
+    val live by vm.store.weatherOn.collectAsState()
     var weather by remember(asked) { mutableStateOf(Weather.load(vm.store.weatherCache)) }
     // the sky follows the clock, checked once a minute while the app is on screen
     LaunchedEffect(mode, owner) {
         if (mode == "beautiful") owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { while (true) { phase = DayPhase.now(); delay(60_000) } }
     }
     // the last weather read shows at once; a fresh one is read when it is half an hour old, only while on screen
-    LaunchedEffect(mode, asked, owner) {
-        if (mode != "beautiful") return@LaunchedEffect
+    LaunchedEffect(mode, asked, owner, live) {
+        if (mode != "beautiful" || !live) return@LaunchedEffect
         Weather.load(vm.store.weatherCache)?.let { weather = it }
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
@@ -112,7 +119,7 @@ fun rememberScene(vm: MainVM, wantDark: Boolean = false): Scene {
             }
         }
     }
-    return Scene(mode, phase, weather.takeIf { mode == "beautiful" }, WeatherRefresh.preview.value.takeIf { mode == "beautiful" }, wantDark)
+    return Scene(mode, phase, weather.takeIf { mode == "beautiful" && live }, WeatherRefresh.preview.value.takeIf { mode == "beautiful" }, wantDark)
 }
 
 private const val WEATHER_MS = 30 * 60_000L
@@ -140,7 +147,7 @@ private fun PlaceDialog(vm: MainVM, onClose: () -> Unit) {
             runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
             return
         }
-        vm.store.weatherSpot = ""; WeatherRefresh.again(vm); onClose()
+        vm.store.weatherSpot = ""; vm.store.setWeatherOn(true); WeatherRefresh.again(vm); onClose()
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
         if (got.values.any { it }) usePhone() else why = "Aura may not use the location. Allow it in the phone's settings for Aura, or type your town."
@@ -158,7 +165,7 @@ private fun PlaceDialog(vm: MainVM, onClose: () -> Unit) {
                     if (list.isEmpty()) Text("Nothing found. Check the spelling or your internet.", color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 10.dp))
                     list.forEach { p ->
                         Text(p.place, color = A.text, fontSize = 15.sp, modifier = Modifier.fillMaxWidth().testTag("place-result")
-                            .clickable { vm.store.weatherSpot = p.save(); WeatherRefresh.again(vm); onClose() }.padding(vertical = 11.dp))
+                            .clickable { vm.store.weatherSpot = p.save(); vm.store.setWeatherOn(true); WeatherRefresh.again(vm); onClose() }.padding(vertical = 11.dp))
                     }
                 }
             }
@@ -284,23 +291,31 @@ private fun DestroyedCity() {
     }
 }
 
-/** temperature and weather on a small see-through pill; nothing when the weather is not known */
+/** the weather as a card on the home page; without a place yet, one line that asks for it. Only over the sky. */
 @Composable
-fun WeatherPill(vm: MainVM, modifier: Modifier = Modifier) {
+fun WeatherCard(vm: MainVM, modifier: Modifier = Modifier) {
     val scene = LocalScene.current
-    val now = scene.weather ?: return
+    if (scene.mode != "beautiful") return
+    val now = scene.weather
     var choosing by remember { mutableStateOf(false) }
     if (choosing) PlaceDialog(vm) { choosing = false }
-    Row(
-        modifier.clip(PillShape).background(A.boxFill).border(1.dp, A.boxLine, PillShape).clickable { choosing = true }
-            .padding(horizontal = 12.dp, vertical = 5.dp).testTag("weather-pill"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(now.icon(scene.phase == DayPhase.NIGHT), fontSize = 13.sp)
-        Spacer(Modifier.width(6.dp))
-        val part = scene.phase.name.lowercase().replaceFirstChar { it.uppercase() }
+    val part = scene.phase.name.lowercase().replaceFirstChar { it.uppercase() }
+    Column(modifier.fillMaxWidth().clip(RoundedCornerShape(24.dp)).background(A.surface).border(1.dp, A.glassLine, RoundedCornerShape(24.dp)).clickable { choosing = true }.padding(16.dp).testTag("weather-card")) {
         // a place guessed from the internet address is often another city, even another state: ask instead of showing a wrong one
-        Text(if (now.guessed) "$part \u2022 Set your place" else "$part \u2022 ${now.temp.roundToInt()}\u00B0C" + (if (now.place.isNotBlank()) " \u2022 ${now.place}" else ""), color = A.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 280.dp))
+        if (now == null || now.guessed) Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Set your place", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.clip(RoundedCornerShape(12.dp)).background(A.answerFill).padding(horizontal = 12.dp, vertical = 8.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("for live weather here.", color = A.text, fontSize = 15.sp)
+        } else {
+            Text(now.place.ifBlank { "Your place" }, color = A.text, fontSize = 15.sp, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                for ((k, v) in listOf(now.label to "${now.temp.roundToInt()}\u00B0C", "Now" to part)) Column(Modifier.weight(1f).clip(RoundedCornerShape(16.dp)).background(A.answerFill.copy(alpha = A.answerFill.alpha * 0.7f)).padding(horizontal = 14.dp, vertical = 10.dp)) {
+                    Text(k, color = A.dim, fontSize = 13.sp, maxLines = 1)
+                    Text(v, color = A.text, fontSize = 22.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+                }
+            }
+        }
     }
 }
 
@@ -309,21 +324,20 @@ fun WeatherPill(vm: MainVM, modifier: Modifier = Modifier) {
 @Composable
 fun BackgroundThemeSettings(vm: MainVM) {
     val mode by vm.store.bgMode.collectAsState()
-    val ctx = LocalContext.current
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got -> if (got.values.any { it }) WeatherRefresh.again(vm) }
     var choosing by remember { mutableStateOf(false) }
     if (choosing) PlaceDialog(vm) { choosing = false }
-    Text("Background theme", color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 2.dp, bottom = 8.dp))
-    CardRow {
-        Column(Modifier.weight(1f)) {
-            Text("Beautiful UI", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("A soft sky that follows the time of day, with live weather; text turns light or dark with it, and in dark mode the day sky is dimmed. Your location (rounded to about 1 km) goes to Open-Meteo for the weather and to Android for the place name; without the permission, ipapi.co places you by IP address.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-        }
-        AuraSwitch(mode == "beautiful", "bg-beautiful") { on ->
-            vm.store.setBgMode(if (on) "beautiful" else "default")
-            if (on && !Weather.hasLocationPermission(ctx)) runCatching { ask.launch(Weather.PERMISSIONS) }
-        }
+    Text("Background", color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(start = 2.dp, bottom = 8.dp))
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        for ((k, name) in listOf("beautiful" to "Sky", "default" to "Plain", "destroyed" to "Fire", DRAWN to "Drawn")) Text(
+            name, color = if (mode == k) A.onAccent else A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium,
+            modifier = Modifier.testTag("bg-" + if (k == DRAWN) "drawn" else k).semantics { selected = mode == k }.clip(PillShape).background(if (mode == k) A.accent else A.surface).clickable { vm.store.setBgMode(k) }.padding(horizontal = 20.dp, vertical = 11.dp))
     }
+    Text(when (mode) {
+        "beautiful" -> "A soft sky that follows the time of day, and the weather once you set a place. Your town, or your location rounded to about 1 km, then goes to Open-Meteo for the weather and to OpenStreetMap for the name of the place."
+        "destroyed" -> "A burning city with rising embers and smoke."
+        DRAWN -> "Paper, hand-drawn lines and icons, handwritten headings."
+        else -> "A calm page in one colour."
+    }, color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(start = 2.dp, top = 10.dp))
     if (mode == "beautiful") {
         Spacer(Modifier.height(8.dp))
         PillButton("Change weather place", { choosing = true }, modifier = Modifier.testTag("weather-place"))
@@ -336,20 +350,5 @@ fun BackgroundThemeSettings(vm: MainVM) {
                     .background(if (preview == k) A.accent else A.userFill).clickable { preview = k }.padding(horizontal = 14.dp, vertical = 9.dp))
             }
         }
-    }
-    Spacer(Modifier.height(10.dp))
-    CardRow {
-        Column(Modifier.weight(1f)) {
-            Text("Destroyed UI", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("A burning city with rising embers and smoke.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-        }
-        AuraSwitch(mode == "destroyed", "bg-destroyed") { on -> vm.store.setBgMode(if (on) "destroyed" else "default") }
-    }
-    CardRow {
-        Column(Modifier.weight(1f)) {
-            Text("Drawn UI", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("The look of Tandem for the whole app: paper, hand-drawn lines and icons, handwritten headings.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-        }
-        AuraSwitch(mode == DRAWN, "bg-drawn") { on -> vm.store.setBgMode(if (on) DRAWN else "default") }
     }
 }

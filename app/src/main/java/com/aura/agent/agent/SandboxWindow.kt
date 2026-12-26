@@ -177,7 +177,7 @@ class SandboxWindow(private val app: App) {
             val tasks = app.tasks.of(chatId)
             val tandem = Tandem.toolFor(app, chatId)
             put("system", app.runner.windowPrompt(github = ghToken.isNotBlank(), team = team, tandem = tandem,
-                tasks = listOf(Tandem.prompt(app, chatId), Canvas.prompt(app, chatId), com.aura.agent.data.TaskList.promptBlock(tasks)).filter { it.isNotBlank() }.joinToString("\n\n")))
+                tasks = listOf(Tandem.prompt(app, chatId), Canvas.prompt(app, chatId), com.aura.agent.data.TaskList.promptBlock(tasks)).filter { it.isNotBlank() }.joinToString("\n\n")) + app.runner.skillHint(chatId))
             if (tandem.isNotBlank()) put("tandem", tandem)
             // the chat's task list: the sandbox keeps its own copy while it works and sends back each task it changes
             put("tasks", com.aura.agent.data.AppJson.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(com.aura.agent.data.ChatTask.serializer()), tasks))
@@ -679,7 +679,8 @@ class SandboxWindow(private val app: App) {
         for (m in waiting) dao.upsertMessage(m.copy(toolName = null))
         Tandem.ended(app, row.chatId, error?.takeIf { it != STOPPED }, stopped = error == STOPPED)
         val chat = dao.chat(row.chatId)
-        if (!app.foreground && error == null) app.cloud.notifyDone(chat?.title ?: "Aura")
+        val asked = dao.messagesOnce(row.chatId).lastOrNull()?.takeIf { it.toolName == Ask.TOOL && !it.isError }?.let { Ask.parse(it.toolArgs) }
+        if (!app.foreground && error == null) { if (asked != null) app.notifyApproval(row.chatId, asked.text.take(300), heading = "Aura has a question") else app.cloud.notifyDone(chat?.title ?: "Aura") }
     }
 
     /** A chat still named after the first words of its prompt gets a real title, the way the phone's own runs name chats. */

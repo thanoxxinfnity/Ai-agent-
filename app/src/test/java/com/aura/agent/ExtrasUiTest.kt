@@ -153,10 +153,8 @@ class ExtrasUiTest : UiBase() {
     }
 
     @Test fun the_youtube_section_switches_reading_tests_a_link_and_checks_a_key() {
-        yt.use(); openSettings(); ex.setYoutubeKey(""); ex.setYoutubeAuto(true)
-        scrollTo("youtube-auto"); assertTrue(text("Read YouTube links automatically"))
-        toggle(rule.onNodeWithTag("youtube-auto").assertIsOn()); assertFalse(ex.youtubeAuto.value)
-        toggle(rule.onNodeWithTag("youtube-auto").assertIsOff()); assertTrue(ex.youtubeAuto.value)
+        yt.use(); openSettings(); ex.setYoutubeKey("")
+        assertTrue("reading and watching are simply on", ex.youtubeAuto.value && ex.youtubeWatch.value)
         scrollTo("youtube-test")
         rule.onNodeWithTag("youtube-test-link").performTextInput("https://youtu.be/dQw4w9WgXcQ")
         rule.onNodeWithTag("youtube-test").performClick()

@@ -351,7 +351,7 @@ class TandemPageUiTest : UiBase() {
             rule.runOnUiThread { vm.openChat(null) }; until { !paper() }; assertEquals("beautiful", vm.appRef.store.bgMode.value)
             // and the look can be had everywhere, like the other two
             rule.runOnUiThread { vm.go(Route.Settings) }; rule.waitForIdle(); rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("bg-drawn"))
-            tap("bg-drawn"); until { paper() }; rule.onNodeWithTag("bg-beautiful").assertIsOff()
+            tap("bg-drawn"); until { paper() }; rule.onNodeWithTag("bg-beautiful").assertIsNotSelected()
             for (r in listOf(Route.Canvas, Route.Panels, Route.Memory, Route.Chat)) { rule.runOnUiThread { vm.go(r) }; rule.waitForIdle(); assertTrue(paper()) }
         } finally { vm.appRef.store.setBgMode("default") }
     }

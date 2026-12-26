@@ -144,8 +144,10 @@ class WallpaperUiTest : UiBase() {
         val vm = vm(); val app = vm.appRef
         app.store.setGithub("gho_x", "octo")
         app.store.weatherCache = Weather.Now(22.0, 61, System.currentTimeMillis(), "New Delhi, Delhi").save()
-        assertEquals("default", app.store.bgMode.value)
-        settle(); assertFalse(has("wallpaper-beautiful")); assertFalse(has("wallpaper-destroyed")); assertFalse(has("weather-pill")); shot("default-chat")
+        // the sky is there from the start; it asks nobody for the weather before a place is set
+        assertEquals("beautiful", app.store.bgMode.value); assertFalse(app.store.weatherOn.value)
+        settle(); assertTrue(has("wallpaper-beautiful") && has("weather-card") && text("Set your place")); shot("first-start")
+        app.store.setBgMode("default"); settle(); assertFalse(has("wallpaper-beautiful")); assertFalse(has("wallpaper-destroyed")); assertFalse(has("weather-card")); shot("default-chat")
 
         val chat = com.aura.agent.data.Ids.id(); val now = com.aura.agent.data.Ids.now()
         kotlinx.coroutines.runBlocking {
@@ -160,13 +162,50 @@ class WallpaperUiTest : UiBase() {
         assertEquals("beautiful", app.store.bgMode.value); assertTrue(has("wallpaper-beautiful")); shot("beautiful-settings")
         flip("bg-destroyed"); settle()
         assertEquals("destroyed", app.store.bgMode.value); assertTrue(has("wallpaper-destroyed")); assertFalse(has("wallpaper-beautiful")); shot("destroyed-settings")
-        rule.onNodeWithTag("bg-beautiful").assertIsOff(); rule.onNodeWithTag("bg-destroyed").assertIsOn()
+        rule.onNodeWithTag("bg-beautiful").assertIsNotSelected(); rule.onNodeWithTag("bg-destroyed").assertIsSelected()
         assertEquals("kept for the next start", "destroyed", Store(ApplicationProvider.getApplicationContext()).bgMode.value)
         vm.go(Route.Chat); settle(); Thread.sleep(500); settle(); shot("destroyed-chat")
-        app.store.setBgMode("beautiful"); settle(); assertTrue(has("weather-pill")); assertTrue(text("22°C • New Delhi")); shot("beautiful-chat")
+        app.store.setBgMode("beautiful"); app.store.setWeatherOn(true); vm.openChat(null); settle(); assertTrue(has("weather-card")); assertTrue(text("22°C") && text("New Delhi")); shot("beautiful-chat")
         rule.onRoot().performTouchInput { swipeRight() }; settle(); shot("beautiful-drawer")
         rule.onRoot().performTouchInput { swipeLeft() }; settle()
         app.store.setBgMode("default"); settle()
-        assertFalse(has("wallpaper-beautiful")); assertFalse(has("weather-pill"))
+        assertFalse(has("wallpaper-beautiful")); assertFalse(has("weather-card"))
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34], qualifiers = "w393dp-h852dp-xhdpi")
+class HomeTabsUiTest : UiBase() {
+    private fun settle() { repeat(20) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(30); rule.waitForIdle() } }
+    private fun flip(tag: String) { rule.onNodeWithTag(tag).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle() }
+    private fun has(tag: String) = rule.onAllNodesWithTag(tag).fetchSemanticsNodes().isNotEmpty()
+
+    @Test fun home_chat_and_projects_are_one_tap_away_and_settings_open_one_group_at_a_time() {
+        Weather.forecastUrl = "http://127.0.0.1:1/forecast"; Weather.ipUrl = "http://127.0.0.1:1/ip"
+        val vm = vm(); val app = vm.appRef; app.store.setGithub("gho_x", "octo"); settle()
+        val chat = com.aura.agent.data.Ids.id(); val now = com.aura.agent.data.Ids.now()
+        kotlinx.coroutines.runBlocking { app.db.dao().upsertChat(com.aura.agent.data.ChatEntity(chat, "Garden plan", now, now)); app.db.dao().upsertMessage(com.aura.agent.data.MessageEntity("g1", chat, "user", "Where do the tomatoes go?", now)) }
+        settle(); assertTrue("the last chats are on the home page", has("home-recent") && text("Garden plan"))
+        rule.onNodeWithTag("tab-home").assertIsSelected()
+        flip("tab-chat"); settle(); assertEquals(chat, vm.currentId.value); assertTrue(text("Where do the tomatoes go?")); rule.onNodeWithTag("tab-chat").assertIsSelected()
+        flip("tab-projects"); settle(); assertTrue(has("projects-page")); assertFalse(has("input")); rule.onNodeWithTag("tab-projects").assertIsSelected()
+        flip("tab-chat"); settle(); assertFalse(has("projects-page")); assertEquals(chat, vm.currentId.value)
+        flip("tab-home"); settle(); assertNull(vm.currentId.value); assertTrue(has("input"))
+        com.aura.agent.ui.settingsAllOpen = false
+        try {
+            app.store.upsertProvider(com.aura.agent.data.Provider("G", "Any", "https://api.example.com/v1", "x", models = listOf("m"), defaultModel = "m"))
+            vm.go(Route.Settings); settle()
+            assertFalse(has("bg-drawn")); flip("group-look"); settle(); assertTrue(has("bg-drawn")); settingsList().performScrollToNode(hasTestTag("group-safety")); flip("group-safety"); settle(); assertFalse(has("bg-drawn"))
+        } finally { com.aura.agent.ui.settingsAllOpen = true; app.store.deleteProvider("G") }
+    }
+
+    @Test fun the_plain_page_of_before_becomes_the_sky_once_and_stays_changeable() {
+        val app = vm().appRef; val prefs = Store::class.java.getDeclaredField("prefs").apply { isAccessible = true }.get(app.store) as android.content.SharedPreferences
+        fun again() = Store(ApplicationProvider.getApplicationContext())
+        prefs.edit().remove("weatherOn").putString("bgMode", "default").commit(); again().let { assertEquals("beautiful", it.bgMode.value); assertFalse(it.weatherOn.value); it.setBgMode("default") }
+        assertEquals("the user's own choice stays", "default", again().bgMode.value)
+        prefs.edit().remove("weatherOn").putString("bgMode", "beautiful").commit(); assertTrue("who had the weather keeps it", again().weatherOn.value)
+        prefs.edit().remove("weatherOn").putString("bgMode", "destroyed").commit(); assertEquals("destroyed", again().bgMode.value)
+        app.store.setBgMode("beautiful"); app.store.setWeatherOn(false)
     }
 }

@@ -65,7 +65,7 @@ fun MemoryScreen(vm: MainVM) {
                     Spacer(Modifier.width(10.dp))
                     Box(Modifier.weight(1f)) {
                         if (query.isEmpty()) Text("Search memories", color = A.dim, fontSize = 15.sp)
-                        BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 15.sp), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth())
+                        BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 15.sp, fontFamily = BodyFont), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth())
                     }
                 }
                 if (items.isEmpty()) QuietPage(R.drawable.art_book, "Tell Aura to remember something, or add one with the plus button.", "memory-empty", "No memories yet")

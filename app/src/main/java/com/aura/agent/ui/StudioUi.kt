@@ -27,9 +27,7 @@ fun StudioSection(vm: MainVM) {
     val savedUrl by vm.extras.studioUrl.collectAsState()
     val savedUser by vm.extras.studioUser.collectAsState()
     val savedPass by vm.extras.studioPass.collectAsState()
-    val safe by vm.extras.studioSafe.collectAsState()
     val apk by vm.extras.studioApk.collectAsState()
-    val autoUpdate by vm.extras.studioUpdate.collectAsState()
     val conn by vm.studio.conn.collectAsState()
     val info by vm.studio.info.collectAsState()
     val problem by vm.studio.problem.collectAsState()
@@ -70,27 +68,6 @@ fun StudioSection(vm: MainVM) {
             if (savedUrl.isNotBlank()) PillButton("Disconnect", {
                 vm.extras.setStudio("", "", ""); vm.studio.forget(); url = ""; user = ""; pass = ""; bad = false; note = "Disconnected. The AI no longer has the 3D tools."
             }, primary = false, danger = true, modifier = Modifier.testTag("studio-remove"))
-        }
-        CardRow {
-            Column(Modifier.weight(1f)) {
-                Text("Safe mode: one tool at a time", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("On: Blender and Godot never run at the same time on the studio (each waits for the other), so a machine with 8 GB of memory stays safe. The setup always installs them one after the other: first Blender, then Godot.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-            }
-            AuraSwitch(safe, "studio-safe") { vm.extras.setStudioSafe(it) }
-        }
-        CardRow {
-            Column(Modifier.weight(1f)) {
-                Text("Include the APK export kit", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("Auto-Setup also adds what Godot needs to build Android APKs: Java 17, the Android SDK and Godot's export templates (about 2 GB on the studio).", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-            }
-            AuraSwitch(apk, "studio-apk") { vm.extras.setStudioApk(it) }
-        }
-        CardRow {
-            Column(Modifier.weight(1f)) {
-                Text("Update by itself", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("Once a day Aura looks for a newer stable Blender and Godot and installs it on the studio, when nothing is running there. The new version must pass its checksum and start; if not, yours stays. The version before is kept as blender-previous and godot-previous.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-            }
-            AuraSwitch(autoUpdate, "studio-update") { vm.extras.setStudioUpdate(it) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             PillButton(if (settingUp) "Setting up..." else "Auto-Setup Tools", { vm.studio.startSetup() }, enabled = savedUrl.isNotBlank() && !settingUp, loading = settingUp, modifier = Modifier.testTag("studio-setup"))

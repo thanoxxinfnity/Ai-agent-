@@ -256,7 +256,7 @@ private fun ColumnScope.TeamEditor(vm: MainVM, start: AiTeam, isNew: Boolean, te
                     // a new name for this member: its own among the members, 1 to 35 characters
                     val issue = Teams.memberNameProblem(newName, m.id, draft.members)
                     Column(Modifier.weight(1f)) {
-                        BasicTextField(newName, { newName = it.take(Teams.NAME_MAX) }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 14.sp),
+                        BasicTextField(newName, { newName = it.take(Teams.NAME_MAX) }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 14.sp, fontFamily = BodyFont),
                             cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(A.surface)
                                 .padding(horizontal = 8.dp, vertical = 6.dp).testTag("member-rename-field"))
                         Text(issue ?: Teams.modelLabel(m, vm.store).let { Teams.shortName(it) }, color = if (issue != null) A.danger else A.dim, fontSize = 11.sp,
@@ -315,7 +315,7 @@ private fun ColumnScope.MemberPicker(vm: MainVM, have: List<TeamMember>, onBack:
         Spacer(Modifier.width(8.dp))
         Box(Modifier.weight(1f)) {
             if (q.isEmpty()) Text("Search models", color = A.dim, fontSize = 14.sp)
-            BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 14.sp), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth().testTag("picker-search"))
+            BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 14.sp, fontFamily = BodyFont), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth().testTag("picker-search"))
         }
     }
     val shown = ranked.filter { q.isBlank() || it.second.contains(q.trim(), true) || it.first.name.contains(q.trim(), true) }
@@ -368,7 +368,7 @@ private fun ColumnScope.LeadPicker(vm: MainVM, providerId: String, model: String
         Spacer(Modifier.width(8.dp))
         Box(Modifier.weight(1f)) {
             if (q.isEmpty()) Text("Search models", color = A.dim, fontSize = 14.sp)
-            BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 14.sp), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth().testTag("lead-search"))
+            BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 14.sp, fontFamily = BodyFont), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth().testTag("lead-search"))
         }
     }
     val shown = ranked.filter { q.isBlank() || it.second.contains(q.trim(), true) || it.first.name.contains(q.trim(), true) }

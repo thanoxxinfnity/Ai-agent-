@@ -365,13 +365,13 @@ class DictationUiTest : UiBase() {
         rule.onNodeWithTag("input").assertTextContains("umm hello there")
         // settings
         rule.runOnUiThread { vm().go(Route.Settings) }; rule.waitForIdle()
-        rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("dictation-enhance")); rule.waitForIdle()
+        rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("dictation-model-free")); rule.waitForIdle()
         assertTrue(text("Voice typing")); assertTrue(text("No beep"))
         // online speech is the default; the language and listening through pauses can be chosen
         assertEquals("online", vm().extras.dictationEngine.value)
         rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("dictation-engine-online")); rule.waitForIdle()
         screenAll("build/voice-settings.png")
-        rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("dictation-enhance")); rule.waitForIdle()
+        rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("dictation-model-free")); rule.waitForIdle()
         rule.onNodeWithTag("dictation-engine-online").assertExists(); rule.onNodeWithTag("dictation-lang-auto").assertExists()
         // it is Aura's speech-to-text; no other brand is named
         assertTrue(text("Aura Speech-to-Text (online)"))
@@ -383,11 +383,10 @@ class DictationUiTest : UiBase() {
         rule.onNodeWithTag("dictation-lang-hi-IN").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle()
         assertEquals("hi-IN", vm().extras.dictationLang.value); assertEquals("hi-IN", vm().dictation.language())
         vm().extras.setDictationLang("auto")
-        rule.onNodeWithTag("dictation-continuous").assertIsOn()
-        rule.onNodeWithTag("dictation-enhance").assertIsOn()
+        // these simply are on: nothing to set up
+        assertTrue(vm().extras.dictationContinuous.value && vm().extras.dictationEnhance.value && vm().extras.dictationSymbols.value)
         rule.onNodeWithTag("dictation-model-free").assertExists()
-        rule.onNodeWithTag("dictation-enhance").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle()
-        assertFalse(vm().extras.dictationEnhance.value); assertTrue("the model choice hides when enhance is off", rule.onAllNodesWithTag("dictation-model-free").fetchSemanticsNodes().isEmpty())
+        assertTrue(rule.onAllNodesWithTag("dictation-enhance").fetchSemanticsNodes().isEmpty())
         vm().extras.setDictationEnhance(true)
     }
 }

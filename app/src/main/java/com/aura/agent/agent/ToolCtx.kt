@@ -14,6 +14,8 @@ class RunState {
     @Volatile var verified = false
     @Volatile var verifyFailures = 0
     @Volatile var nudges = 0
+    /** how often this run was sent on after it offered a menu of choices it could make itself */
+    @Volatile var picks = 0
     /** times the runner told the model to carry on after it stopped half way */
     @Volatile var continues = 0
     val callCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()

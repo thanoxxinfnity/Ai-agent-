@@ -150,9 +150,9 @@ class Store(ctx: Context) {
     private val _pinnedRepo = MutableStateFlow(s("pinnedRepo"))
     val pinnedRepo = _pinnedRepo.asStateFlow()
     fun setPinnedRepo(v: String) { _pinnedRepo.value = v; prefs.edit().putString("pinnedRepo", v).apply() }
-    private val _rememberLastRepo = MutableStateFlow(prefs.getBoolean("rememberLastRepo", true))
+    private val _rememberLastRepo = MutableStateFlow(true)
     val rememberLastRepo = _rememberLastRepo.asStateFlow()
-    fun setRememberLastRepo(v: Boolean) { _rememberLastRepo.value = v; prefs.edit().putBoolean("rememberLastRepo", v).apply() }
+    fun setRememberLastRepo(v: Boolean) { _rememberLastRepo.value = v }
     var lastRepo: String
         get() = s("lastRepo"); set(v) { prefs.edit().putString("lastRepo", v).apply() }
 
@@ -161,14 +161,10 @@ class Store(ctx: Context) {
 
     private val _theme = MutableStateFlow(s("theme", "system"))
     val theme = _theme.asStateFlow()
-    /** answers in a book-style serif type */
-    private val _serif = MutableStateFlow(prefs.getBoolean("serifAnswers", true))
-    val serifAnswers = _serif.asStateFlow()
-    fun setSerifAnswers(v: Boolean) { _serif.value = v; prefs.edit().putBoolean("serifAnswers", v).apply() }
     /** new answers appear letter by letter, as if someone were typing them */
-    private val _typing = MutableStateFlow(prefs.getBoolean("typingEffect", true))
+    private val _typing = MutableStateFlow(true)
     val typingEffect = _typing.asStateFlow()
-    fun setTypingEffect(v: Boolean) { _typing.value = v; prefs.edit().putBoolean("typingEffect", v).apply() }
+    fun setTypingEffect(v: Boolean) { _typing.value = v }
     private val _supaUrl = MutableStateFlow(s("supaUrl", ""))
     val supaUrl = _supaUrl.asStateFlow()
     private val _supaKey = MutableStateFlow(s("supaKey", ""))
@@ -287,8 +283,19 @@ class Store(ctx: Context) {
         prefs.edit().putString("githubToken", token).putString("githubUser", user).apply()
     }
 
-    /** the wallpaper behind the app: "default" (none), "beautiful" (sky and live weather) or "destroyed" (burning city) */
-    private val _bgMode = MutableStateFlow(s("bgMode", "default"))
+    /** the live weather, once the user gave a place for it */
+    private val _weatherOn: MutableStateFlow<Boolean>
+    private val _bgMode: MutableStateFlow<String>
+    init {
+        // the sky became the usual look: everyone who had the plain page gets it once, and can go back to it
+        if (!prefs.contains("weatherOn")) s("bgMode", "default").let { had ->
+            prefs.edit().putBoolean("weatherOn", had == "beautiful").putString("bgMode", if (had == "default") "beautiful" else had).apply()
+        }
+        _weatherOn = MutableStateFlow(prefs.getBoolean("weatherOn", false)); _bgMode = MutableStateFlow(s("bgMode", "beautiful"))
+    }
+    val weatherOn = _weatherOn.asStateFlow()
+    fun setWeatherOn(v: Boolean) { _weatherOn.value = v; prefs.edit().putBoolean("weatherOn", v).apply() }
+    /** the look behind the app: "beautiful" (sky), "default" (plain), "destroyed" (burning city) or "drawn" */
     val bgMode = _bgMode.asStateFlow()
     fun setBgMode(v: String) { _bgMode.value = v; prefs.edit().putString("bgMode", v).apply() }
     /** the last weather read, so the pill shows at once after a restart */

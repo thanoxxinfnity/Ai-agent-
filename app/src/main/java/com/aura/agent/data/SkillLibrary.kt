@@ -65,6 +65,33 @@ object SkillLibrary {
             .filter { it.second > 0 }.sortedByDescending { it.second }.take(max).map { it.first }
     }
 
+    // what people call the work in Hindi and Hinglish, in the words the skills use
+    private val sayings = listOf(
+        "web ?sa?ite|site|वेबसाइट|साइट" to "website landing page design", "khel|gem|गेम|खेल" to "game", "tasv?ee?r|photo|फोटो|तस्वीर" to "image", "vidd?eo|वीडियो" to "video",
+        "rang|रंग" to "color", "awaa?z|sangeet|आवाज़?|संगीत" to "audio sound", "hawai ?jahaa?z|jahaa?z|plane|जहाज़?" to "3d model", "prithvi|dharti|earth|पृथ्वी" to "threejs 3d",
+        "cinematic|scroll" to "scroll animation", "vigyapan|विज्ञापन" to "ads", "logo|लोगो" to "logo", "slide|ppt|प्रेजेंटेशन" to "slides presentation", "suraksha|सुरक्षा" to "security",
+    ).map { (k, v) -> Regex("(?<![\\p{L}])(?:$k)(?![\\p{L}])", RegexOption.IGNORE_CASE) to v }
+    private val work = Regex("(?<![\\p{L}])(?:build|make|create|design|develop|write|redesign|improve|add|animate|model|bana\\w*|likh\\w*|sudhar\\w*|kar ?do|banw\\w*)(?![\\p{L}])|बना|लिख|सुधार|डिज़?ाइन", RegexOption.IGNORE_CASE)
+
+    /** one of these named in the request is enough by itself */
+    private val named = setOf("godot", "unity", "unreal", "roblox", "phaser", "blender", "threejs", "react", "flutter", "kotlin", "docker", "pptx", "excel").map(::stem).toSet()
+
+    /**
+     * The skills that fit a request, picked by the app before the AI starts, so a good one is never missed. Empty for small talk and for
+     * requests with no clear match: two telling words must meet, one of them in the skill's name.
+     */
+    fun fit(all: List<Entry>, request: String, max: Int = 4): List<Entry> {
+        if (request.length !in 12..6000 || !work.containsMatchIn(request)) return emptyList()
+        val q = words(request.take(1500) + " " + sayings.filter { it.first.containsMatchIn(request) }.joinToString(" ") { it.second })
+        return find(all, q.joinToString(" "), 12).filter { e -> val n = words(e.name).intersect(q); n.isNotEmpty() && (n.any { it in named } || (n + words(e.description).intersect(q)).size >= 2) }.take(max)
+    }
+
+    /** the same as a note for the AI, which takes the best one by itself */
+    fun fitNote(all: List<Entry>, request: String): String = fit(all, request).let { hits ->
+        if (hits.isEmpty()) "" else "\n\nThe app looked through the skill library for this request. Before you start, load the one that really fits with use_skill (two at most), or search again with find_skills and better words when none does. Choose yourself, never ask the user which:\n" +
+            hits.joinToString("\n") { "- ${it.name}: ${it.description.take(220)}" }
+    }
+
     fun listing(all: List<Entry>, query: String): String {
         val hits = find(all, query)
         if (hits.isEmpty()) return "No skill in the library matches '$query'. Try other English keywords once, or go on without a skill."

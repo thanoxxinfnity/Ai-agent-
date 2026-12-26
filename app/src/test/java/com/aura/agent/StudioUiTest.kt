@@ -113,18 +113,8 @@ class StudioUiTest : UiBase() {
         assertNull(ex.studio()!!.auth())
         assertTrue(stateIs("Connected"))
 
-        // safe mode is on by default, and can be turned off
-        assertTrue(ex.studioSafe.value)
-        scrollTo("studio-safe"); click("studio-safe")
-        assertFalse(ex.studioSafe.value)
-        click("studio-safe"); assertTrue(ex.studioSafe.value)
-        // new versions of Blender and Godot are looked for by themselves until the user switches that off
-        assertTrue(ex.studioUpdate.value)
-        scrollTo("studio-update"); click("studio-update"); assertFalse(ex.studioUpdate.value)
-        click("studio-update"); assertTrue(ex.studioUpdate.value)
-        scrollTo("light-browser"); assertTrue(ex.lightBrowser.value)
-        click("light-browser"); assertFalse(ex.lightBrowser.value); click("light-browser"); assertTrue(ex.lightBrowser.value)
-        screenAll("build/light-browser.png")
+        // one tool at a time, the APK kit, updates and the light browser are simply on
+        assertTrue(ex.studioSafe.value && ex.studioApk.value && ex.studioUpdate.value && ex.lightBrowser.value)
         scrollTo("studio-setup")
         screenAll("build/studio-switches.png")
 

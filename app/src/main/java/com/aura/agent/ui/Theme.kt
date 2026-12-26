@@ -41,23 +41,30 @@ class AuraColors(
     /** a solid [surface], for what Material paints itself; [surface] is see-through over a wallpaper */
     val solid: Color = surface,
     val solidBubble: Color = bubble,
+    /** links in an answer */
+    val link: Color = accent,
+    /** the airy look of the sky: near-black (or white) buttons and one plain typeface */
+    val airy: Boolean = false,
 ) {
     /** the same colors over a wallpaper: screens are see-through and the faint text is stronger */
     fun overWallpaper(fire: Boolean = false): AuraColors {
         // sheets, menus and dialogs take the colour of the sky or of the fire behind them
         val sheet = if (fire) Color(0xFF211614) else if (dark) Color(0xFF1B1C38) else Color(0xFFF3F8FD)
         val raised = if (fire) Color(0xFF2E201C) else if (dark) Color(0xFF272850) else Color(0xFFFFFFFF)
-        val glass = Color.White.copy(alpha = if (dark) 0.13f else 0.46f)
+        val glass = Color.White.copy(alpha = if (dark) 0.13f else 0.42f)
+        // answers and the message box stand out as nearly white cards by day
+        val card = Color.White.copy(alpha = if (dark) 0.15f else 0.90f)
         val line = Color.White.copy(alpha = if (dark) 0.26f else 0.75f)
-        return AuraColors(sheet, Color.White.copy(alpha = if (dark) 0.10f else 0.50f), text, if (dark) Color(0xFFE4E1D8) else Color(0xFF3B3A36),
-            accent = if (dark) Color(0xFFF2A081) else Color(0xFFB04E2C), onAccent = onAccent,
+        return AuraColors(sheet, Color.White.copy(alpha = if (dark) 0.10f else 0.60f), text, if (dark) Color(0xFFE4E1D8) else Color(0xFF3B3A36),
+            accent = if (fire) Color(0xFFF2A081) else if (dark) Color(0xFFF4F5F9) else Color(0xFF17181C), onAccent = if (fire) onAccent else if (dark) Color(0xFF15172A) else Color.White,
+            link = if (fire) Color(0xFFF2A081) else if (dark) Color(0xFFA9CBFF) else Color(0xFF1C5A9E), airy = !fire,
             // lines, chips and code take the same tint, so nothing beige or grey sticks out of a blue or red sheet
             border = if (dark) Color.White.copy(alpha = 0.22f) else Color(0xFF17324E).copy(alpha = 0.18f),
             bubble = if (dark) Color.White.copy(alpha = 0.13f) else Color(0xFF17324E).copy(alpha = 0.08f),
             code = if (dark) Color.Black.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.55f),
             solid = raised, solidBubble = if (fire) Color(0xFF3B2A25) else if (dark) Color(0xFF32345F) else Color(0xFFE2ECF5),
             danger = danger, dark = dark, ok = ok, think = think,
-            page = Color.Transparent, userFill = glass, boxFill = glass, boxLine = line, answerFill = glass, glassLine = line)
+            page = Color.Transparent, userFill = glass, boxFill = if (dark) glass else Color.White.copy(alpha = 0.78f), boxLine = line, answerFill = card, glassLine = if (dark) line else Color.White.copy(alpha = 0.6f))
     }
 }
 
@@ -96,7 +103,11 @@ fun AuraTheme(dark: Boolean, wallpaper: Boolean = false, fire: Boolean = false, 
     CompositionLocalProvider(LocalAura provides c) {
         // sheets and dialogs are cut by hand too
         val shapes = if (sketch) Shapes(extraSmall = RoundedCornerShape(8.dp), small = RoundedCornerShape(10.dp), medium = RoundedCornerShape(14.dp), large = RoundedCornerShape(18.dp), extraLarge = RoundedCornerShape(28.dp)) else MaterialTheme.shapes
-        MaterialTheme(colorScheme = scheme, shapes = shapes, content = content)
+        val type = MaterialTheme.typography
+        // one plain typeface for everything that does not ask for another
+        val airy = remember(c.airy) { if (!c.airy) null else type.copy(bodyLarge = type.bodyLarge.copy(fontFamily = Sans, letterSpacing = 0.sp), bodyMedium = type.bodyMedium.copy(fontFamily = Sans, letterSpacing = 0.sp),
+            bodySmall = type.bodySmall.copy(fontFamily = Sans), labelLarge = type.labelLarge.copy(fontFamily = Sans, letterSpacing = 0.sp), headlineSmall = type.headlineSmall.copy(fontFamily = Sans)) }
+        MaterialTheme(colorScheme = scheme, shapes = shapes, typography = airy ?: type, content = content)
     }
 }
 

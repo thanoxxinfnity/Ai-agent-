@@ -13,6 +13,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.platform.testTag
@@ -224,6 +225,9 @@ private fun DrawScope.drawStrike(b: Strike, s: Float, light: Float, white: Image
     for (c in b.channels) drawPath(c.path, Color(0xFFFBFAFF), alpha = light * (0.45f + 0.55f * c.width), style = stroke(2f * c.width + 0.35f))
 }
 
+/** the bands of light: middle, size (parts of the screen), slant, strength */
+private val BANDS = listOf(floatArrayOf(0.95f, 0.36f, 1.7f, 0.42f, -28f, 0.55f), floatArrayOf(0.1f, 0.5f, 1.9f, 0.24f, 14f, 0.42f), floatArrayOf(0.7f, 0.68f, 2.1f, 0.2f, -12f, 0.40f), floatArrayOf(0.25f, 0.14f, 1.3f, 0.16f, -8f, 0.20f))
+
 @Composable
 internal fun BeautifulSky(phase: DayPhase, sky: Sky, heavy: Float) {
     val time = rememberClock()
@@ -272,10 +276,13 @@ internal fun BeautifulSky(phase: DayPhase, sky: Sky, heavy: Float) {
                 val r = 21f * density
                 drawCircle(Color(0xFFEDEBDD), r, at, alpha = 0.92f * veil)
                 for ((dx, dy, s) in MOON) drawCircle(Color(0xFFC9C6B8), r * s, at + Offset(r * dx, r * dy), alpha = 0.5f * veil)
-            } else {
-                spot(glow, at.x, at.y, 150f * density, 150f * density, veil)
-                drawCircle(if (sunset) Color(0xFFFFE0B0) else Color(0xFFFFFDF2), 22f * density, at, alpha = 0.95f * veil)
             }
+        }
+
+        // by day the clear sky is only light: wide soft bands that drift slowly
+        if (!night && (sky == Sky.CLEAR || sky == Sky.CLOUDY)) for ((i, b) in BANDS.withIndex()) {
+            val sway = sin(t * 0.05f + i * 1.9f)
+            rotate(b[4], Offset(w * b[0], h * b[1])) { spot(white, w * (b[0] + 0.07f * sway), h * (b[1] + 0.015f * sway), w * b[2], h * b[3], b[5]) }
         }
 
         val strike = if (sky == Sky.STORM) storm.strike(t, w, h) else null
@@ -293,8 +300,8 @@ internal fun BeautifulSky(phase: DayPhase, sky: Sky, heavy: Float) {
                 }
             }
             when (sky) {
-                Sky.CLEAR -> row(3, 0.1f, 0.13f, 0.62f, 9f, if (night) 0.35f else 0.6f, 0.2f)
-                Sky.CLOUDY -> { row(4, 0.1f, 0.17f, 1.0f, 7f, 0.75f, 0f); row(4, 0.05f, 0.1f, 1.35f, 14f, 0.9f, 0.5f) }
+                Sky.CLEAR -> if (night) row(3, 0.1f, 0.13f, 0.62f, 9f, 0.35f, 0.2f)
+                Sky.CLOUDY -> { row(4, 0.1f, 0.17f, 1.0f, 7f, if (night) 0.75f else 0.3f, 0f); row(4, 0.05f, 0.1f, 1.35f, 14f, if (night) 0.9f else 0.4f, 0.5f) }
                 Sky.FOG -> row(3, 0.06f, 0.1f, 1.3f, 5f, 0.4f, 0f)
                 // a closed ceiling: a slow row behind a faster, lower one
                 Sky.RAIN, Sky.SNOW, Sky.STORM -> {

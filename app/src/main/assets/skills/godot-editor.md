@@ -306,5 +306,5 @@ ls ~/aura-studio/work/shots | tail -2
 - The screen size is the project's viewport (720x1280 in the examples). The virtual screen must be at least that big.
 - `ALSA lib ...` lines in the output are harmless: the studio has no sound card.
 - If `xvfb-run` is missing, ask the user to run the studio's Auto-Setup again (Settings > 3D Studio); it installs xvfb.
-- You cannot look at the pictures yourself. Send them to the user and say what each should show. Check positions and sizes with `print()` in a test run (section 3), not by eye.
+- If you cannot see pictures, never guess that a scene looks right. `aura-apk` measures how much is on the screen and refuses an almost empty game; besides that, print for the main scene what the camera has in view: every visible `MeshInstance3D`/`Sprite2D` with its size, position and material (`camera.is_position_in_frustum(...)`), and check that ground, scenery, player, goal, HUD and buttons are all in it. Then send a picture to the user.
 - Tested: the Coin Runner frame shows the HUD, the player on the ground and the three buttons below the ground. The tools demo frame shows the themed button, the shader strip, the coin, the particles, the enemy and the tiles.

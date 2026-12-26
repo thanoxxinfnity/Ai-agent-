@@ -5,14 +5,16 @@
 #
 # <project> is a folder in ~/aura-studio/projects, or a path. The APK goes to ~/aura-studio/out/<project>.apk unless named.
 # Steps: checks the APK kit; turns on the ETC2/ASTC textures Android needs; adds an Android export preset when the project has
-# none; imports the project; runs the game for a moment to catch script errors; exports (adding any Android SDK package this
+# none; imports the project; runs the game for a moment to catch script errors; looks at the game (is there more on the screen
+# than a box on empty ground, can it be played by touch, does it have sound); exports (adding any Android SDK package this
 # Godot asks for); then checks what is inside the APK and verifies its signature. The old APK is replaced only by a good one.
 # The last line is "AURA_APK_OK path=... size=... package=... version=..." or "AURA_APK_FAILED <why>".
 #
 # release: signed with this studio's own release key, made once in ~/aura-studio/keys (keep that folder: every update of a
 # published game must be signed with the same key), unless the project's preset names a keystore of its own.
-# AURA_APK_CHECK=0 skips the game check.
-AURA_APK_VERSION=1
+# AURA_APK_CHECK=0 skips both game checks, AURA_APK_DRAFT=1 only the look at it (a rough draft the user asked for).
+# AURA_APK_SCENE=res://level.tscn looks at that scene instead of the first one (when the first one is a plain menu).
+AURA_APK_VERSION=2
 set -u
 S="$HOME/aura-studio"; SDK="$S/android-sdk"
 export JAVA_HOME="$S/jdk17"
@@ -132,6 +134,70 @@ if [ "${AURA_APK_CHECK:-1}" != 0 ]; then
   if grep -qE 'SCRIPT ERROR|SHADER ERROR|Parse Error:|Compile Error:|Failed to load script' "$LOG.run"; then
     grep -E 'SCRIPT ERROR|SHADER ERROR|Parse Error:|Compile Error:|Failed to load script' -A2 "$LOG.run" | head -24
     fail "the game printed errors when it ran (above): fix them first (or run with AURA_APK_CHECK=0 to build it anyway)"
+  fi
+fi
+
+if [ "${AURA_APK_CHECK:-1}" != 0 ] && [ "${AURA_APK_DRAFT:-0}" != 1 ]; then
+  HOWTO="Finish the game, then run aura-apk again. (AURA_APK_DRAFT=1 is only for a rough draft the user asked for.)"
+  code() { grep -rqE --include='*.gd' --include='*.cs' --include='*.tscn' --include='*.scn' --exclude-dir=.godot -- "$1" "$P" 2>/dev/null; }
+  if code 'extends|\[node' ; then
+    code 'ScreenTouch|ScreenDrag|TouchScreenButton|MouseButton|MouseMotion|Joystick|Button"|Button\.new|_gui_input|ccelerometer|yroscope|SCREEN_|MOUSE_BUTTON' \
+      || fail "the game cannot be played on a phone: nothing in it reacts to touch. Add on-screen controls. $HOWTO"
+    code 'AudioStream' || say "note: the game has no sound at all. Add sounds (skill game-sound) unless the user wants it silent."
+  fi
+  if command -v xvfb-run >/dev/null 2>&1; then
+    say "looking at the running game..."
+    SHOTS="$S/work/look-$NAME"; mkdir -p "$SHOTS"; rm -f "$SHOTS"/look*.png "$SHOTS"/look*.wav
+    # shellcheck disable=SC2086
+    timeout 240 xvfb-run -a -s "-screen 0 2400x2400x24" godot --path "$P" --rendering-driver opengl3 --audio-driver Dummy \
+      --write-movie "$SHOTS/look.png" --fixed-fps 10 --quit-after 50 ${AURA_APK_SCENE:-} >"$LOG.look" 2>&1
+    mid="$(ls "$SHOTS"/look*.png 2>/dev/null | sed -n 25p)"; last="$(ls "$SHOTS"/look*.png 2>/dev/null | tail -1)"
+    if [ -n "$last" ]; then
+      seen="$(timeout 60 python3 -I - ${mid:+"$mid"} "$last" 2>/dev/null <<'PY'
+import sys, zlib, struct
+def png(path):
+    d = open(path, "rb").read(); i, z = 8, b""
+    while i < len(d):
+        n, t = struct.unpack(">I4s", d[i:i + 8]); c = d[i + 8:i + 8 + n]; i += 12 + n
+        if t == b"IHDR": w, h, bits, kind = struct.unpack(">IIBB", c[:10])
+        if t == b"IDAT": z += c
+    b = {2: 3, 6: 4}[kind]; raw = zlib.decompress(z); s = w * b; up = bytearray(s); rows = []
+    assert bits == 8
+    for y in range(h):
+        f = raw[y * (s + 1)]; r = bytearray(raw[y * (s + 1) + 1:(y + 1) * (s + 1)])
+        if f == 1:
+            for x in range(b, s): r[x] = (r[x] + r[x - b]) & 255
+        elif f == 2:
+            for x in range(s): r[x] = (r[x] + up[x]) & 255
+        elif f == 3:
+            for x in range(s): r[x] = (r[x] + (((r[x - b] if x >= b else 0) + up[x]) >> 1)) & 255
+        elif f == 4:
+            for x in range(s):
+                p, q, o = r[x - b] if x >= b else 0, up[x], up[x - b] if x >= b else 0
+                e = p + q - o; pa, pb, pc = abs(e - p), abs(e - q), abs(e - o)
+                r[x] = (r[x] + (p if pa <= pb and pa <= pc else q if pb <= pc else o)) & 255
+        rows.append(r); up = r
+    return w, h, b, rows
+def detail(path):
+    w, h, b, rows = png(path); step = max(2, min(w, h) // 120); n = hit = 0
+    px = lambda x, y: rows[y][x * b:x * b + 3]
+    for y in range(0, h - step, step):
+        for x in range(0, w - step, step):
+            a = px(x, y); n += 1
+            hit += any(max(abs(a[k] - c[k]) for k in range(3)) > 7 for c in (px(x + step, y), px(x, y + step)))
+    return 100.0 * hit / max(1, n)
+print("%d" % max(detail(p) for p in sys.argv[1:]))
+PY
+)"
+      cp -f "$last" "$S/out/$NAME-look.png"; rm -f "$SHOTS"/look*.png "$SHOTS"/look*.wav
+      case "$seen" in
+        ""|*[!0-9]*) say "the picture could not be measured; it is $S/out/$NAME-look.png";;
+        *) say "detail in the picture: $seen of 100 (a box on empty ground has 1, a furnished level 15 and more). Picture: $S/out/$NAME-look.png"
+           [ "$seen" -ge 3 ] || fail "the game is not finished: after 5 seconds the screen is almost empty (detail $seen of 100): plain shapes on plain ground. Give the player and the things around it real models with several parts, a textured ground, scenery, a goal, a score and buttons on the screen. If only the first scene is plain, name the level with AURA_APK_SCENE=res://level.tscn. $HOWTO";;
+      esac
+    else
+      say "no picture could be taken here: $(grep -m1 -iE 'error' "$LOG.look" | cut -c1-160)"
+    fi
   fi
 fi
 

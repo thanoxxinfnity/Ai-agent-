@@ -122,7 +122,7 @@ internal fun FindBar(query: String, onQuery: (String) -> Unit, at: Int, total: I
         Spacer(Modifier.width(8.dp))
         Box(Modifier.weight(1f).padding(vertical = 10.dp)) {
             if (query.isEmpty()) Text("Find in this chat", color = A.dim, fontSize = 15.sp)
-            BasicTextField(query, onQuery, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 15.sp), cursorBrush = SolidColor(A.accent),
+            BasicTextField(query, onQuery, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 15.sp, fontFamily = BodyFont), cursorBrush = SolidColor(A.accent),
                 modifier = Modifier.fillMaxWidth().testTag("find-input"))
         }
         if (query.isNotBlank()) Text(if (total == 0) "No match" else "${at + 1} of $total", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(horizontal = 6.dp).testTag("find-count"))

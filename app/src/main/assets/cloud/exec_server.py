@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "43"
+VERSION = "44"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -688,7 +688,8 @@ def _with_why(schema):
 
 def _browser_tool(name, a, task):
     """browser_open, browser_handoff and the browser server's own tools. None for any other tool."""
-    a.pop("why", None)   # for the user's card only; the browser server does not know it
+    if name != "ask_user":
+        a.pop("why", None)   # for the user's card only; the browser server does not know it
     if name == "browser_open":
         kind = str(a.get("browser") or "").lower()
         busy = _browser_in_use(task)
@@ -1281,6 +1282,8 @@ def _activity(name, a):
         return "Handing over: " + short(a.get("title") or a.get("brief"), 45)
     if name == "report_back":
         return "Reporting back"
+    if name == "ask_user":
+        return "Asking you"
     if name == "send_file":
         return "Sending " + (os.path.basename(str(a.get("path") or "")) or "a file")
     if name == "generate_image":
@@ -4107,7 +4110,16 @@ BG_TOOLS = [
         ["minutes", "note"]),
 ]
 
+ASK_WHY = ["pay", "delete", "publish", "login", "personal", "goal"]
 CHAT_TOOLS = [
+    _fn("ask_user", "Ask the user one question as a card with 2 to 4 answers to tap, and end your turn. Only for what you cannot decide or "
+        "find out yourself; why says which: pay (it costs money), delete (their data would be lost), publish (it goes public and they did "
+        "not ask for that), login (a sign-in or key only they have), personal (a fact or taste only they know, with no sensible default), "
+        "goal (the request can mean very different things). Never for how to do the work, which source or library to take, what to do "
+        "first, or whether to go on: choose the best yourself, do it and say what you chose.",
+        {"question": {"type": "string", "description": "the one question, short, in the user's language"},
+         "options": {"type": "array", "items": {"type": "string"}, "description": "2 to 4 short answers; put the one you recommend first"},
+         "why": {"type": "string", "enum": ASK_WHY}}, ["question", "options", "why"]),
     _fn("send_file", "Give the user a file from this machine inside the app: it appears in the chat as a card with Download and Share (and "
         "Preview for text, images and PDF). Any type: an APK you built, a zip, a PDF, a report. Use it whenever the user should get the file "
         "itself, for example right after building an APK (up to 100 MB; up to 2 GB when the user keeps files in GitHub, Drive or their storage, "
@@ -4506,6 +4518,14 @@ def _extra_tool(name, a, task):
             return "ERROR: this task already used its 12 wake-ups; tell the user what is left instead", True
         task["wake"] = {"at": time.time() + mins * 60, "note": str(a.get("note") or "")[:1000]}
         return "Scheduled: you will be woken in %g minutes with your note. End your turn now with a short message for the user." % mins, False
+    if name == "ask_user":
+        if a.get("why") not in ASK_WHY:
+            return ("ERROR: this is yours to decide. Choose the best option yourself, go on, and say in the end what you chose. "
+                    "Ask only with why = %s." % ", ".join(ASK_WHY)), True
+        opts = {str(o).strip() for o in (a.get("options") if isinstance(a.get("options"), list) else []) if str(o).strip()}
+        if not str(a.get("question") or "").strip() or len(opts) < 2:
+            return "ERROR: question and 2 to 4 options required.", True
+        return "The user sees the question as a card. End your turn now, without repeating it.", False
     if name == "send_file":
         return _send_file(task, a)
     if name in TANDEM_TOOLS:
@@ -4553,7 +4573,7 @@ TEAM_MAX = 6
 TEAM_STEPS = 14
 TEAM_PARALLEL = 3
 TEAM_READ_TOOLS = {"read_file", "list_dir", "search_files", "web_search", "research", "fetch_url", "use_skill", "find_skills"}
-TEAM_NEVER = {"hand_off", "report_back", "team_assign", "aurion_run", "aurion_status", "company_run", "company_status", "schedule_check", "watch", "watch_stop", "send_file", "task_create", "task_update", "browser_open", "browser_handoff"}
+TEAM_NEVER = {"ask_user", "hand_off", "report_back", "team_assign", "aurion_run", "aurion_status", "company_run", "company_status", "schedule_check", "watch", "watch_stop", "send_file", "task_create", "task_update", "browser_open", "browser_handoff"}
 
 
 class _MemberTask(dict):
@@ -6726,6 +6746,58 @@ GO_ON_NOTE = ("Now go on with the task you were working on before the user's mes
               "finished, or the user asked you to stop it, reply with only " + DONE_MARK)
 
 
+# The same patterns and rules as Ask.kt on the phone; both are checked with ask_menu.json
+_ASK_ITEM = re.compile(r"^\s*(?:[-*\u2022]\s+)?[*_]{0,2}(?:(?:option|vikalp|\u0935\u093f\u0915\u0932\u094d\u092a)\s+([a-e1-5])\s*[).:\-\u2013]|\(?([a-e])[).:])[*_]{0,2}\s*(\S.*)$", re.I)
+_ASK_BEST = re.compile(r"recommend|suggest|suj+ha+[vw]|सुझाव|मेरी सलाह|meri salah", re.I)
+_ASK_CHOOSE = re.compile(r"[?？]|\b(?:choose|pick|decide|which|prefer|tell me|let me know|reply with|tay kar\w*|bata\w*|chun\w*|kaun\s?sa|bol\w*)\b|तय|बता|चुन|कौन", re.I)
+_ASK_THEIRS = re.compile(r"\b(?:delete|erase|wipe|drop|overwrite|force|push|pay|buy|purchase|paid|subscri\w*|refund|credits?|password|otp|log\s?in|sign\s?in|api key|token|paisa|paise|mita\w*|hata\w*)\b|[₹$€]\s?\d|पैसे|हटा|मिटा|डिलीट|पासवर्ड", re.I)
+ASK_GO = ("[auto-continue, not written by the user] You stopped to let the user choose, but this choice is yours. Take the option you "
+          "recommend, or the one that gives the best result, do it now, and then do everything that is left until the whole job is finished "
+          "and checked. When one way is blocked, find another one yourself. Say in the end what you chose. Only if it needs money, deletes "
+          "their data, publishes something they did not ask to publish, or needs a login or fact only they have, call ask_user instead.")
+
+
+def _ask_menu(text):
+    """A menu at the end of an answer ("A) ... B) ... which one?"): the text without it, its options, which are recommended, and
+    whether the AI could choose itself. None when there is none."""
+    lines = text.rstrip().split("\n")
+    if sum(1 for x in lines if x.lstrip().startswith("```")) % 2:
+        return None
+    found = []
+    for i, line in enumerate(lines):
+        m = _ASK_ITEM.match(line)
+        if m:
+            k = (m.group(1) or m.group(2)).lower()
+            found.append((i, ord(k) - ord("1" if k.isdigit() else "a"), m.group(3)))
+    firsts = [n for n, f in enumerate(found) if f[1] == 0]
+    if len(firsts) != 1:   # several menus are a quiz or a document, not one question
+        return None
+    run = found[firsts[0]:]
+    if not 2 <= len(run) <= 5 or any(f[1] != n for n, f in enumerate(run)):
+        return None
+    opts, tail_text = [], ""
+    for n, f in enumerate(run):
+        until = run[n + 1][0] if n + 1 < len(run) else len(lines)
+        own, j = [f[2]], f[0] + 1
+        while j < until and lines[j].strip():
+            own.append(lines[j])
+            j += 1
+        rest = "\n".join(lines[j:until]).strip()
+        if n < len(run) - 1 and rest:   # paragraphs between the points: sections of a text
+            return None
+        tail_text = rest
+        opts.append(re.sub(r"[*_`]{2,}|`", "", " ".join(x.strip() for x in own)).strip())
+    if len(tail_text) > 300 or any(len(o) > 420 for o in opts):
+        return None
+    before = "\n".join(lines[:run[0][0]]).rstrip()
+    asks = re.split(r"\n\s*\n", before)[-1] + "\n" + tail_text
+    best = [bool(_ASK_BEST.search(o)) for o in opts]
+    if not _ASK_CHOOSE.search(asks) and not any(best):
+        return None
+    return {"before": (before + ("\n\n" + tail_text if tail_text else "")).strip(), "options": opts, "best": best,
+            "own": not _ASK_THEIRS.search("\n".join(opts) + "\n" + asks)}
+
+
 def _drain_inbox(task, msgs, working=False):
     """Messages the user sent while the task was running join the conversation at a safe point (after a step's results). In the
     middle of the work they come with a note: answer them and keep going, the way a person answers a question without dropping the job."""
@@ -6896,6 +6968,15 @@ def _agent_run(tid):
                 reasoning = m.get("reasoning_content") or ""
                 # CoreCode: an answer that calls unchecked changes done is not shown; the AI is sent to check first
                 premature = not calls and not cut and not quiet and task.get("cc") is not None and task["cc"].end_due() and not task.get("inbox")
+                # it stopped its work to let the user pick what it can pick itself: it takes its own best option and finishes the job
+                menu = None
+                if not calls and not cut and not quiet and not premature and tools_used and task.get("picks", 0) < 2 and not task.get("inbox"):
+                    menu = _ask_menu(_split_think(text)[0])
+                    menu = menu if menu and menu["own"] else None
+                if menu:
+                    _answer, thought = _split_think(text)
+                    text = menu["before"]
+                    reasoning = "\n\n".join(x for x in (reasoning.strip(), thought) if x)
                 if (text.strip() or reasoning.strip()) and not cut and not quiet and not premature:
                     # the model's own reasoning (sent apart from the answer by some providers) goes with the text it belongs to
                     ev = {"t": "text", "d": text}
@@ -6908,6 +6989,11 @@ def _agent_run(tid):
                     task["carry"] = task.get("carry", "") + text
                     task["continues"] = task.get("continues", 0) + 1
                     msgs.append({"role": "user", "content": "Continue exactly where you stopped. Do not repeat anything you already wrote."})
+                    continue
+                if menu:
+                    task["picks"] = task.get("picks", 0) + 1
+                    msgs.append({"role": "user", "content": ASK_GO})
+                    task["next_live"] = "Choosing the best option and going on"
                     continue
                 if not calls:
                     if _drain_inbox(task, msgs):   # the user said something while the answer was being written: answer that too
@@ -6936,6 +7022,7 @@ def _agent_run(tid):
                         continue
                     finished = True
                     break
+                asked = False
                 for c in calls:
                     fn = c.get("function") or {}
                     cid = c.get("id") or ("call%d" % step)
@@ -6950,6 +7037,7 @@ def _agent_run(tid):
                     out, err = _agent_tool(name, fn.get("arguments"), task)
                     out = _hide(out, _task_secrets(task))
                     tools_used += 1
+                    asked = asked or (name == "ask_user" and not err)
                     if name in ("write_file", "edit_file") and not err:
                         task["changes"] = task.get("changes", 0) + 1
                     ev = {"t": "result", "id": cid, "d": out, "err": err}
@@ -6973,6 +7061,9 @@ def _agent_run(tid):
                 if cc is not None and cc.stopped and cc.refused >= CORE_AFTER_STOP:
                     # CoreCode: a limit was reached and the AI kept calling tools: the task ends with the honest report from the facts
                     _agent_event(task, {"t": "text", "d": cc.report()})
+                    finished = True
+                    break
+                if asked and not task.get("inbox"):   # a question for the user ends the turn: their answer starts the next one
                     finished = True
                     break
                 task["next_live"] = "Looking at the result" if len(calls) == 1 else "Looking at the results"

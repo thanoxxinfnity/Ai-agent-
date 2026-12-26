@@ -381,7 +381,7 @@ class TeamWork(private val app: App) {
     @Volatile var maxParallel: Int = Swarm.parallelism(app)
 
     /** tools a member never gets: no teams inside teams, nothing that wakes or asks the user */
-    private val notForMembers = setOf(Teams.TOOL, "delegate", "delegate_collect", "schedule_check", "schedule_cancel", "suggest_actions")
+    private val notForMembers = setOf(Teams.TOOL, "delegate", "delegate_collect", "schedule_check", "schedule_cancel", "suggest_actions", Ask.TOOL)
 
     suspend fun run(team: AiTeam, list: List<Teams.Assignment>, parent: ToolCtx): String = coroutineScope {
         val todo = list.take(Teams.MAX_ASSIGNMENTS)

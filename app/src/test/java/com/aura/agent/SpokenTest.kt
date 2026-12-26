@@ -186,18 +186,3 @@ class SpokenFlowTest {
         assertFalse(AndroidSpeechEngine.failsSecondLanguage(SpeechRecognizer.ERROR_SPEECH_TIMEOUT))
     }
 }
-
-@RunWith(AndroidJUnit4::class)
-@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
-class SpokenSettingsUiTest : UiBase() {
-    @Test fun the_symbols_switch_is_on_by_default_and_turns_off() {
-        rule.runOnUiThread { vm().go(Route.Settings) }; rule.waitForIdle()
-        rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("dictation-symbols")); rule.waitForIdle()
-        assertTrue(text("Type symbols by name"))
-        rule.onNodeWithTag("dictation-symbols").assertIsOn()
-        rule.onNodeWithTag("dictation-symbols").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle()
-        assertFalse(vm().extras.dictationSymbols.value)
-        rule.onNodeWithTag("dictation-symbols").assertIsOff()
-        vm().extras.setDictationSymbols(true)
-    }
-}

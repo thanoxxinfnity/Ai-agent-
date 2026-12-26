@@ -259,7 +259,7 @@ private fun TaskListView(vm: MainVM, chatId: String, tasks: List<ChatTask>, runn
                     if (draft.isEmpty()) Text("Add a task", color = A.dim, fontSize = 15.sp)
                     BasicTextField(
                         draft, { draft = it.take(TaskList.SUBJECT_MAX) }, singleLine = true,
-                        textStyle = TextStyle(color = A.text, fontSize = 15.sp), cursorBrush = SolidColor(A.accent),
+                        textStyle = TextStyle(color = A.text, fontSize = 15.sp, fontFamily = BodyFont), cursorBrush = SolidColor(A.accent),
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done), keyboardActions = KeyboardActions(onDone = { add() }),
                         modifier = Modifier.fillMaxWidth().testTag("task-add-field"),
                     )

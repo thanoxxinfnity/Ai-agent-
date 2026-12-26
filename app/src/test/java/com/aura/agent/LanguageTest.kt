@@ -82,7 +82,7 @@ class LanguageSettingsUiTest : UiBase() {
         rule.runOnUiThread { vm().go(Route.Settings) }; rule.waitForIdle()
         rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("lang-en")); rule.waitForIdle()
         rule.onNodeWithTag("lang-en").performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle()
-        assertTrue(text("Model providers")); assertFalse(text("सेटिंग्स"))
+        assertTrue(text("Settings")); assertFalse(text("सेटिंग्स"))
     }
 }
 

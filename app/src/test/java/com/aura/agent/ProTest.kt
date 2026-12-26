@@ -229,6 +229,27 @@ class ProTest {
         assertTrue(m.log.contains("POST /gh/user/codespaces/cs1/stop"))
     }
 
+    @Test fun a_menu_in_the_middle_of_work_is_answered_by_the_ai_itself_and_a_real_question_ends_the_run() {
+        val m = Mock().start(); val app = setup(m); app.extras.setYoutubeAuto(true)
+        val work = "{\"text\":\"Use one page for the whole site\"}"
+        m.script += m.tool("record_decision", work)
+        m.script += m.text("The page is up. Which one next? A) Check it on a phone (recommended)")   // one option only: no menu
+        val plain = run(app); assertTrue(plain.msgs.none { it.role == "note" })
+        m.script.clear()
+        m.script += m.tool("record_decision", "{\"text\":\"Keep the header dark on every page\"}")
+        m.script += m.text("The page is up.\n\nWhich one next?\nA) Check it on a phone (recommended)\nB) Stop here")
+        m.script += m.text("Checked and finished.")
+        val r = run(app)
+        assertTrue(r.msgs.toString(), r.msgs.any { it.role == "note" && "A) Check it on a phone" in it.content && "this choice is yours" in it.content })
+        assertTrue("the menu is gone from the chat", r.msgs.none { it.role == "assistant" && "B) Stop here" in it.content })
+        assertEquals("Checked and finished.", r.msgs.last { it.role == "assistant" }.content)
+        m.script.clear()
+        m.script += m.tool("ask_user", "{\"question\":\"Which account?\",\"options\":[\"Home\",\"Work\"],\"why\":\"personal\"}")
+        m.script += m.text("must not be asked for")
+        val q = run(app)
+        assertEquals(com.aura.agent.agent.Ask.SHOWN, q.msgs.last().content); assertTrue(q.msgs.none { "must not" in it.content })
+    }
+
     @Test fun verify_stops_after_the_modes_attempt_limit() = runBlocking {
         val m = Mock().start(); val app = setup(m)
         val limit = ThinkMode.MEDIUM.verify

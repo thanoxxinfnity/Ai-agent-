@@ -54,7 +54,7 @@ fun Field(
                 if (value.isEmpty()) Text(placeholder, color = A.dim.copy(alpha = 0.7f), fontSize = 15.sp)
                 BasicTextField(
                     value, onChange, singleLine = singleLine, minLines = minLines, modifier = Modifier.fillMaxWidth().then(if (tag != null) Modifier.testTag(tag) else Modifier),
-                    textStyle = TextStyle(color = A.text, fontSize = 15.sp, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default),
+                    textStyle = TextStyle(color = A.text, fontSize = 15.sp, fontFamily = if (mono) FontFamily.Monospace else BodyFont ?: FontFamily.Default),
                     cursorBrush = SolidColor(A.accent),
                     visualTransformation = if (secret && !show) PasswordVisualTransformation() else VisualTransformation.None,
                     keyboardOptions = KeyboardOptions(
@@ -101,6 +101,26 @@ internal fun Section(title: String, @androidx.annotation.DrawableRes art: Int? =
             Text(title, color = A.text, fontFamily = HeadFont, fontSize = 20.sp, modifier = Modifier.weight(1f))
         }
         content()
+    }
+}
+
+/** opens every group of Settings, for tests that look for one setting */
+internal var settingsAllOpen = false
+
+/** one group of Settings: tap to open or close it */
+@Composable
+private fun GroupRow(title: String, sub: String, @androidx.annotation.DrawableRes art: Int, open: Boolean, modifier: Modifier, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(22.dp)
+    Row(
+        modifier.fillMaxWidth().padding(top = 10.dp).clip(shape).background(A.surface).border(1.dp, A.border, shape).clickable(onClick = onClick).padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        ArtTile(art, 42.dp); Spacer(Modifier.width(14.dp))
+        Column(Modifier.weight(1f)) {
+            Text(title, color = A.text, fontFamily = HeadFont, fontSize = 18.sp, fontWeight = FontWeight.Medium)
+            Text(sub, color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+        }
+        AIcon(if (open) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right, tint = A.dim, size = 20.dp)
     }
 }
 
@@ -439,143 +459,130 @@ fun SettingsScreen(vm: MainVM) {
     var keylessMsg by remember { mutableStateOf("") }
 
 
+    // without a model nothing works yet, so its group is open then
+    var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (providers.isEmpty()) "models" else "") }
+
     Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding().imePadding()) {
         SkillDialogs(vm, skillDialog, { skillDialog = null }, skillNew, { skillNew = false }, importOpen, { importOpen = false })
         TopBar(stringResource(R.string.settings_title), { vm.go(Route.Chat) })
         LazyColumn(Modifier.weight(1f).testTag("settings-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
-            item {
-                Section(stringResource(R.string.sec_providers), R.drawable.art_plug) {
-                    providers.forEach { p ->
+            // seven rows instead of one endless page: a tap opens a group, the one before it closes
+            fun group(id: String, title: String, sub: String, @androidx.annotation.DrawableRes art: Int, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
+                val isOpen = settingsAllOpen || open == id
+                item(key = "group-$id") { GroupRow(title, sub, art, isOpen, Modifier.testTag("group-$id")) { open = if (open == id) "" else id } }
+                if (isOpen) content()
+            }
+            group("models", "AI models", "Providers, keys, free models, pictures", R.drawable.art_plug) {
+                item {
+                    Section(stringResource(R.string.sec_providers), R.drawable.art_plug) {
+                        providers.forEach { p ->
+                            Row(
+                                Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(16.dp)).background(A.surface)
+                                    .border(1.dp, A.border, RoundedCornerShape(16.dp)).clickable { vm.go(Route.Provider(p.id)) }.padding(16.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                AIcon(R.drawable.ic_chip, tint = A.accent)
+                                Spacer(Modifier.width(14.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(p.name, color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                                    Text(
+                                        "${p.models.size} models  -  ${when (p.wire) { "responses" -> "Responses API"; "anthropic" -> "Anthropic Messages"; "gemini" -> "Google AI API"; "auto" -> "Auto format"; else -> "Chat API" }}",
+                                        color = A.dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                                AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 20.dp)
+                            }
+                        }
+                        Text(stringResource(R.string.add_provider), color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp, start = 2.dp))
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("paste" to "Paste full config", "gemini" to "Google AI", "nvidia" to "NVIDIA", "openai" to "OpenAI", "custom" to "Custom endpoint").forEach { (k, l) ->
+                                PillButton(l, { vm.go(Route.Provider(null, k)) }, primary = false, modifier = if (k == "paste") Modifier.testTag("paste-config-add") else Modifier)
+                            }
+                        }
+                    }
+                }
+                item { Section(stringResource(R.string.sec_free), R.drawable.art_ready) { FreeProvidersSection(vm) } }
+                item { Section(stringResource(R.string.sec_images), R.drawable.art_picture) { ImageGeneratorsSection(vm) } }
+            }
+            group("look", "Look and language", "Background, light or dark, language", R.drawable.art_palette) {
+                item {
+                    Section(stringResource(R.string.sec_appearance), R.drawable.art_palette) {
+                        BackgroundThemeSettings(vm)
+                        Spacer(Modifier.height(16.dp))
+                        Segmented(listOf("system" to "System", "light" to "Light", "dark" to "Dark"), theme) { vm.store.setTheme(it) }
+                    }
+                }
+                item { Section(stringResource(R.string.sec_language), R.drawable.art_speech) { LanguageSection(vm) } }
+            }
+            group("talk", "Answers and voice", "Length, memory, voice typing, reading aloud", R.drawable.art_speech) {
+                item { Section(stringResource(R.string.sec_answers), R.drawable.art_speech) { LongAnswersSection(vm) } }
+                item { Section(stringResource(R.string.sec_memory), R.drawable.art_book) { MemoryEntry(vm) } }
+                item { Section(stringResource(R.string.sec_dictation), R.drawable.art_mic) { DictationSection(vm) } }
+                item { Section(stringResource(R.string.sec_voice), R.drawable.art_speaker) { VoiceSection(vm) } }
+                item { Section("My commands", R.drawable.art_wireframe) { MyCommandsSection(vm) } }
+            }
+            group("sites", "GitHub and websites", "Sign-in, pushing, publishing", R.drawable.art_branch) {
+                item { Section(stringResource(R.string.sec_github), R.drawable.art_branch) { PrivacyBox(compact = true); Spacer(Modifier.height(12.dp)); GithubSignIn(vm) } }
+                item { Section(stringResource(R.string.sec_push), R.drawable.art_rocket) { PushConsentSection(vm) } }
+                item { Section(stringResource(R.string.sec_codespace), R.drawable.art_key) { CodespaceToken(vm) } }
+                item { Section(stringResource(R.string.sec_vercel), R.drawable.art_web) { VercelSection(vm) } }
+            }
+            group("cloud", "Cloud computer", "Sandbox, 3D studio, files", R.drawable.art_cloud) {
+                item { Section("Cloud services", R.drawable.art_cloud) { CloudServicesSection(vm) } }
+                item { Section("Headless Blender & Godot Studio (3D Tools)", R.drawable.art_cube) { StudioSection(vm) } }
+                item { Section("Files Aura sends", R.drawable.art_folder) { FilesSection(vm) } }
+                item { Section("Environment variables", R.drawable.art_sliders) { EnvSection(vm) } }
+            }
+            group("tools", "Tools and connections", "Hidden keys, MCP, folders, YouTube, this phone", R.drawable.art_tools) {
+                item { Section(stringResource(R.string.sec_vault), R.drawable.art_key) { VaultSection(vm) } }
+                item { Section(stringResource(R.string.sec_mcp), R.drawable.art_tools) { McpEntry(vm) } }
+                item { Section(stringResource(R.string.sec_folders), R.drawable.art_folder) { FoldersSection(vm) } }
+                item { Section("YouTube", R.drawable.art_play) { YouTubeSection(vm) } }
+                item { Section(stringResource(R.string.sec_scheduled), R.drawable.art_clock) { ScheduledChecksSection(vm) } }
+                item { Section(stringResource(R.string.sec_termux), R.drawable.art_phone) { TermuxSection(vm) } }
+                item { Section(stringResource(R.string.sec_android_control), R.drawable.art_options) { AndroidControlSection(vm) } }
+            }
+            group("safety", "Safety and storage", "What needs your yes, and space on the phone", R.drawable.art_shield) {
+                item {
+                    val guard by vm.store.guardrails.collectAsState()
+                    val ctxTokens by vm.store.contextTokens.collectAsState()
+                    Section(stringResource(R.string.sec_safety), R.drawable.art_shield) {
                         Row(
-                            Modifier.fillMaxWidth().padding(bottom = 10.dp).clip(RoundedCornerShape(16.dp)).background(A.surface)
-                                .border(1.dp, A.border, RoundedCornerShape(16.dp)).clickable { vm.go(Route.Provider(p.id)) }.padding(16.dp),
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(A.surface).border(1.dp, A.border, RoundedCornerShape(16.dp)).padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            AIcon(R.drawable.ic_chip, tint = A.accent)
-                            Spacer(Modifier.width(14.dp))
                             Column(Modifier.weight(1f)) {
-                                Text(p.name, color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                                Text(
-                                    "${p.models.size} models  -  ${when (p.wire) { "responses" -> "Responses API"; "anthropic" -> "Anthropic Messages"; "gemini" -> "Google AI API"; "auto" -> "Auto format"; else -> "Chat API" }}",
-                                    color = A.dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                                )
+                                Text("Ask before dangerous commands", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                                Text("rm -rf, database drops, force pushes, production deploys and file deletes", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
                             }
-                            AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 20.dp)
+                            Switch(
+                                checked = guard, onCheckedChange = { vm.store.setGuardrails(it); vm.runner.alwaysApprove.clear() },
+                                colors = SwitchDefaults.colors(checkedTrackColor = A.accent, checkedThumbColor = A.onAccent, uncheckedTrackColor = A.border, uncheckedThumbColor = A.dim, uncheckedBorderColor = Color.Transparent),
+                            )
                         }
-                    }
-                    Text(stringResource(R.string.add_provider), color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp, start = 2.dp))
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("paste" to "Paste full config", "gemini" to "Google AI", "nvidia" to "NVIDIA", "openai" to "OpenAI", "custom" to "Custom endpoint").forEach { (k, l) ->
-                            PillButton(l, { vm.go(Route.Provider(null, k)) }, primary = false, modifier = if (k == "paste") Modifier.testTag("paste-config-add") else Modifier)
-                        }
-                    }
-                }
-            }
-            item { Section(stringResource(R.string.sec_language), R.drawable.art_speech) { LanguageSection(vm) } }
-            item { Section(stringResource(R.string.sec_github), R.drawable.art_branch) { PrivacyBox(compact = true); Spacer(Modifier.height(12.dp)); GithubSignIn(vm) } }
-            item { Section(stringResource(R.string.sec_push), R.drawable.art_rocket) { PushConsentSection(vm) } }
-            item { Section(stringResource(R.string.sec_codespace), R.drawable.art_key) { CodespaceToken(vm) } }
-            item { Section(stringResource(R.string.sec_vercel), R.drawable.art_web) { VercelSection(vm) } }
-            item { Section(stringResource(R.string.sec_free), R.drawable.art_ready) { FreeProvidersSection(vm) } }
-            item { Section("Cloud services", R.drawable.art_cloud) { CloudServicesSection(vm) } }
-            item { Section("Files Aura sends", R.drawable.art_folder) { FilesSection(vm) } }
-            item { Section("Storage", R.drawable.art_box) { StorageSection(vm) } }
-            item { Section("Headless Blender & Godot Studio (3D Tools)", R.drawable.art_cube) { StudioSection(vm) } }
-            item { Section("Web browser", R.drawable.art_browser) { BrowserSection(vm) } }
-            item { Section("YouTube", R.drawable.art_play) { YouTubeSection(vm) } }
-            item { Section("Skills", R.drawable.art_wand) { SkillLibrarySection(vm) } }
-            item { Section(stringResource(R.string.sec_images), R.drawable.art_picture) { ImageGeneratorsSection(vm) } }
-            item { Section(stringResource(R.string.sec_scheduled), R.drawable.art_clock) { ScheduledChecksSection(vm) } }
-            item { Section(stringResource(R.string.sec_rules), R.drawable.art_shield) { ApprovalRulesSection(vm) } }
-            item { Section(stringResource(R.string.sec_termux), R.drawable.art_phone) { TermuxSection(vm) } }
-            item { Section(stringResource(R.string.sec_android_control), R.drawable.art_options) { AndroidControlSection(vm) } }
-            item { Section(stringResource(R.string.sec_vault), R.drawable.art_key) { VaultSection(vm) } }
-            item { Section("Environment variables", R.drawable.art_sliders) { EnvSection(vm) } }
-            item { Section(stringResource(R.string.sec_mcp), R.drawable.art_tools) { McpEntry(vm) } }
-            item { Section(stringResource(R.string.sec_folders), R.drawable.art_folder) { FoldersSection(vm) } }
-            item { Section(stringResource(R.string.sec_answers), R.drawable.art_speech) { LongAnswersSection(vm) } }
-            item { Section("My commands", R.drawable.art_wireframe) { MyCommandsSection(vm) } }
-            item { Section("Tool rules", R.drawable.art_shield) { ToolRulesSection(vm) } }
-            item { Section(stringResource(R.string.sec_memory), R.drawable.art_book) { MemoryEntry(vm) } }
-            item { Section(stringResource(R.string.sec_dictation), R.drawable.art_mic) { DictationSection(vm) } }
-            item { Section(stringResource(R.string.sec_voice), R.drawable.art_speaker) { VoiceSection(vm) } }
-            item {
-                val guard by vm.store.guardrails.collectAsState()
-                val ctxTokens by vm.store.contextTokens.collectAsState()
-                Section(stringResource(R.string.sec_safety), R.drawable.art_shield) {
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(A.surface).border(1.dp, A.border, RoundedCornerShape(16.dp)).padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Ask before dangerous commands", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                            Text("rm -rf, database drops, force pushes, production deploys and file deletes", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-                        }
-                        Switch(
-                            checked = guard, onCheckedChange = { vm.store.setGuardrails(it); vm.runner.alwaysApprove.clear() },
-                            colors = SwitchDefaults.colors(checkedTrackColor = A.accent, checkedThumbColor = A.onAccent, uncheckedTrackColor = A.border, uncheckedThumbColor = A.dim, uncheckedBorderColor = Color.Transparent),
+                        Spacer(Modifier.height(14.dp))
+                        Text("Context window of your model", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
+                        val ctxExplicit by vm.store.contextExplicit.collectAsState()
+                        Segmented(
+                            listOf("0" to "Auto", "32000" to "32k", "128000" to "128k", "256000" to "256k", "1000000" to "1M"),
+                            if (ctxExplicit) ctxTokens.toString() else "0",
+                        ) { vm.store.setContextTokens(it.toInt()) }
+                        Text(
+                            if (ctxExplicit) "Using your choice: ${com.aura.agent.agent.ContextMeter.format(ctxTokens)} tokens, for the header meter and for the automatic summarising." else "Auto: using the model's own window when its provider lists one (now ${com.aura.agent.agent.ContextMeter.format(vm.store.contextLimit())}), otherwise 128k. Pick a size to override it.",
+                            color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp).testTag("context-hint"),
+                        )
+                        Text(
+                            "At about 75% Aura summarises older steps automatically so long sessions never hit the token limit. Every turn that changes files also gets a checkpoint you can restore.",
+                            color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 10.dp),
                         )
                     }
-                    Spacer(Modifier.height(10.dp))
-                    val remember by vm.store.rememberLastRepo.collectAsState()
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(A.surface).border(1.dp, A.border, RoundedCornerShape(16.dp)).padding(start = 16.dp, top = 12.dp, bottom = 12.dp, end = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Start new chats with my last repository", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                            Text("A pinned repository always wins. You can still change it before the first message.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-                        }
-                        Switch(
-                            checked = remember, onCheckedChange = { vm.store.setRememberLastRepo(it) },
-                            colors = SwitchDefaults.colors(checkedTrackColor = A.accent, checkedThumbColor = A.onAccent, uncheckedTrackColor = A.border, uncheckedThumbColor = A.dim, uncheckedBorderColor = Color.Transparent),
-                        )
-                    }
-                    Spacer(Modifier.height(14.dp))
-                    Text("Context window of your model", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
-                    val ctxExplicit by vm.store.contextExplicit.collectAsState()
-                    Segmented(
-                        listOf("0" to "Auto", "32000" to "32k", "128000" to "128k", "256000" to "256k", "1000000" to "1M"),
-                        if (ctxExplicit) ctxTokens.toString() else "0",
-                    ) { vm.store.setContextTokens(it.toInt()) }
-                    Text(
-                        if (ctxExplicit) "Using your choice: ${com.aura.agent.agent.ContextMeter.format(ctxTokens)} tokens, for the header meter and for the automatic summarising." else "Auto: using the model's own window when its provider lists one (now ${com.aura.agent.agent.ContextMeter.format(vm.store.contextLimit())}), otherwise 128k. Pick a size to override it.",
-                        color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp).testTag("context-hint"),
-                    )
-                    Text(
-                        "At about 75% Aura summarises older steps automatically so long sessions never hit the token limit. Every turn that changes files also gets a checkpoint you can restore.",
-                        color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 10.dp),
-                    )
                 }
+                item { Section(stringResource(R.string.sec_rules), R.drawable.art_shield) { ApprovalRulesSection(vm) } }
+                item { Section("Tool rules", R.drawable.art_shield) { ToolRulesSection(vm) } }
+                item { Section("Storage", R.drawable.art_box) { StorageSection(vm) } }
             }
             item {
-                Section(stringResource(R.string.sec_appearance), R.drawable.art_palette) {
-                    BackgroundThemeSettings(vm)
-                    Spacer(Modifier.height(16.dp))
-                    Segmented(listOf("system" to "System", "light" to "Light", "dark" to "Dark"), theme) { vm.store.setTheme(it) }
-                    val serif by vm.store.serifAnswers.collectAsState()
-                    Spacer(Modifier.height(12.dp))
-                    CardRow {
-                        Column(Modifier.weight(1f)) {
-                            Text("Serif answers", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                            Text("The AI's answers in a book-style serif type. Off: the plain type.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp,
-                                fontFamily = if (serif) FontFamily.Serif else null)
-                        }
-                        AuraSwitch(serif, "serif-answers") { vm.store.setSerifAnswers(it) }
-                    }
-                    val typing by vm.store.typingEffect.collectAsState()
-                    Spacer(Modifier.height(10.dp))
-                    CardRow {
-                        Column(Modifier.weight(1f)) {
-                            Text("Typing effect", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                            Text("New answers appear letter by letter, as if someone were typing them. Off: they appear at once.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
-                        }
-                        AuraSwitch(typing, "typing-effect") { vm.store.setTypingEffect(it) }
-                    }
-                }
-            }
-            item {
-                Text("Aura 1.0  -  runs keep going in the background and notify you when finished.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 30.dp))
+                Text("Aura 1.0  -  runs keep going in the background and notify you when finished. Aura finds fitting skills by itself, in its own library and in the public catalogue of ${com.aura.agent.data.SkillLibrary.catalog.removePrefix("https://")}, which gets only a few search words. Skills from there are written by other people and not checked.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 30.dp))
             }
         }
     }

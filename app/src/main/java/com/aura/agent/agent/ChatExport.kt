@@ -19,7 +19,7 @@ object ChatExport {
         }
         for (m in messages) {
             when {
-                m.role == "tool" && m.toolName != "suggest_actions" -> steps += m
+                m.role == "tool" && m.toolName != "suggest_actions" && m.toolName != Ask.TOOL -> steps += m
                 m.role == "user" && m.toolName == null -> {
                     flush()
                     out.append("\n## You\n\n").append(SecretScan.redact(m.content.trim())).append('\n')

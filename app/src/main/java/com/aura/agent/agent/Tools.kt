@@ -146,7 +146,7 @@ object Tools {
 
     /** the tools that only look: they still work while the user has not approved a plan */
     val PLAN_ALLOWED: Set<String> by lazy {
-        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + LocalTools.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "find_skills", "search_memory", "delegate", "delegate_collect", Teams.TOOL, Company.RUN, Company.STATUS, "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list", "list_panels", "read_panel", "suggest_actions")
+        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + LocalTools.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "find_skills", "search_memory", "delegate", "delegate_collect", Teams.TOOL, Company.RUN, Company.STATUS, "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list", "list_panels", "read_panel", "suggest_actions", Ask.TOOL)
     }
 
     suspend fun execute(ctx: ToolCtx, name: String, argsJson: String): String {
@@ -568,6 +568,7 @@ object Tools {
         "android_scroll" -> "Scrolling"
         "android_press" -> "Pressing a button"
         "suggest_actions" -> "Suggesting next steps"
+        Ask.TOOL -> "Asking you"
         "hand_off" -> "Handing it over"
         "report_back" -> "Reporting back"
         "create_panel" -> "Building a panel"

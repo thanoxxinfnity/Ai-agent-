@@ -29,6 +29,7 @@ class AuraApkScriptTest {
             for a in "${'$'}@"; do out="${'$'}a"; done
             case "${'$'}*" in
               *--import*) [ -f "${'$'}HOME/parse_error" ] && echo 'SCRIPT ERROR: Parse Error: Expected parameter name.'; exit 0;;
+              *--write-movie*) for a in "${'$'}@"; do case "${'$'}a" in *look.png) o="${'$'}{a%.png}";; esac; done; [ -f "${'$'}HOME/look.png" ] && for i in 1 2; do cp "${'$'}HOME/look.png" "${'$'}o${'$'}i.png"; done; exit 0;;
               *--quit-after*) [ -f "${'$'}HOME/run_error" ] && echo 'SCRIPT ERROR: Invalid call. Nonexistent function "jump".'; exit 0;;
               *--export-*)
                 if [ ! -f "${'$'}HOME/aura-studio/android-sdk/added" ]; then
@@ -58,6 +59,34 @@ class AuraApkScriptTest {
         val out = p.inputStream.bufferedReader().readText()
         assertTrue(p.waitFor(60, TimeUnit.SECONDS))
         return p.exitValue() to out
+    }
+
+    /** a picture as the game would write it: a plain box on plain ground, or a scene with something on every spot */
+    private fun picture(full: Boolean) {
+        val py = """
+            import struct, sys, zlib
+            full = sys.argv[2] == "true"
+            def px(x, y):
+                if full and (x // 18 + y // 14) % 3: return bytes(((x // 18 * 53) % 256, (y // 14 * 97) % 256, 90))
+                return b"\xf0\x46\x32" if 280 <= x < 360 and 170 <= y < 260 else b"\xff\xb4\x78"
+            raw = b"".join(b"\0" + b"".join(px(x, y) for x in range(640)) for y in range(360))
+            part = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d))
+            open(sys.argv[1], "wb").write(b"\x89PNG\r\n\x1a\n" + part(b"IHDR", struct.pack(">IIBBBBB", 640, 360, 8, 2, 0, 0, 0)) + part(b"IDAT", zlib.compress(raw)) + part(b"IEND", b""))
+            """.trimIndent()
+        assertEquals(0, ProcessBuilder("python3", "-c", py, File(home, "look.png").absolutePath, "$full").inheritIO().start().waitFor())
+    }
+
+    @Test fun a_box_on_empty_ground_is_no_game_and_neither_is_one_without_touch() {
+        Assume.assumeTrue(ProcessBuilder("which", "xvfb-run").start().waitFor() == 0)
+        val main = File(s, "projects/my-game/main.gd"); main.writeText("extends Node3D\nfunc _process(d):\n\tif Input.is_key_pressed(KEY_W): pass\n")
+        picture(full = true)
+        apk("my-game").let { (code, out) -> assertEquals(out, 1, code); assertTrue(out, "nothing in it reacts to touch" in out) }
+        main.writeText("extends Node3D\nfunc _input(e):\n\tif e is InputEventScreenTouch: pass\n")
+        apk("my-game").let { (code, out) -> assertEquals(out, 0, code); assertTrue(out, "no sound at all" in out && Regex("detail in the picture: [1-9]\\d of 100").containsMatchIn(out)) }
+        assertTrue(File(s, "out/my-game-look.png").delete()); File(s, "out/my-game.apk").delete(); picture(full = false)
+        apk("my-game").let { (code, out) -> assertEquals(out, 1, code); assertTrue(out, out.trim().lines().last().startsWith("AURA_APK_FAILED the game is not finished")) }
+        assertFalse("no APK of an unfinished game", File(s, "out/my-game.apk").exists())
+        assertEquals("a draft the user asked for", 0, apk("my-game", env = mapOf("AURA_APK_DRAFT" to "1")).first)
     }
 
     @Test fun a_new_project_becomes_a_checked_apk_in_one_step() {

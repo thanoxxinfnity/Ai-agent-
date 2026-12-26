@@ -99,7 +99,7 @@ private fun inline(s: String, c: AuraColors): AnnotatedString = buildAnnotatedSt
                 val label = s.substring(i + 1, close)
                 val url = s.substring(close + 2, end)
                 pushStringAnnotation("URL", url)
-                withStyle(SpanStyle(color = c.accent, textDecoration = TextDecoration.Underline)) { append(label) }
+                withStyle(SpanStyle(color = c.link, textDecoration = TextDecoration.Underline)) { append(label) }
                 pop()
                 i = end + 1; continue
             }
@@ -109,7 +109,7 @@ private fun inline(s: String, c: AuraColors): AnnotatedString = buildAnnotatedSt
             while (e < s.length && !s[e].isWhitespace() && s[e] != ')' && s[e] != '>') e++
             val url = s.substring(i, e).trimEnd('.', ',', ';')
             pushStringAnnotation("URL", url)
-            withStyle(SpanStyle(color = c.accent, textDecoration = TextDecoration.Underline)) { append(url) }
+            withStyle(SpanStyle(color = c.link, textDecoration = TextDecoration.Underline)) { append(url) }
             pop()
             i += url.length; continue
         }

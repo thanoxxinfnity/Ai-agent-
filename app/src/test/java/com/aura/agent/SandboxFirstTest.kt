@@ -23,9 +23,9 @@ class SandboxFirstTest {
     @Test fun the_sandbox_runs_the_work_by_default() {
         val app = ApplicationProvider.getApplicationContext<App>()
         assertTrue(app.extras.windowMode.value)
-        // the user can still switch it off, and it stays off
+        // it is no switch any more: an "off" from an older version no longer counts
         app.extras.setWindowMode(false)
-        assertFalse(com.aura.agent.data.Extras(app).windowMode.value)
+        assertTrue(com.aura.agent.data.Extras(app).windowMode.value)
         app.extras.setWindowMode(true)
     }
 

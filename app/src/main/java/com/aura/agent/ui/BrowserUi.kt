@@ -282,7 +282,7 @@ internal fun LiveBrowserSheet(vm: MainVM, chatId: String, onDismiss: () -> Unit)
                         Box(Modifier.weight(1f).padding(vertical = 9.dp)) {
                             if (typed.isEmpty()) Text("Type into the field you tapped", color = A.dim, fontSize = 14.sp)
                             BasicTextField(
-                                typed, { typed = it.take(2000) }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 14.sp), cursorBrush = SolidColor(A.accent),
+                                typed, { typed = it.take(2000) }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 14.sp, fontFamily = BodyFont), cursorBrush = SolidColor(A.accent),
                                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
                                 keyboardActions = KeyboardActions(onSend = { if (typed.isNotEmpty()) { val t = typed; act(buildJsonObject { put("kind", "type"); put("text", t) }) { typed = "" } } }),
                                 modifier = Modifier.fillMaxWidth().testTag("browser-text"),

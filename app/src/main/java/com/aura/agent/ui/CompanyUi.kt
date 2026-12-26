@@ -237,7 +237,7 @@ private fun ColumnScope.ModelPicker(vm: MainVM, title: String, note: String, aut
         Spacer(Modifier.width(8.dp))
         Box(Modifier.weight(1f)) {
             if (q.isEmpty()) Text("Search models", color = A.dim, fontSize = 14.sp)
-            BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 14.sp), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth().testTag("$tagPrefix-search"))
+            BasicTextField(q, { q = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 14.sp, fontFamily = BodyFont), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth().testTag("$tagPrefix-search"))
         }
     }
     val shown = ranked.filter { q.isBlank() || it.second.contains(q.trim(), true) || it.first.name.contains(q.trim(), true) }
