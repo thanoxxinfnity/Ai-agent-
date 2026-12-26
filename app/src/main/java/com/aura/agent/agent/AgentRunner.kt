@@ -237,6 +237,7 @@ class AgentRunner(private val app: App) {
                         dao.upsertMessage(MessageEntity(Ids.id(), chatId, "note", stall, Ids.now()))
                         continue
                     }
+                    if (stall == Persist.RAW_CALL) return finish(chatId, Persist.RAW_STOP)
                     // the model stopped in the middle ("Let me read it now:") instead of finishing: tell it to carry on, a few times at most
                     if (!app.extras.planOn(chatId) && state.continues < Persist.MAX_CONTINUES) {
                         val now = dao.messagesOnce(chatId)
@@ -558,6 +559,7 @@ class AgentRunner(private val app: App) {
         val (text, tagThought) = if (recovered != null) "" to null else com.aura.agent.net.ThinkSplit.whole(sb.toString())
         if (recovered == null && calls.isEmpty()) {
             when {
+                com.aura.agent.net.CallMarkup.has(sb.toString()) -> stalled[chatId] = Persist.RAW_CALL
                 com.aura.agent.net.ThinkSplit.faked(sb.toString()) -> stalled[chatId] = Persist.FAKED
                 text.isBlank() && (tagThought != null || tsb.isNotBlank()) -> stalled[chatId] = Persist.NO_ANSWER
                 else -> stalled.remove(chatId)
@@ -744,7 +746,7 @@ class AgentRunner(private val app: App) {
         if (summary != null) out += LlmMsg("user", "[Summary of the earlier conversation, kept to save context]\n" + summary.content)
         body.forEachIndexed { i, it ->
             out += when (it.role) {
-                "assistant" -> LlmMsg("assistant", it.content, parseCalls(it.toolCalls), thinking = it.thinking.orEmpty(), thinkSig = it.thinkSig.orEmpty())
+                "assistant" -> LlmMsg("assistant", com.aura.agent.net.CallMarkup.strip(it.content), parseCalls(it.toolCalls), thinking = it.thinking.orEmpty(), thinkSig = it.thinkSig.orEmpty())
                 "tool" -> if (LinkReader.isAuto(it)) LlmMsg("user", LinkReader.forModel(it)) else LlmMsg(
                     "tool",
                     if (i < recent && it.content.length > 1500) it.content.take(1500) + "\n...[older output trimmed]" else it.content.take(if (it.toolName == "youtube_info") YouTube.MAX_FOR_MODEL else 6000),

@@ -13,6 +13,7 @@ import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.Assert.*
+import androidx.compose.ui.graphics.compositeOver
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
@@ -79,9 +80,23 @@ class WeatherTest {
         fun part(v: Float): Double = if (v <= 0.03928f) v / 12.92 else Math.pow((v + 0.055) / 1.055, 2.4)
         fun lum(c: androidx.compose.ui.graphics.Color): Double = 0.2126 * part(c.red) + 0.7152 * part(c.green) + 0.0722 * part(c.blue)
         fun ratio(a: androidx.compose.ui.graphics.Color, b: androidx.compose.ui.graphics.Color): Double { val x = lum(a); val y = lum(b); return (maxOf(x, y) + 0.05) / (minOf(x, y) + 0.05) }
-        for (c in listOf(com.aura.agent.ui.DarkAura.overWallpaper(), com.aura.agent.ui.DarkAura.overWallpaper(fire = true), com.aura.agent.ui.LightAura.overWallpaper()))
-            for (back in listOf(c.bg, c.surface, c.bubble, c.code)) for (ink in listOf(c.text, c.dim, c.accent))
+        fun over(top: androidx.compose.ui.graphics.Color, back: androidx.compose.ui.graphics.Color) = top.compositeOver(back)
+        for (c in listOf(com.aura.agent.ui.DarkAura.overWallpaper(), com.aura.agent.ui.DarkAura.overWallpaper(fire = true), com.aura.agent.ui.LightAura.overWallpaper())) {
+            for (back in listOf(c.bg, c.solid, c.solidBubble)) for (ink in listOf(c.text, c.dim, c.accent))
                 assertTrue("${ratio(ink, back)} dark=${c.dark}", ratio(ink, back) >= 4.4)
+            // glass over the hardest skies: a white cloud under the night of dark mode, a lit sunset cloud, a grey cloud in light mode.
+            // Accent colour is for buttons and icons, which need 3 to 1
+            val skies = if (c.dark) listOf(androidx.compose.ui.graphics.Color(0xFF676A7B) to false, androidx.compose.ui.graphics.Color(0xFFAA9A8C) to true) else listOf(androidx.compose.ui.graphics.Color(0xFF80808E) to false)
+            for ((sky, sunset) in skies) {
+                val t = com.aura.agent.ui.glassTint(c.dark, sunset)
+                for (shine in t.drop(1)) {
+                    val sheet = over(shine, over(t[0], sky))
+                    for (back in listOf(sheet, over(c.surface, sheet), over(c.code, sheet), over(c.bubble, sheet))) for (ink in listOf(c.text, c.dim))
+                        assertTrue("glass ${ratio(ink, back)} dark=${c.dark} sunset=$sunset", ratio(ink, back) >= 4.4)
+                    for (back in listOf(sheet, over(c.surface, sheet), over(c.code, sheet))) assertTrue("accent ${ratio(c.accent, back)} dark=${c.dark} sunset=$sunset", ratio(c.accent, back) >= 3.0)
+                }
+            }
+        }
     }
 
     @Test fun without_the_location_permission_the_ip_address_places_the_user_and_a_dead_network_is_no_crash() {
@@ -103,6 +118,10 @@ class WeatherTest {
             assertEquals("New Delhi, Delhi (approx.)", now.place); assertEquals(Weather.Sky.RAIN, now.sky); assertEquals("Rain", now.label); assertEquals(21.6, now.temp, 0.001)
             assertTrue(paths.toString(), paths.last().contains("latitude=28.61&longitude=77.21&current=temperature_2m,weather_code"))
             assertEquals(now, Weather.load(now.save()))
+            assertTrue("a place from the internet address is only a guess", now.guessed)
+            // the phone cannot say where it is right now: its last real place is used, never the guess
+            val home = Weather.Spot(22.57, 88.36, "Testpur, Teststate"); val there = runBlocking { Weather.fetch(app, seen = home) }!!
+            assertEquals("Testpur, Teststate", there.place); assertFalse(there.guessed); assertTrue(paths.last().contains("latitude=22.57&longitude=88.36"))
             s.shutdown()
             assertNull(runBlocking { Weather.fetch(app) })
             assertNull(Weather.load("garbage"))

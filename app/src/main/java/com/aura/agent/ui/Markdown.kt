@@ -10,6 +10,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.*
 import androidx.compose.ui.text.font.FontFamily
@@ -161,19 +162,30 @@ fun Markdown(text: String, modifier: Modifier = Modifier) {
     }
 }
 
+/** code longer than this is folded to its first lines, so an answer stays readable; Copy always takes all of it */
+private const val CODE_FOLD = 14
+private const val CODE_SHOWN = 8
+
 @Composable
 private fun CodeBox(lang: String, code: String) {
     val c = A
     val clip = LocalClipboardManager.current
     var copied by remember { mutableStateOf(false) }
+    val lines = remember(code) { code.count { it == '\n' } + 1 }
+    var all by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val folded = lines > CODE_FOLD && !all
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.code).border(1.dp, c.border, RoundedCornerShape(12.dp))) {
         Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(lang.ifBlank { "text" }, color = c.dim, fontSize = 12.sp, modifier = Modifier.weight(1f))
             IconBtn(if (copied) R.drawable.ic_check else R.drawable.ic_copy, { clip.setText(AnnotatedString(code)); copied = true }, tint = c.dim, size = 36.dp)
         }
         Text(
-            code, color = c.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp,
+            if (folded) code.lineSequence().take(CODE_SHOWN).joinToString("\n") else code, color = c.text, fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp,
             modifier = Modifier.horizontalScroll(rememberScrollState()).padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+        )
+        if (lines > CODE_FOLD) Text(
+            if (folded) "Show all $lines lines" else "Show less", color = c.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+            modifier = Modifier.fillMaxWidth().clickable { all = !all }.padding(horizontal = 14.dp, vertical = 10.dp).testTag("code-fold"),
         )
     }
 }

@@ -294,11 +294,11 @@ fun VoiceSection(vm: MainVM) {
     val female = com.aura.agent.net.GeminiTts.VOICES.firstOrNull { it.name == selected }?.female ?: true
     val usesProviderKey = own.isBlank() && vm.store.voiceKey().isNotBlank()
     Text(
-        "Add your own Gemini API key to hear answers in a natural voice. The key stays on this device. Without a key, Aura reads with your phone's voice.",
+        "Add your own Google AI key to hear answers in a natural voice. The key stays on this device. Without a key, Aura reads with your phone's voice.",
         color = A.dim, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(bottom = 12.dp),
     )
-    Field("Gemini API key for voice", own, { vm.store.setVoiceKey(it) }, placeholder = "paste your key", secret = true, mono = true, tag = "voice-key")
-    if (usesProviderKey) Text("Using the key of your Gemini provider.", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
+    Field("Google AI key for voice", own, { vm.store.setVoiceKey(it) }, placeholder = "paste your key", secret = true, mono = true, tag = "voice-key")
+    if (usesProviderKey) Text("Using the key of your Google AI provider.", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
     Spacer(Modifier.height(14.dp))
     Segmented(listOf("f" to "Female", "m" to "Male"), if (female) "f" else "m") { g ->
         val wantFemale = g == "f"
@@ -328,7 +328,7 @@ fun VoiceSection(vm: MainVM) {
     Spacer(Modifier.height(12.dp))
     val style by vm.extras.voiceStyle.collectAsState()
     Field("Speaking style (optional)", style, { vm.extras.setVoiceStyle(it) }, placeholder = "e.g. slowly, in a calm and friendly voice", tag = "voice-style")
-    Text("Describe how you want answers read in your own words. It is added in front of the text for the Gemini voice.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 4.dp, start = 2.dp))
+    Text("Describe how you want answers read in your own words. It is added in front of the text for the Google AI voice.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 4.dp, start = 2.dp))
     if (err.isNotBlank()) Text(err, color = A.danger, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 6.dp))
     Text("Tap a voice to select it. The speaker button plays a short recording that comes with the app, so listening never uses your credits.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 8.dp, start = 2.dp))
 }
@@ -456,7 +456,7 @@ fun SettingsScreen(vm: MainVM) {
                             Column(Modifier.weight(1f)) {
                                 Text(p.name, color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                                 Text(
-                                    "${p.models.size} models  -  ${when (p.wire) { "responses" -> "Responses API"; "anthropic" -> "Anthropic Messages"; "gemini" -> "Gemini API"; "auto" -> "Auto format"; else -> "Chat API" }}",
+                                    "${p.models.size} models  -  ${when (p.wire) { "responses" -> "Responses API"; "anthropic" -> "Anthropic Messages"; "gemini" -> "Google AI API"; "auto" -> "Auto format"; else -> "Chat API" }}",
                                     color = A.dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                 )
                             }
@@ -465,7 +465,7 @@ fun SettingsScreen(vm: MainVM) {
                     }
                     Text(stringResource(R.string.add_provider), color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp, start = 2.dp))
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("paste" to "Paste full config", "gemini" to "Gemini", "nvidia" to "NVIDIA", "openai" to "OpenAI", "custom" to "Custom endpoint").forEach { (k, l) ->
+                        listOf("paste" to "Paste full config", "gemini" to "Google AI", "nvidia" to "NVIDIA", "openai" to "OpenAI", "custom" to "Custom endpoint").forEach { (k, l) ->
                             PillButton(l, { vm.go(Route.Provider(null, k)) }, primary = false, modifier = if (k == "paste") Modifier.testTag("paste-config-add") else Modifier)
                         }
                     }
@@ -680,7 +680,7 @@ internal fun keyHint(baseUrl: String): String {
 }
 
 private val presets = mapOf(
-    "gemini" to Preset("Google Gemini", "https://generativelanguage.googleapis.com/v1beta/openai"),
+    "gemini" to Preset("Google AI", "https://generativelanguage.googleapis.com/v1beta/openai"),
     "nvidia" to Preset("NVIDIA NIM", "https://integrate.api.nvidia.com/v1"),
     "openai" to Preset("OpenAI", "https://api.openai.com/v1"),
     "local" to Preset("Local server", "http://192.168.1.10:11434/v1"),
@@ -740,13 +740,13 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
             item {
                 Column {
                     Text("Request format", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
-                    Segmented(listOf("auto" to "Auto", "chat" to "Chat", "responses" to "Resp.", "anthropic" to "Claude", "gemini" to "Gemini"), wire) { wire = it }
+                    Segmented(listOf("auto" to "Auto", "chat" to "Chat", "responses" to "Resp.", "anthropic" to "Messages", "gemini" to "Google"), wire) { wire = it }
                     Text(when (wire) {
-                        "chat" -> "OpenAI Chat Completions (/chat/completions): OpenAI, Groq, NVIDIA, OpenRouter, most gateways."
-                        "responses" -> "OpenAI Responses (/responses): newer OpenAI-style servers."
+                        "chat" -> "Chat Completions (/chat/completions): Groq, NVIDIA, OpenRouter, most gateways."
+                        "responses" -> "Responses (/responses): newer servers."
                         "anthropic" -> "Anthropic Messages (/v1/messages), sent with an x-api-key header."
-                        "gemini" -> "Google Gemini native (generateContent), sent with an x-goog-api-key header."
-                        else -> "Auto picks the format from the address (Anthropic and Gemini hosts get their own format, everything else Chat) and switches between Chat and Responses by itself if the server asks for the other."
+                        "gemini" -> "Google native (generateContent), sent with an x-goog-api-key header."
+                        else -> "Auto picks the format from the address (Anthropic and Google AI hosts get their own format, everything else Chat) and switches between Chat and Responses by itself if the server asks for the other."
                     }, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp).testTag("wire-note"))
                 }
             }
@@ -755,7 +755,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                 Column {
                     Text("Send the thinking level (reasoning effort)", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
                     Segmented(listOf("auto" to "Auto", "on" to "Always", "off" to "Never"), reasoning) { reasoning = it }
-                    Text("Auto sends it only to hosts known to accept it (OpenAI, Gemini, Groq, xAI). If a model rejects it, Aura retries without it.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
+                    Text("Auto sends it only to hosts known to accept it. If a model rejects it, Aura retries without it.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
                 }
             }
             item {
@@ -772,7 +772,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                     Text("If this provider is rate limited (429), refuses the key or is down, Aura continues on the backup by itself and tells you in the chat. After a failure the backup is used first for a minute.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
                 }
             }
-            item { Field("Requests per minute limit (optional)", rpm, { rpm = it.filter { c -> c.isDigit() }.take(5) }, placeholder = "empty = automatic (Gemini 10, NVIDIA 30)") }
+            item { Field("Requests per minute limit (optional)", rpm, { rpm = it.filter { c -> c.isDigit() }.take(5) }, placeholder = "empty = automatic (Google AI 10, NVIDIA 30)") }
             item {
                 Column {
                     Field("Custom headers (one per line)", headers, { headers = it }, singleLine = false, minLines = 2, mono = true, placeholder = "User-Agent: my-app/1.0\nanthropic-version: 2023-06-01\n(or JSON: {\"User-Agent\": \"my-app/1.0\"})", tag = "headers-field")

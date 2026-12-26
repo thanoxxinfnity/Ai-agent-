@@ -17,6 +17,7 @@ import kotlin.coroutines.resume
 
 /** The weather behind the "Beautiful UI" wallpaper: Open-Meteo for the weather (free, no key), the phone's rough location or else the IP address for the place. */
 object Weather {
+    private const val GUESS = " (approx.)"
     enum class Sky { CLEAR, CLOUDY, FOG, RAIN, STORM, SNOW }
 
     data class Now(val temp: Double, val code: Int, val at: Long, val place: String = "") {
@@ -31,6 +32,8 @@ object Weather {
             0, 1 -> if (night) "\uD83C\uDF19" else "\u2600\uFE0F"; 2 -> if (night) "\u2601\uFE0F" else "\u26C5"; 45, 48 -> "\uD83C\uDF2B\uFE0F"
             in 51..67, in 80..82 -> "\uD83C\uDF27\uFE0F"; in 71..77, 85, 86 -> "\u2744\uFE0F"; in 95..99 -> "\u26C8\uFE0F"; else -> "\u2601\uFE0F"
         }
+        /** the place came from the internet address, which is often another city */
+        val guessed: Boolean get() = place.endsWith(GUESS)
         fun save(): String = "$temp|$code|$at|${place.replace('|', ' ')}"
     }
 
@@ -68,31 +71,36 @@ object Weather {
         }
     }
 
-    /** the phone's rough position, or null (no permission, no Google services, location off) */
+    fun locationOn(c: Context): Boolean = runCatching { androidx.core.location.LocationManagerCompat.isLocationEnabled(c.getSystemService(android.location.LocationManager::class.java)) }.getOrDefault(true)
+
+    /** one answer of Google's location service, or null when it has none within [ms] */
+    private suspend fun ask(ms: Long, task: () -> com.google.android.gms.tasks.Task<android.location.Location>): android.location.Location? = runCatching {
+        withTimeoutOrNull(ms) {
+            suspendCancellableCoroutine<android.location.Location?> { cont -> task().addOnCompleteListener { t -> if (cont.isActive) cont.resume(runCatching { t.result }.getOrNull()) } }
+        }
+    }.getOrNull()
+
+    /**
+     * The phone's position, or null (no permission, location off, no answer). Indoors a satellite fix often never comes, so Wi-Fi and
+     * mobile towers are asked first, then the satellites, then whatever position the phone still remembers from the last day.
+     */
+    @android.annotation.SuppressLint("MissingPermission")
     private suspend fun phoneLocation(c: Context): Pair<Double, Double>? {
         if (!hasLocationPermission(c)) return null
-        return runCatching {
-            withTimeoutOrNull(8000) {
-                val client = LocationServices.getFusedLocationProviderClient(c)
-                suspendCancellableCoroutine { cont ->
-                    try {
-                        client.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null)
-                            .addOnSuccessListener { l ->
-                                // indoors there may be no fresh fix: the last known one is still far better than the IP address
-                                if (l != null) { if (cont.isActive) cont.resume(l.latitude to l.longitude) }
-                                else client.lastLocation.addOnCompleteListener { t -> if (cont.isActive) cont.resume(runCatching { t.result }.getOrNull()?.let { it.latitude to it.longitude }) }
-                            }
-                            .addOnFailureListener { if (cont.isActive) cont.resume(null) }
-                            .addOnCanceledListener { if (cont.isActive) cont.resume(null) }
-                    } catch (e: SecurityException) { if (cont.isActive) cont.resume(null) }
-                }
-            }
-        }.getOrNull()
+        val client = runCatching { LocationServices.getFusedLocationProviderClient(c) }.getOrNull()
+        var l = client?.let { ask(6000) { it.getCurrentLocation(Priority.PRIORITY_BALANCED_POWER_ACCURACY, null) } ?: ask(8000) { it.getCurrentLocation(Priority.PRIORITY_HIGH_ACCURACY, null) } }
+        if (l == null) {
+            val known = ArrayList<android.location.Location>()
+            client?.let { ask(2000) { it.lastLocation } }?.let { known += it }
+            runCatching { val m = c.getSystemService(android.location.LocationManager::class.java); m.allProviders.forEach { p -> runCatching { m.getLastKnownLocation(p) }.getOrNull()?.let { known += it } } }
+            l = known.maxByOrNull { it.time }?.takeIf { System.currentTimeMillis() - it.time < 24 * 3600_000L }
+        }
+        return l?.let { it.latitude to it.longitude }
     }
 
     private fun JsonObject.str(k: String) = (this[k] as? JsonPrimitive)?.contentOrNull.orEmpty()
 
-    private fun ipLocation(): Spot? = get(ipUrl)?.let { o -> o.num("latitude")?.let { la -> o.num("longitude")?.let { lo -> Spot(la, lo, placeName(o.str("city"), o.str("region")) + " (approx.)") } } }
+    private fun ipLocation(): Spot? = get(ipUrl)?.let { o -> o.num("latitude")?.let { la -> o.num("longitude")?.let { lo -> Spot(la, lo, placeName(o.str("city"), o.str("region")) + GUESS) } } }
 
     private fun placeName(town: String?, state: String?) = listOf(town.orEmpty(), state.orEmpty()).filter { it.isNotBlank() }.distinct().joinToString(", ")
 
@@ -103,8 +111,11 @@ object Weather {
     }.getOrDefault("")
 
     /** the weather now, or null when it cannot be read (the wallpaper then follows the time of day only) */
-    suspend fun fetch(c: Context, chosen: Spot? = null): Now? = withContext(Dispatchers.IO) {
-        val spot = chosen ?: phoneLocation(c)?.let { (la, lo) -> Spot(la, lo, nameOf(c, la, lo)) } ?: ipLocation() ?: return@withContext null
+    suspend fun fetch(c: Context, chosen: Spot? = null, seen: Spot? = null, onSeen: (Spot) -> Unit = {}): Now? = withContext(Dispatchers.IO) {
+        val spot = chosen ?: phoneLocation(c)?.let { (la, lo) -> 
+            val round = { x: Double -> Math.round(x * 100) / 100.0 }
+            Spot(round(la), round(lo), nameOf(c, la, lo).ifBlank { seen?.takeIf { it.lat == round(la) && it.lon == round(lo) }?.place.orEmpty() }).also(onSeen)
+        } ?: seen ?: ipLocation() ?: return@withContext null
         val lat = spot.lat; val lon = spot.lon
         // two decimals is about a kilometre: enough for weather, and no more of the position than needed leaves the phone
         val url = forecastUrl + String.format(Locale.US, "?latitude=%.2f&longitude=%.2f&current=temperature_2m,weather_code", lat, lon)

@@ -95,7 +95,7 @@ object SandboxKeys {
         source = "AI provider"
         for (p in providers) if (p.apiKey.isNotBlank()) add(providerEnv(p), p.apiKey, "${p.name} AI API key (${p.baseUrl.trimEnd('/')})")
         source = "Voice"
-        if (voiceKey.isNotBlank()) add("GEMINI_API_KEY", voiceKey, "Google Gemini API key")
+        if (voiceKey.isNotBlank()) add("GEMINI_API_KEY", voiceKey, "Google AI API key")
         return out.values.toList()
     }
 

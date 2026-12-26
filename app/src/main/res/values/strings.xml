@@ -45,7 +45,7 @@
     <!-- main chat screen -->
     <string name="chat_empty">What should we build today?</string>
     <string name="connect_model">Connect a model first</string>
-    <string name="connect_model_hint">Add Gemini, NVIDIA or any custom endpoint in Settings.</string>
+    <string name="connect_model_hint">Add Google AI, NVIDIA or any custom endpoint in Settings.</string>
     <string name="open_settings">Open settings</string>
     <string name="choose_repository">Choose repository</string>
     <string name="message_hint">Message Aura, type @ for skills</string>

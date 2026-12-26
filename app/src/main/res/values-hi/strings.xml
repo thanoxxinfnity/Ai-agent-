@@ -41,7 +41,7 @@
     <!-- main chat screen -->
     <string name="chat_empty">आज हम क्या बनाएँ?</string>
     <string name="connect_model">पहले एक मॉडल जोड़ें</string>
-    <string name="connect_model_hint">सेटिंग्स में Gemini, NVIDIA या कोई भी कस्टम एंडपॉइंट जोड़ें।</string>
+    <string name="connect_model_hint">सेटिंग्स में Google AI, NVIDIA या कोई भी कस्टम एंडपॉइंट जोड़ें।</string>
     <string name="open_settings">सेटिंग्स खोलें</string>
     <string name="choose_repository">रिपॉज़िटरी चुनें</string>
     <string name="message_hint">Aura को संदेश लिखें, स्किल्स के लिए @ टाइप करें</string>

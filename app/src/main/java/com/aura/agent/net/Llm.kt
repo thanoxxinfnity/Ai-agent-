@@ -352,7 +352,8 @@ object Llm {
         val job = coroutineContext[Job]!!
         var attempt = 0
         var emitted = false
-        val guarded: (String) -> Unit = { emitted = true; onText(it) }
+        val said = StringBuilder()
+        val guarded: (String) -> Unit = { emitted = true; said.append(it); onText(it) }
         var result: List<ToolCall>? = null
         var terminalWhy: String? = null
         while (result == null) {
@@ -408,7 +409,8 @@ object Llm {
                 if (capped >= 1000) { for (left in (capped / 1000).toInt() downTo 1) { onWait(left); delay(1000) } } else delay(capped)
             }
         }
-        result
+        // a call the model wrote into its answer as text is run like a real one
+        result.ifEmpty { CallMarkup.calls(said.toString(), tools) }
     }
 
     private fun curlQuote(v: String) = "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ") + "\""
@@ -551,9 +553,9 @@ object Llm {
         val at = url?.let { u -> runCatching { java.net.URI(u) }.getOrNull()?.let { "${it.host}${it.path.orEmpty()}" } }
         return when {
             (code == 404 || code == 405) && at != null && (code == 405 || "cannot post" in b || "not found" in b || b.isBlank() || "<html" in b || "<!doctype" in b) ->
-                "HTTP $code: $at does not accept chat requests. The Base URL of this provider is probably wrong: a website or a gateway address does not work here (the Cloud Agent Gateway goes under Settings > Cloud services). For Gemini use https://generativelanguage.googleapis.com/v1beta, for OpenAI-style services the address that ends in /v1."
+                "HTTP $code: $at does not accept chat requests. The Base URL of this provider is probably wrong: a website or a gateway address does not work here (the Cloud Agent Gateway goes under Settings > Cloud services). For Google AI use https://generativelanguage.googleapis.com/v1beta, for services with the standard chat API the address that ends in /v1."
             "client_not_allowed" in b || (code == 403 && "permission_error" in b) ->
-                "This provider blocks chat apps like Aura (it only allows its own approved coding clients). The key is fine, but the provider refuses this app. Use a provider that allows API access, such as Gemini or NVIDIA."
+                "This provider blocks chat apps like Aura (it only allows its own approved coding clients). The key is fine, but the provider refuses this app. Use a provider that allows API access, such as Google AI or NVIDIA."
             code == 401 -> "The provider rejected the API key (401). Check the key in Settings > provider."
             code == 429 -> "The provider is rate limiting requests (429). Wait a moment and try again."
             code in 500..599 -> "The provider had a problem (HTTP $code). Try again shortly."
@@ -781,7 +783,7 @@ object Llm {
             (obj["error"] as? JsonObject)?.let { throw LlmError(it["message"].str() ?: it.toString().take(300)) }
             (((obj["usageMetadata"] as? JsonObject)?.get("promptTokenCount")) as? JsonPrimitive)?.intOrNull?.takeIf { it > 0 }?.let(onUsage)
             out((obj["usageMetadata"] as? JsonObject)?.get("candidatesTokenCount"))
-            (obj["promptFeedback"] as? JsonObject)?.get("blockReason").str()?.let { throw LlmError("Gemini blocked this request ($it).") }
+            (obj["promptFeedback"] as? JsonObject)?.get("blockReason").str()?.let { throw LlmError("Google AI blocked this request ($it).") }
             val cand = (obj["candidates"] as? JsonArray)?.firstOrNull() as? JsonObject ?: return
             ((cand["content"] as? JsonObject)?.get("parts") as? JsonArray)?.forEach { e ->
                 val part = e as? JsonObject ?: return@forEach
@@ -888,7 +890,7 @@ class ThinkSplit(private val answer: (String) -> Unit, private val think: (Strin
          */
         fun whole(s: String): Pair<String, String?> {
             val tags = TAG.findAll(s).filter { !inCode(s, it.range.first, it.range.last + 1) }.toList()
-            if (tags.isEmpty() && !faked(s)) return s to null
+            if (tags.isEmpty() && !faked(s) && !CallMarkup.has(s)) return s to null
             val ans = StringBuilder(); val th = ArrayList<String>(); var inside = false; var last = 0
             for (m in tags) {
                 val seg = s.substring(last, m.range.first); last = m.range.last + 1
@@ -899,8 +901,9 @@ class ThinkSplit(private val answer: (String) -> Unit, private val think: (Strin
             s.substring(last).let { if (inside) th += it else ans.append(it) }
             var answer = ans.toString()
             FAKE_RESULT.findAll(answer).firstOrNull { !inCode(answer, it.range.first, it.range.last + 1) }?.let { answer = answer.substring(0, it.range.first) }
-            answer = FAKE_BLOCK.replace(answer) { if (inCode(answer, it.range.first, it.range.first + 1)) it.value else "" }
-            val thought = th.joinToString("\n\n") { FAKE_TAG.replace(FAKE_BLOCK.replace(it, ""), "").trim() }.replace(Regex("\n{3,}"), "\n\n").trim()
+            answer = CallMarkup.strip(answer)
+            answer = FAKE_BLOCK.replace(answer) { if (CallMarkup.quoted(answer, it.range.first)) it.value else "" }
+            val thought = th.joinToString("\n\n") { FAKE_TAG.replace(FAKE_BLOCK.replace(CallMarkup.strip(it), ""), "").trim() }.replace(Regex("\n{3,}"), "\n\n").trim()
             return answer.trim() to thought.ifBlank { null }
         }
     }

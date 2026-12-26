@@ -294,6 +294,9 @@ class Store(ctx: Context) {
     /** the last weather read, so the pill shows at once after a restart */
     var weatherSpot: String
         get() = s("weatherSpot"); set(v) { prefs.edit().putString("weatherSpot", v).apply() }
+    /** the last real position of the phone (to about 1 km), used when it cannot say where it is right now */
+    var weatherSeen: String
+        get() = s("weatherSeen"); set(v) { prefs.edit().putString("weatherSeen", v).apply() }
     var weatherCache: String
         get() = s("weatherCache"); set(v) { prefs.edit().putString("weatherCache", v).apply() }
     fun setTheme(v: String) { _theme.value = v; prefs.edit().putString("theme", v).apply() }

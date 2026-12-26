@@ -791,7 +791,7 @@ fun CloudServicesSection(vm: MainVM) {
         CardRow {
             Column(Modifier.weight(1f)) {
                 Text("Run tasks on the sandbox", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("On (recommended): with a sandbox connected, the whole task (AI and commands) runs on your sandbox and the phone only shows it. If the phone loses signal, the sandbox keeps working and everything shows once the signal returns. If the sandbox does not answer, the task waits and Aura keeps reconnecting: the work starts or goes on there as soon as it answers, and it never moves to the phone. Works with OpenAI-style providers, Gemini and Anthropic. Off: the AI runs on the phone and only commands run on the sandbox.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+                Text("On (recommended): with a sandbox connected, the whole task (AI and commands) runs on your sandbox and the phone only shows it. If the phone loses signal, the sandbox keeps working and everything shows once the signal returns. If the sandbox does not answer, the task waits and Aura keeps reconnecting: the work starts or goes on there as soon as it answers, and it never moves to the phone. Works with providers that speak the standard chat, Google or Messages format. Off: the AI runs on the phone and only commands run on the sandbox.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
             }
             AuraSwitch(windowMode, "window-mode") { vm.extras.setWindowMode(it) }
         }
@@ -915,8 +915,8 @@ fun YouTubeSection(vm: MainVM) {
             vm.store.providers.collectAsState().value; vm.store.voiceKeyOwn.collectAsState().value
             Column(Modifier.weight(1f)) {
                 Text("Watch the picture too", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text((if (vm.store.voiceKey().isBlank()) "Needs a Gemini API key (free at aistudio.google.com): add Google Gemini as a provider. " else "Your Gemini key is ready. ") +
-                    "Gemini opens the public video and notes scenes, actions and text on the screen, so any model can answer about them. Google gets the link and your question. It can take up to a minute; of long videos the first ${com.aura.agent.net.VideoWatch.MAX_SECONDS / 60} minutes are watched.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+                Text((if (vm.store.voiceKey().isBlank()) "Needs a Google AI key (free at aistudio.google.com): add Google AI as a provider. " else "Your Google AI key is ready. ") +
+                    "Google AI opens the public video and notes scenes, actions and text on the screen, so any model can answer about them. Google gets the link and your question. It can take up to a minute; of long videos the first ${com.aura.agent.net.VideoWatch.MAX_SECONDS / 60} minutes are watched.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
             }
             AuraSwitch(watch, "youtube-watch") { vm.extras.setYoutubeWatch(it) }
         }
@@ -968,7 +968,7 @@ fun ImageGeneratorsSection(vm: MainVM) {
     var editing by remember { mutableStateOf<com.aura.agent.data.ImageEndpoint?>(null) }
     var adding by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<com.aura.agent.data.ImageEndpoint?>(null) }
-    Text("When Aura makes a logo, icon or picture it uses the generator marked here. Pollinations is free and needs no key. You can add your own (OpenAI, Gemini imagen or any address that speaks /images/generations).", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    Text("When Aura makes a logo, icon or picture it uses the generator marked here. Pollinations is free and needs no key. You can add your own (an image model of your provider or any address that speaks /images/generations).", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
     CardRow(Modifier.testTag("image-row-pollinations").clickable { vm.extras.setImageActive(com.aura.agent.data.Extras.POLLINATIONS) }) {
         RadioButton(active == com.aura.agent.data.Extras.POLLINATIONS, { vm.extras.setImageActive(com.aura.agent.data.Extras.POLLINATIONS) }, colors = RadioButtonDefaults.colors(selectedColor = A.accent, unselectedColor = A.dim))
         Column(Modifier.weight(1f)) {
@@ -1030,7 +1030,7 @@ private fun ImageDialog(existing: com.aura.agent.data.ImageEndpoint?, onDismiss:
                 Field("Address (up to /v1, without /images/generations)", url, { url = it; err = "" }, placeholder = "https://api.openai.com/v1", mono = true, tag = "image-url")
                 Field(if (existing == null) "Key (if it needs one)" else "Key (leave empty to keep the saved one)", key, { key = it }, secret = true, mono = true, tag = "image-key")
                 Field("Model", model, { model = it }, placeholder = "gpt-image-1, dall-e-3 or imagen-3.0-generate-002", mono = true, tag = "image-model")
-                Text("Gemini: use https://generativelanguage.googleapis.com/v1beta/openai with an imagen model. The key is kept on this phone and sent only to this address (and, with \"Run tasks on the sandbox\" on, to your sandbox for a task's run, so it makes pictures itself).", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+                Text("Google AI: use https://generativelanguage.googleapis.com/v1beta/openai with an imagen model. The key is kept on this phone and sent only to this address (and, with \"Run tasks on the sandbox\" on, to your sandbox for a task's run, so it makes pictures itself).", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
                 if (err.isNotBlank()) Text(err, color = A.danger, fontSize = 13.sp)
             }
         },
@@ -1091,7 +1091,7 @@ fun ChatVoiceDialog(vm: MainVM, onDismiss: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (chatId == null) Text("Start the chat first (send a message), then pick its voice.", color = A.dim, fontSize = 13.sp)
                 else {
-                    Text(if (hasKey) "Answers in this chat are read with the voice you pick. Other chats keep their own." else "Natural voices need your Gemini key (Settings > Voice). Without it Aura reads with the phone's voice and this choice is kept for later.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 6.dp))
+                    Text(if (hasKey) "Answers in this chat are read with the voice you pick. Other chats keep their own." else "Natural voices need your Google AI key (Settings > Voice). Without it Aura reads with the phone's voice and this choice is kept for later.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 6.dp))
                     @Composable fun row(name: String, title: String, sub: String) {
                         val sel = current == name
                         Row(
@@ -1177,7 +1177,7 @@ fun WorkSummaryDialog(vm: MainVM, onDismiss: () -> Unit) {
         title = { Text("Work summary", fontFamily = HeadFont) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(A.bg).padding(horizontal = 10.dp, vertical = 8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clip(RoundedCornerShape(10.dp)).background(A.inner).padding(horizontal = 10.dp, vertical = 8.dp)) {
                     AIcon(R.drawable.ic_key, tint = A.ok, size = 14.dp); Spacer(Modifier.width(8.dp))
                     Text("For you only: the AI does not read this back, and keys, tokens and passwords are removed.", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp)
                 }

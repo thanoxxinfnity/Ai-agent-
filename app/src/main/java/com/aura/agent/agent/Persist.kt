@@ -14,6 +14,8 @@ object Persist {
     const val GO_ON = "[auto-continue] Now go on with the task you were working on before the user's message, from where you left off. If that task is already finished, or the user asked you to stop it, reply with only $DONE_MARK"
     fun isDoneMark(text: String) = com.aura.agent.net.ThinkSplit.whole(text).first.trim().trim('.').lowercase().let { it == DONE_MARK || it == DONE_MARK.trim('(', ')') }
     const val FAKED = "[auto-continue] You wrote a tool result yourself, but no tool ran: results only come back from real tool calls. Call the tool now (a real function call, not text) and wait for its result. Never write results, outputs or errors for a tool you did not call."
+    const val RAW_CALL = "[auto-continue] You wrote a tool call as text, and it was incomplete or could not be read, so nothing ran. Make the call again as a real function call, not as text. If it was cut off because it was long, write big files in several smaller steps."
+    const val RAW_STOP = "The model kept writing its tool calls as text, so the work stopped here. Send \"continue\" to try again, or pick another model."
     const val NO_ANSWER = "[auto-continue] Your last reply had only reasoning and no answer for the user. Now either call the tool you need or write the answer itself (plain text, no think tags)."
 
     private val intent = Regex("""\b(let me|let's|i'll|i will|i am going to|i'm going to|now i|next,? i|first,? i|going to (check|read|look|run|create|update|fix|open|search|write|build))\b|\b(ab main|ab hum|main ab|dekhta hoon|dekhta hu|karta hoon|karta hu|karunga|karungi|chalata hoon|dekhte hain|check karta|pehle main|phir main)\b""")

@@ -261,7 +261,7 @@ class VoiceUiTest : UiBase() {
         // settings
         rule.runOnUiThread { vm().go(Route.Settings) }; rule.waitForIdle()
         settingsList().performScrollToNode(hasText("Tap a voice to select it.", substring = true)); rule.waitForIdle()
-        assertTrue(text("Voice (read aloud)") || text("Gemini API key for voice"))
+        assertTrue(text("Voice (read aloud)") || text("Google AI key for voice"))
         assertTrue(text("Female") && text("Male"))
         app.store.setVoiceName("Kore")
         settingsList().performScrollToNode(hasText("Male")); rule.waitForIdle()

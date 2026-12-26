@@ -3,9 +3,9 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "40"
+VERSION = "41"
 
-import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request
+import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlparse, parse_qs
 
@@ -1225,12 +1225,15 @@ class _Live:
         self.n += 1
         if self.n > 60 and self.n % 4:   # a long answer: every few pieces is often enough
             return
-        text = "".join(self.content)
+        whole = "".join(self.content)
+        text = _strip_calls(whole)
         low = text.lower()
         opened = max(low.rfind("<think>"), low.rfind("<thinking>"))
         closed = max(low.rfind("</think>"), low.rfind("</thinking>"))
         if self.tool:
             live = "Preparing " + _TOOL_WORDS.get(self.tool, "the next step")
+        elif text != whole:
+            live = "Preparing the next step"
         elif opened > closed or (closed < 0 and opened >= 0):
             live = _headline(text[opened:])
         elif self.reason and not text.strip():
@@ -1349,6 +1352,159 @@ def _busy_error(code, body):
     if any(w in b for w in ("quota", "billing", "insufficient", "credit", "payment", "balance")):
         return False
     return code in (429, 503, 529) or any(w in b for w in ("busy", "queue", "overload", "capacity", "try again", "retry"))
+
+
+# ---------- calls a model writes as text ----------
+# Some models, or the servers in front of them, now and then write a tool call into the answer in their own markup instead of
+# sending it as a call. Such a call is run like a real one when it is complete, ends the answer and names a tool that exists;
+# the markup itself never reaches the chat. The app does the same in CallMarkup.kt.
+_CM_P = r"(?:[\uff5c|]\s*DSML\s*[\uff5c|]\s*|antml:)?"
+_CM_SEP = r"[\u2581_ ]"
+_CM_START = re.compile(r"<\s*/?\s*[\uff5c|]\s*DSML|<(?:antml:)?invoke\s+name\s*=|<(?:antml:)?function_calls>|<tool_calls?>|<function=[\w.-]"
+                       r"|<\s*[\uff5c|]\s*tool" + _CM_SEP + r"calls?" + _CM_SEP + r"begin"
+                       r"|<\s*/?\s*[\uff5c|]\s*(?:D(?:S(?:ML?)?)?)?$|<(?:antml:)?(?:invoke|function_c|tool_c)[^<>\n]*$")
+_CM_INVOKE = re.compile(r"<\s*" + _CM_P + r"invoke\s+name\s*=\s*[\"']([^\"']+)[\"'][^<>]*>")
+_CM_INVOKE_END = re.compile(r"<\s*/\s*" + _CM_P + r"invoke\s*>")
+_CM_PARAM = re.compile(r"<\s*" + _CM_P + r"parameter\s+name\s*=\s*[\"']([^\"']+)[\"']([^<>]*)>")
+_CM_PARAM_END = re.compile(r"<\s*/\s*" + _CM_P + r"parameter\s*>")
+_CM_FUNC = re.compile(r"<function=([\w.-]+)\s*>")
+_CM_FUNC_PARAM = re.compile(r"<parameter=([\w.-]+)\s*>")
+_CM_JSON = re.compile(r"<tool_call>\s*(\{.*?\})\s*</tool_call>", re.S)
+_CM_TOKEN = re.compile(r"<\s*[\uff5c|]\s*tool" + _CM_SEP + r"call" + _CM_SEP + r"begin\s*[\uff5c|]\s*>(.*?)<\s*[\uff5c|]\s*tool" + _CM_SEP + r"sep\s*[\uff5c|]\s*>(.*?)"
+                       r"<\s*[\uff5c|]\s*tool" + _CM_SEP + r"call" + _CM_SEP + r"end\s*[\uff5c|]\s*>", re.S)
+_CM_WRAP = re.compile(r"<\s*/?\s*(?:[\uff5c|]\s*DSML\s*[\uff5c|]\s*\w+|(?:antml:)?function_calls|tool_calls?|/?function)\s*>"
+                      r"|<\s*[\uff5c|]\s*(?:tool" + _CM_SEP + r"calls?" + _CM_SEP + r"(?:begin|end)|end" + _CM_SEP + r"of" + _CM_SEP + r"sentence)\s*[\uff5c|]\s*>")
+RAW_CALL_NOTE = ("You wrote a tool call as text, and it was incomplete or could not be read, so nothing ran. Make the call again as a real function call, "
+                 "not as text. If it was cut off because it was long, write big files in several smaller steps.")
+RAW_CALL_STOP = "The model kept writing its tool calls as text, so the work stopped here. Send \"continue\" to try again, or pick another model."
+
+
+def _quoted(text, i):
+    """inside a ``` block or `code` on its line"""
+    return text.count("```", 0, i) % 2 == 1 or text.count("`", text.rfind("\n", 0, i) + 1, i) % 2 == 1
+
+
+def _calls_start(text):
+    """where call markup begins in the text, or -1; inside `code` or a ``` block it is only shown, never a call"""
+    for m in _CM_START.finditer(text or ""):
+        if not _quoted(text, m.start()):
+            return m.start()
+    return -1
+
+
+def _calls_read(text, at):
+    """([(name, [(param, value, attributes or None)] or the JSON text)], where the markup ends, whether all of it was complete)"""
+    found, pos = [], at
+    while True:
+        rest = [(m.start(), k, m) for k, m in ((k, rx.search(text, pos)) for k, rx in
+                (("invoke", _CM_INVOKE), ("func", _CM_FUNC), ("json", _CM_JSON), ("token", _CM_TOKEN))) if m]
+        if not rest:
+            break
+        _, kind, m = min(rest, key=lambda x: x[0])
+        if found and _CM_WRAP.sub("", text[pos:m.start()]).strip():
+            break
+        if kind == "json":
+            found.append((None, m.group(1)))
+            pos = m.end()
+            continue
+        if kind == "token":
+            name, body = m.group(1).strip(), m.group(2).strip()
+            if name == "function":
+                name, _, body = body.partition("\n")
+            body = body.strip()
+            if body.startswith("```"):
+                body = body.partition("\n")[2].rsplit("```", 1)[0]
+            found.append((name.strip(), body.strip()))
+            pos = m.end()
+            continue
+        param, ends = (_CM_PARAM, _CM_INVOKE_END) if kind == "invoke" else (_CM_FUNC_PARAM, re.compile("</function>"))
+        args, pos = [], m.end()
+        while True:
+            a, e = param.search(text, pos), ends.search(text, pos)
+            if e and (a is None or e.start() < a.start()):
+                pos = e.end()
+                break
+            z = _CM_PARAM_END.search(text, a.end()) if a else None
+            if z is None:
+                return found, len(text), False
+            v = text[a.end():z.start()]
+            if kind == "func":
+                v = v[1:] if v.startswith("\n") else v
+                v = v[:-1] if v.endswith("\n") else v
+            args.append((a.group(1), v, a.group(2) if kind == "invoke" else ""))
+            pos = z.end()
+        found.append((m.group(1), args))
+    if not found:
+        return found, len(text), False
+    while True:
+        w = re.compile(r"\s*(?:" + _CM_WRAP.pattern + ")").match(text, pos)
+        if not w:
+            return found, pos, True
+        pos = w.end()
+
+
+def _strip_calls(text):
+    """the text without any call markup; what comes after a complete call stays"""
+    at = _calls_start(text)
+    if at < 0:
+        return text
+    _, end, _ = _calls_read(text, at)
+    after = text[end:].strip()
+    return (text[:at].rstrip() + ("\n\n" + _strip_calls(after) if after else "")).strip()
+
+
+def _calls_from_text(text, tools):
+    """the calls a model wrote as text at the end of its answer, as real calls; [] when there are none or not all can be used"""
+    at = _calls_start(text)
+    if at < 0:
+        return []
+    found, end, whole = _calls_read(text, at)
+    after = text[end:].strip()
+    if not whole or not found or len(found) > 8 or (after and not _FAKE_RESULT.match(after)):
+        return []
+    known = {t["function"]["name"]: ((t["function"].get("parameters") or {}).get("properties") or {}) for t in tools}
+    out = []
+    for name, args in found:
+        if not isinstance(args, list):
+            try:
+                o = json.loads(args or "{}")
+            except ValueError:
+                return []
+            if name is None and isinstance(o, dict):
+                name, o = o.get("name"), next((o[k] for k in ("arguments", "parameters", "args") if k in o), {})
+                if isinstance(o, str):
+                    try:
+                        o = json.loads(o or "{}")
+                    except ValueError:
+                        return []
+        else:
+            o = {}
+            for k, v, attr in args:
+                said = re.search(r"string\s*=\s*[\"'](true|false)", attr)
+                props = known.get(name) or {}
+                kind = (props.get(k) or {}).get("type", "string") if isinstance(props.get(k), dict) else "string"
+                if (said.group(1) == "false") if said else kind != "string":
+                    try:
+                        v = json.loads(v)
+                    except ValueError:
+                        pass
+                o[k] = v
+        if name not in known or not isinstance(o, dict):
+            return []
+        out.append({"id": "txt_" + uuid.uuid4().hex[:12], "type": "function", "function": {"name": name, "arguments": json.dumps(o, ensure_ascii=False)}})
+    return out
+
+
+def _use_text_calls(out, tools):
+    """a model's answer whose calls came as text, turned into the answer it meant to give"""
+    ch = (out.get("choices") or [{}])[0]
+    m = ch.get("message") or {}
+    if m.get("tool_calls") or not isinstance(m.get("content"), str):
+        return out
+    calls = _calls_from_text(m["content"], tools)
+    if calls:
+        m["content"], m["tool_calls"], ch["finish_reason"] = _strip_calls(m["content"]), calls, "tool_calls"
+    return out
 
 
 def _sse_to_message(text):
@@ -3463,7 +3619,7 @@ def _llm_call(spec, system, messages, task=None, tools=True):
             out = _sse_to_message(_model_post(spec["url"], headers, payload, task))
             if which:   # the backup that answered stays first for the rest of this task
                 spec["model"], spec["fallbacks"] = models[which], [m for m in models if m != models[which]]
-            return out
+            return _use_text_calls(out, body["tools"]) if tools else out
         except ProviderHTTPError as e:
             last = _explain(e.code, e.body)
             b = e.body.lower()
@@ -6538,8 +6694,9 @@ def _split_think(text):
         if not _in_code(ans, f.start(), f.end()):
             ans = ans[:f.start()]
             break
-    ans = _FAKE_BLOCK.sub("", ans)
-    think = "\n\n".join(x for x in (_FAKE_TAG.sub("", _FAKE_BLOCK.sub("", t)).strip() for t in th) if x)
+    ans = _strip_calls(ans)
+    ans = _FAKE_BLOCK.sub(lambda b: b.group(0) if _quoted(ans, b.start()) else "", ans)
+    think = "\n\n".join(x for x in (_FAKE_TAG.sub("", _FAKE_BLOCK.sub("", _strip_calls(t))).strip() for t in th) if x)
     return ans.strip(), think
 
 
@@ -6612,10 +6769,15 @@ def _agent_run(tid):
                 # after "go on", a task that was already finished says so with a mark the user never sees
                 quiet = not calls and task.get("go_ons") and _is_done_mark(text)
                 cut = not calls and (resp.get("choices") or [{}])[0].get("finish_reason") == "length" and task.get("continues", 0) < 4
+                raw = not calls and _calls_start(text) >= 0   # a call written as text that could not be run
+                if raw:
+                    cut = False
+                if raw and task.get("nudges", 0) >= 3:
+                    text = (_strip_calls(text) + "\n\n" + RAW_CALL_STOP).strip()
                 if not calls and not cut and task.get("nudges", 0) < 3:
                     # it wrote a tool result itself (no tool ran), or only reasoning and no answer: say what went wrong and go on
                     answer, thought = _split_think(task.get("carry", "") + text)
-                    note = FAKED_NOTE if _faked(text) else (NO_ANSWER_NOTE if not answer and (thought or (m.get("reasoning_content") or "").strip()) else None)
+                    note = RAW_CALL_NOTE if raw else FAKED_NOTE if _faked(text) else (NO_ANSWER_NOTE if not answer and (thought or (m.get("reasoning_content") or "").strip()) else None)
                     if note:
                         task["nudges"] = task.get("nudges", 0) + 1
                         task["carry"] = ""

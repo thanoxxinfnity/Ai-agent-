@@ -65,7 +65,7 @@ fun SandboxQuestion(vm: MainVM, currentId: String?) {
 private fun SandboxOptionRow(o: SandboxPool.Option, onPick: () -> Unit) {
     val color = when { o.free -> A.ok; o.problem != null -> A.danger; else -> A.dim }
     Row(
-        Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(12.dp)).background(A.bg).border(1.dp, A.border, RoundedCornerShape(12.dp))
+        Modifier.fillMaxWidth().padding(vertical = 3.dp).clip(RoundedCornerShape(12.dp)).background(A.inner).border(1.dp, A.border, RoundedCornerShape(12.dp))
             .clickable(onClick = onPick).padding(horizontal = 12.dp, vertical = 10.dp).testTag("sandbox-option"),
         verticalAlignment = Alignment.CenterVertically,
     ) {

@@ -31,7 +31,7 @@ object LocalTools {
         Tool(
             ToolDef(
                 "youtube_info",
-                "Read and watch a YouTube video without a browser: its title, channel, length, description, the full transcript of what is said in it, and, when the user has a Gemini key, notes on what is seen in it (scenes, actions, text on the screen). " +
+                "Read and watch a YouTube video without a browser: its title, channel, length, description, the full transcript of what is said in it, and, when the user has a Google AI key, notes on what is seen in it (scenes, actions, text on the screen). " +
                     "Use it whenever the user mentions a YouTube video you have not read yet, then answer from the result (quote the [m:ss] times). " +
                     "Links in the user's message are usually read for you already: look for the result above before calling this.",
                 schema(listOf("url"), "url" to prop("string", "The video link (youtube.com/watch?v=..., youtu.be/..., /shorts/...) or its 11-character id"),
@@ -100,7 +100,7 @@ object LocalTools {
         var seen = ""
         val note = when {
             !app.extras.youtubeWatch.value -> "Aura did not watch the picture (switched off in Settings > YouTube), so what is only seen is not known."
-            key.isBlank() -> "Aura only read the words. To also watch the picture it needs a Gemini API key (free at aistudio.google.com, saved in Settings as the Google Gemini provider)."
+            key.isBlank() -> "Aura only read the words. To also watch the picture it needs a Google AI key (free at aistudio.google.com, saved in Settings as the Google AI provider)."
             else -> try { seen = VideoWatch.watch(key, id, question, read.getOrNull()?.durationSec, onStatus); "" }
                 catch (w: VideoWatch.WatchException) { "Aura could not watch the picture: ${w.message}" }
         }

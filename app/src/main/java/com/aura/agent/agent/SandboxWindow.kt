@@ -139,7 +139,7 @@ class SandboxWindow(private val app: App) {
         if (row.id in stopped) return
         if (many) setStatus(row, "Sending to ${sb.name}...")
         val included = dao.messagesOnce(row.chatId).filter { it.role == "user" && (it.toolName == QUEUED || it.toolName == GIVEN) }
-        val body = buildBody(row.chatId, resume, sb) ?: return fail(row, "Window mode needs a model from an OpenAI-style provider (one that answers /chat/completions). Pick one in Settings, or switch window mode off.")
+        val body = buildBody(row.chatId, resume, sb) ?: return fail(row, "Window mode needs a model from a provider with the standard chat API (one that answers /chat/completions). Pick one in Settings, or switch window mode off.")
         try {
             // an older server on the sandbox is brought up to the app's version first, so new fixes reach it without the user doing
             // anything; never while another chat's task runs there, because a restart would cut it off
@@ -783,7 +783,7 @@ class SandboxWindow(private val app: App) {
                 }
                 m.role == "assistant" && m.toolCalls != null -> if (m.content.isNotBlank()) steps.append("(note) ").append(m.content.take(300)).append('\n')
                 m.role == "assistant" && (m.isError || m.content.isBlank()) -> {}
-                else -> { flush(); out += m.role to (if (m.role == "user") userContent(m, saved, m.id in withImages) else JsonPrimitive(m.content)) }
+                else -> { flush(); out += m.role to (if (m.role == "user") userContent(m, saved, m.id in withImages) else JsonPrimitive(com.aura.agent.net.CallMarkup.strip(m.content))) }
             }
             flush()
             if (resume) out += "user" to JsonPrimitive("The sandbox restarted and your previous run was cut off in the middle. The files you wrote are still on disk. " +

@@ -1,7 +1,7 @@
 # Aura
 
-Android AI agent app (Kotlin, Jetpack Compose). Chats with any OpenAI-compatible endpoint
-(Gemini, NVIDIA, custom, Chat Completions or Responses format), creates GitHub repositories,
+Android AI agent app (Kotlin, Jetpack Compose). Chats with any standard chat endpoint
+(Google AI, NVIDIA, custom, Chat Completions or Responses format), creates GitHub repositories,
 pushes code and builds APKs through GitHub Actions. Runs continue in the background with a
 foreground service and notifications. Chat history is stored locally (Room) and backed up to Supabase.
 

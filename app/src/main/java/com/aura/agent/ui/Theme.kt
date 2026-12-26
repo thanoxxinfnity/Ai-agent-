@@ -38,6 +38,9 @@ class AuraColors(
     val glassLine: Color = Color.Transparent,
     /** the drawn look ([LightSketch], [DarkSketch]) */
     val sketch: Boolean = false,
+    /** a solid [surface], for what Material paints itself; [surface] is see-through over a wallpaper */
+    val solid: Color = surface,
+    val solidBubble: Color = bubble,
 ) {
     /** the same colors over a wallpaper: screens are see-through and the faint text is stronger */
     fun overWallpaper(fire: Boolean = false): AuraColors {
@@ -46,12 +49,13 @@ class AuraColors(
         val raised = if (fire) Color(0xFF2E201C) else if (dark) Color(0xFF272850) else Color(0xFFFFFFFF)
         val glass = Color.White.copy(alpha = if (dark) 0.13f else 0.46f)
         val line = Color.White.copy(alpha = if (dark) 0.26f else 0.75f)
-        return AuraColors(sheet, raised, text, if (dark) Color(0xFFE4E1D8) else Color(0xFF3B3A36),
+        return AuraColors(sheet, Color.White.copy(alpha = if (dark) 0.10f else 0.50f), text, if (dark) Color(0xFFE4E1D8) else Color(0xFF3B3A36),
             accent = if (dark) Color(0xFFF2A081) else Color(0xFFB04E2C), onAccent = onAccent,
             // lines, chips and code take the same tint, so nothing beige or grey sticks out of a blue or red sheet
             border = if (dark) Color.White.copy(alpha = 0.22f) else Color(0xFF17324E).copy(alpha = 0.18f),
-            bubble = if (fire) Color(0xFF3B2A25) else if (dark) Color(0xFF32345F) else Color(0xFFE2ECF5),
-            code = if (fire) Color(0xFF19100E) else if (dark) Color(0xFF13142B) else Color(0xFFEAF1F8),
+            bubble = if (dark) Color.White.copy(alpha = 0.13f) else Color(0xFF17324E).copy(alpha = 0.08f),
+            code = if (dark) Color.Black.copy(alpha = 0.30f) else Color.White.copy(alpha = 0.55f),
+            solid = raised, solidBubble = if (fire) Color(0xFF3B2A25) else if (dark) Color(0xFF32345F) else Color(0xFFE2ECF5),
             danger = danger, dark = dark, ok = ok, think = think,
             page = Color.Transparent, userFill = glass, boxFill = glass, boxLine = line, answerFill = glass, glassLine = line)
     }
@@ -77,17 +81,17 @@ fun AuraTheme(dark: Boolean, wallpaper: Boolean = false, fire: Boolean = false, 
     val c = if (sketch) { if (dark) DarkSketch else LightSketch } else if (wallpaper) base.overWallpaper(fire) else base
     val scheme = if (dark) darkColorScheme(
         primary = c.accent, onPrimary = c.onAccent, background = c.bg, onBackground = c.text,
-        surface = c.surface, onSurface = c.text, surfaceVariant = c.bubble, onSurfaceVariant = c.dim,
+        surface = c.solid, onSurface = c.text, surfaceVariant = c.solidBubble, onSurfaceVariant = c.dim,
         outline = c.border, error = c.danger,
         // menus, sheets and dialogs take the app's own neutral surfaces, never Material's tint of the accent color
-        surfaceTint = c.surface, surfaceContainer = c.surface, surfaceContainerHigh = c.surface, surfaceContainerHighest = c.bubble,
-        surfaceContainerLow = c.bg, surfaceContainerLowest = c.bg, surfaceBright = c.bubble, surfaceDim = c.bg,
+        surfaceTint = c.solid, surfaceContainer = c.solid, surfaceContainerHigh = c.solid, surfaceContainerHighest = c.solidBubble,
+        surfaceContainerLow = c.bg, surfaceContainerLowest = c.bg, surfaceBright = c.solidBubble, surfaceDim = c.bg,
     ) else lightColorScheme(
         primary = c.accent, onPrimary = c.onAccent, background = c.bg, onBackground = c.text,
-        surface = c.surface, onSurface = c.text, surfaceVariant = c.bubble, onSurfaceVariant = c.dim,
+        surface = c.solid, onSurface = c.text, surfaceVariant = c.solidBubble, onSurfaceVariant = c.dim,
         outline = c.border, error = c.danger,
-        surfaceTint = c.surface, surfaceContainer = c.surface, surfaceContainerHigh = c.surface, surfaceContainerHighest = c.bubble,
-        surfaceContainerLow = c.bg, surfaceContainerLowest = c.bg, surfaceBright = c.surface, surfaceDim = c.bg,
+        surfaceTint = c.solid, surfaceContainer = c.solid, surfaceContainerHigh = c.solid, surfaceContainerHighest = c.solidBubble,
+        surfaceContainerLow = c.bg, surfaceContainerLowest = c.bg, surfaceBright = c.solid, surfaceDim = c.bg,
     )
     CompositionLocalProvider(LocalAura provides c) {
         // sheets and dialogs are cut by hand too
@@ -124,7 +128,7 @@ fun AuraMenu(expanded: Boolean, onDismiss: () -> Unit, modifier: Modifier = Modi
     MaterialTheme(shapes = MaterialTheme.shapes.copy(extraSmall = shape)) {
         DropdownMenu(
             expanded, onDismiss,
-            modifier = modifier.widthIn(min = 220.dp).border(1.dp, A.border, shape),
+            modifier = modifier.widthIn(min = 220.dp).then(if (A.sketch || LocalScene.current.mode == "default") Modifier.border(1.dp, A.border, shape) else Modifier.glass(shape)),
             offset = androidx.compose.ui.unit.DpOffset(0.dp, 4.dp),
             content = content,
         )

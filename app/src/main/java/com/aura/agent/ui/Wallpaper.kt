@@ -13,7 +13,6 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
@@ -106,9 +105,9 @@ fun rememberScene(vm: MainVM, wantDark: Boolean = false): Scene {
         Weather.load(vm.store.weatherCache)?.let { weather = it }
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) {
             while (true) {
-                val left = weather?.let { it.at + WEATHER_MS - System.currentTimeMillis() } ?: 0L
+                val left = weather?.let { it.at + (if (it.guessed) WEATHER_RETRY_MS else WEATHER_MS) - System.currentTimeMillis() } ?: 0L
                 if (left > 0) delay(left)
-                val got = Weather.fetch(ctx, Weather.loadSpot(vm.store.weatherSpot))
+                val got = Weather.fetch(ctx, Weather.loadSpot(vm.store.weatherSpot), Weather.loadSpot(vm.store.weatherSeen)) { vm.store.weatherSeen = it.save() }
                 if (got != null) { weather = got; vm.store.weatherCache = got.save() } else delay(WEATHER_RETRY_MS)
             }
         }
@@ -130,17 +129,28 @@ object WeatherRefresh {
 /** pick the town for the weather by name, or go back to the phone's own location */
 @Composable
 private fun PlaceDialog(vm: MainVM, onClose: () -> Unit) {
+    var why by remember { mutableStateOf("") }
     var query by remember { mutableStateOf("") }
     var found by remember { mutableStateOf<List<Weather.Spot>?>(null) }
     val scope = rememberCoroutineScope()
     val ctx = LocalContext.current
-    fun usePhone() { vm.store.weatherSpot = ""; WeatherRefresh.again(vm); onClose() }
-    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { usePhone() }
+    fun usePhone() {
+        if (!Weather.locationOn(ctx)) {
+            why = "Location is switched off on this phone. Switch it on and tap \"Use my location\" again, or type your town."
+            runCatching { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+            return
+        }
+        vm.store.weatherSpot = ""; WeatherRefresh.again(vm); onClose()
+    }
+    val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
+        if (got.values.any { it }) usePhone() else why = "Aura may not use the location. Allow it in the phone's settings for Aura, or type your town."
+    }
     AlertDialog(
         onDismissRequest = onClose, containerColor = A.surface,
         title = { Text("Weather place") },
         text = {
             Column {
+                if (why.isNotBlank()) Text(why, color = A.danger, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp).testTag("place-why"))
                 Field("Town or city", query, { query = it.take(60); found = null })
                 Spacer(Modifier.height(8.dp))
                 PillButton("Search", { scope.launch { found = Weather.search(query) } }, modifier = Modifier.testTag("place-search"))
@@ -161,7 +171,7 @@ private fun PlaceDialog(vm: MainVM, onClose: () -> Unit) {
 // ───────── the wallpaper itself ─────────
 
 @Composable
-fun Wallpaper(scene: Scene) {
+fun Wallpaper(scene: Scene) = Box(with(GlassSky) { Modifier.fillMaxSize().glassSource(listOf(scene.mode, scene.phase, scene.sky, scene.dim)) }) {
     when (scene.mode) {
         "beautiful" -> {
             BeautifulSky(scene.phase, scene.sky, scene.heavy)
@@ -289,7 +299,8 @@ fun WeatherPill(vm: MainVM, modifier: Modifier = Modifier) {
         Text(now.icon(scene.phase == DayPhase.NIGHT), fontSize = 13.sp)
         Spacer(Modifier.width(6.dp))
         val part = scene.phase.name.lowercase().replaceFirstChar { it.uppercase() }
-        Text("$part \u2022 ${now.temp.roundToInt()}\u00B0C" + (if (now.place.isNotBlank()) " \u2022 ${now.place}" else ""), color = A.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 280.dp))
+        // a place guessed from the internet address is often another city, even another state: ask instead of showing a wrong one
+        Text(if (now.guessed) "$part \u2022 Set your place" else "$part \u2022 ${now.temp.roundToInt()}\u00B0C" + (if (now.place.isNotBlank()) " \u2022 ${now.place}" else ""), color = A.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 280.dp))
     }
 }
 

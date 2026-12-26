@@ -20,7 +20,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
 
-const VERSION = '9';
+const VERSION = '10';
 const PORT = parseInt(process.env.AURA_GATEWAY_PORT || '8790', 10);
 const HOST = process.env.AURA_GATEWAY_HOST || '127.0.0.1';
 const TOKEN = process.env.AURA_GATEWAY_TOKEN || '';
@@ -93,6 +93,99 @@ function fakedResult(text) {
   return false;
 }
 
+// Tool calls a model wrote into its answer in markup instead of sending them as calls: run when complete, never shown (exec_server.py does the same).
+const CM = (() => {
+  const B = '[\\uff5c|]', P = `(?:${B}\\s*DSML\\s*${B}\\s*|antml:)?`, S = '[\\u2581_ ]';
+  const wrap = `(?:<\\s*/?\\s*(?:${B}\\s*DSML\\s*${B}\\s*\\w+|(?:antml:)?function_calls|tool_calls?|/?function)\\s*>|<\\s*${B}\\s*(?:tool${S}calls?${S}(?:begin|end)|end${S}of${S}sentence)\\s*${B}\\s*>)`;
+  return {
+    start: new RegExp(`<\\s*/?\\s*${B}\\s*DSML|<(?:antml:)?invoke\\s+name\\s*=|<(?:antml:)?function_calls>|<tool_calls?>|<function=[\\w.-]|<\\s*${B}\\s*tool${S}calls?${S}begin`
+      + `|<\\s*/?\\s*${B}\\s*(?:D(?:S(?:ML?)?)?)?$|<(?:antml:)?(?:invoke|function_c|tool_c)[^<>\\n]*$`, 'g'),
+    invoke: new RegExp(`<\\s*${P}invoke\\s+name\\s*=\\s*["']([^"']+)["'][^<>]*>`, 'g'), invokeEnd: new RegExp(`<\\s*/\\s*${P}invoke\\s*>`, 'g'),
+    param: new RegExp(`<\\s*${P}parameter\\s+name\\s*=\\s*["']([^"']+)["']([^<>]*)>`, 'g'), paramEnd: new RegExp(`<\\s*/\\s*${P}parameter\\s*>`, 'g'),
+    func: /<function=([\w.-]+)\s*>/g, funcParam: /<parameter=([\w.-]+)\s*>/g, funcEnd: /<\/function>/g,
+    json: /<tool_call>\s*(\{[\s\S]*?\})\s*<\/tool_call>/g,
+    token: new RegExp(`<\\s*${B}\\s*tool${S}call${S}begin\\s*${B}\\s*>([\\s\\S]*?)<\\s*${B}\\s*tool${S}sep\\s*${B}\\s*>([\\s\\S]*?)<\\s*${B}\\s*tool${S}call${S}end\\s*${B}\\s*>`, 'g'),
+    wraps: new RegExp(wrap, 'g'), next: new RegExp(`\\s*${wrap}`, 'y'),
+  };
+})();
+const reAt = (re, t, pos) => { re.lastIndex = pos; const m = re.exec(t); if (m) m.end = m.index + m[0].length; return m; };
+
+/** where call markup begins, or -1; inside `code` or a ``` block it is only shown, never a call */
+function callsStart(t) {
+  let m, pos = 0;
+  while ((m = reAt(CM.start, t, pos)) !== null) {
+    const b = t.slice(0, m.index);
+    if (b.split('```').length % 2 === 1 && b.slice(b.lastIndexOf('\n') + 1).split('`').length % 2 === 1) return m.index;
+    pos = m.index + 1;
+  }
+  return -1;
+}
+
+function callsRead(t, at) {
+  const calls = []; let pos = at;
+  for (;;) {
+    const all = ['invoke', 'func', 'json', 'token'].map((k) => [k, reAt(CM[k], t, pos)]).filter((x) => x[1]).sort((a, b) => a[1].index - b[1].index);
+    if (!all.length) break;
+    const [kind, m] = all[0];
+    if (calls.length && t.slice(pos, m.index).replace(CM.wraps, '').trim()) break;
+    pos = m.end;
+    if (kind === 'json') { calls.push({ json: m[1] }); continue; }
+    if (kind === 'token') {
+      let name = m[1].trim(), body = m[2].trim();
+      if (name === 'function') { const i = body.indexOf('\n'); name = i < 0 ? body : body.slice(0, i); body = i < 0 ? '' : body.slice(i + 1).trim(); }
+      body = body.replace(/^```[^\n]*\n/, '').replace(/```\s*$/, '');
+      calls.push({ name: name.trim(), json: body.trim() }); continue;
+    }
+    const inv = kind === 'invoke', args = [];
+    for (;;) {
+      const a = reAt(inv ? CM.param : CM.funcParam, t, pos), e = reAt(inv ? CM.invokeEnd : CM.funcEnd, t, pos);
+      if (e && (!a || e.index < a.index)) { pos = e.end; break; }
+      const z = a && reAt(CM.paramEnd, t, a.end);
+      if (!z) return { calls, end: t.length, whole: false };
+      const v = t.slice(a.end, z.index);
+      args.push([a[1], inv ? v : v.replace(/^\n/, '').replace(/\n$/, ''), inv ? a[2] : '']); pos = z.end;
+    }
+    calls.push({ name: m[1], args });
+  }
+  if (!calls.length) return { calls, end: t.length, whole: false };
+  for (let w; (w = reAt(CM.next, t, pos)) !== null;) pos = w.end;
+  return { calls, end: pos, whole: true };
+}
+
+function stripCalls(t) {
+  const at = t.includes('<') ? callsStart(t) : -1;
+  if (at < 0) return t;
+  const after = t.slice(callsRead(t, at).end).trim();
+  return (t.slice(0, at).trimEnd() + (after ? '\n\n' + stripCalls(after) : '')).trim();
+}
+
+/** the calls written as text at the end of an answer, in the form of real ones; empty when not all of them can be used */
+function markupCalls(t, tools) {
+  const at = tools && tools.length && t.includes('<') ? callsStart(t) : -1;
+  if (at < 0) return [];
+  const r = callsRead(t, at), after = t.slice(r.end).trim();
+  if (!r.whole || r.calls.length > 8 || (after && !/^<(function_results|tool_results?|tool_response)>/i.test(after))) return [];
+  const isObj = (o) => o && typeof o === 'object' && !Array.isArray(o);
+  try {
+    return r.calls.map((c) => {
+      let name = c.name, args = {};
+      if (c.args) {
+        const def = tools.find((x) => x.function.name === name), props = def && def.function.parameters && def.function.parameters.properties || {};
+        for (const [k, v, attrs] of c.args) {
+          const said = /string\s*=\s*["'](true|false)/.exec(attrs);
+          args[k] = v;
+          if (said ? said[1] === 'false' : (props[k] && props[k].type || 'string') !== 'string') try { args[k] = JSON.parse(v.trim()); } catch (_) { /* stays text */ }
+        }
+      } else {
+        args = JSON.parse(c.json || '{}');
+        if (!name) { name = args.name; args = args.arguments || args.parameters || args.args || {}; if (typeof args === 'string') args = JSON.parse(args); }
+      }
+      if (!isObj(args) || !tools.some((x) => x.function.name === name)) throw new Error('not usable');
+      return { id: 'txt_' + crypto.randomBytes(6).toString('hex'), type: 'function', function: { name, arguments: JSON.stringify(args) } };
+    });
+  } catch (_) { return []; }
+}
+
 function splitThink(text) {
   // closing tags with no opening one: the reasoning began in an earlier step (or in the prompt), so everything before such a tag is
   // reasoning, however many there are; a tool result the model wrote itself never reaches the answer
@@ -107,10 +200,11 @@ function splitThink(text) {
     else inside = true;
   }
   if (inside) th.push(text.slice(last)); else answer += text.slice(last);
+  answer = stripCalls(answer);
   const fr = new RegExp(FAKE_RESULT.source, 'gi'); let f;
   while ((f = fr.exec(answer)) !== null) if (!inCode(answer, f.index, f.index + f[0].length)) { answer = answer.slice(0, f.index); break; }
-  answer = answer.replace(FAKE_BLOCK, '');
-  const think = th.map(x => x.replace(FAKE_BLOCK, '').replace(/<\/?(function_results|function_calls|tool_results?|tool_response|result|output)>/gi, '').trim())
+  answer = answer.replace(FAKE_BLOCK, (b, tag, end, i) => (inCode(answer, i, i + b.length) || inCode(answer, i, i + tag.length + 2) ? b : ''));
+  const think = th.map(x => stripCalls(x).replace(FAKE_BLOCK, '').replace(/<\/?(function_results|function_calls|tool_results?|tool_response|result|output)>/gi, '').trim())
     .filter(Boolean).join('\n\n');
   return { answer: answer.trim(), think: think.trim() };
 }
@@ -703,6 +797,10 @@ async function runTask(task) {
       task.steps = step + 1; task.activity = step === 0 ? 'Thinking' : 'Working (step ' + (step + 1) + ')'; save(task);
       const r = await callModel(task, msgs, tools);
       if (r.reasoning) reasoning += (reasoning ? '\n\n' : '') + r.reasoning;
+      if (!r.calls.length && tools) {
+        r.calls = markupCalls(r.content || '', task.sandboxTools ? TOOLS.concat(SANDBOX_TOOLS) : TOOLS);
+        if (r.calls.length) r.content = stripCalls(r.content);
+      }
       const textCall = r.calls.length === 0 ? textToolCall(r.content) : null;
       if (r.calls.length || textCall) {
         if (r.calls.length) {
@@ -723,15 +821,19 @@ async function runTask(task) {
       // it wrote a tool result itself (no tool ran), or only reasoning and no answer: say what went wrong, twice at most
       const sp = splitThink(r.content || '');
       const faked = fakedResult(r.content || '');
-      if (nudges < 2 && r.finish !== 'length' && (faked || (!sp.answer && (sp.think || r.reasoning)))) {
+      const raw = tools && callsStart(r.content || '') >= 0;   // a call written as text that could not be run
+      if (nudges < 2 && (raw || r.finish !== 'length') && (raw || faked || (!sp.answer && (sp.think || r.reasoning)))) {
         nudges++;
         if (sp.think) reasoning += (reasoning ? '\n\n' : '') + sp.think;
         msgs.push({ role: 'assistant', content: sp.answer || '(no answer yet)' });
-        msgs.push({ role: 'user', content: faked
+        msgs.push({ role: 'user', content: raw
+          ? 'You wrote a tool call as text, and it was incomplete or could not be read, so nothing ran. Make the call again as a real function call, not as text. If it was cut off because it was long, write big files in several smaller steps.'
+          : faked
           ? 'You wrote a tool result yourself, but no tool ran: results only come back from real tool calls. Call the tool now (a real function call) or answer with what you really know. Never write results for a tool you did not call.'
           : 'Your last reply had only reasoning and no answer. Write the answer for the user now (plain text, no think tags).' });
         continue;
       }
+      if (raw) r.content = stripCalls(r.content) || 'The model kept writing its tool calls as text, so the work stopped here. Send "continue" to try again, or pick another model.';
       text += r.content;
       // the answer was cut off by the output limit: ask the model to go on from the exact point, a few times at most
       if (r.finish === 'length' && task.autoContinue && continues < task.maxContinues) {
@@ -858,5 +960,5 @@ if (require.main === module) {
   server.listen(PORT, HOST, () => console.log(`Aura gateway v${VERSION} on http://${HOST}:${PORT} (tasks in ${DIR})`));
 } else {
   // loaded by the tests: the parts that need no server
-  module.exports = { VERSION, youtube, ytCaptions, ytUnescape, splitThink, fakedResult, parseDdg, parseBing, parseRss, realLink, excerpt, searchAll, webSearch, research, readPage, textToolCall, hideKeys, taskEnv };
+  module.exports = { VERSION, markupCalls, youtube, ytCaptions, ytUnescape, splitThink, fakedResult, parseDdg, parseBing, parseRss, realLink, excerpt, searchAll, webSearch, research, readPage, textToolCall, hideKeys, taskEnv };
 }

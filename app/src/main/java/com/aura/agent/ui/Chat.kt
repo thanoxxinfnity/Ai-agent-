@@ -615,7 +615,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
         enter = fadeIn(tween(150)) + scaleIn(tween(150)), exit = fadeOut(tween(120)) + scaleOut(tween(120)),
     ) {
         Box(
-            Modifier.size(42.dp).testTag("scroll-down").clip(CircleShape).background(A.surface).border(1.dp, A.border, CircleShape)
+            Modifier.size(42.dp).testTag("scroll-down").glass(CircleShape).border(1.dp, A.border, CircleShape)
                 .clickable { scope.launch { state.animateScrollToItem(0) } },
             contentAlignment = Alignment.Center,
         ) { AIcon(R.drawable.ic_chevron_down, tint = A.text, size = 20.dp) }
@@ -879,7 +879,7 @@ private fun sentLabel(at: Long): String {
 @Composable
 private fun SelectTextDialog(text: String, onDismiss: () -> Unit) {
     androidx.compose.ui.window.Dialog(onDismiss, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxWidth(0.94f).heightIn(max = 620.dp).clip(RoundedCornerShape(24.dp)).background(A.surface).padding(20.dp).testTag("select-dialog")) {
+        Column(Modifier.fillMaxWidth(0.94f).heightIn(max = 620.dp).glass(RoundedCornerShape(24.dp)).padding(20.dp).testTag("select-dialog")) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Select text", color = A.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 IconBtn(R.drawable.ic_close, onDismiss, tint = A.dim, size = 36.dp, modifier = Modifier.testTag("select-close"))
@@ -1553,7 +1553,7 @@ private fun AttachmentChip(a: Attachment, onRemove: () -> Unit) {
 @Composable
 private fun SkillPopup(skills: List<com.aura.agent.data.Skill>, off: Set<String>, onPick: (com.aura.agent.data.Skill) -> Unit) {
     Column(
-        Modifier.padding(horizontal = 12.dp).fillMaxWidth().heightIn(max = 260.dp).clip(RoundedCornerShape(18.dp)).background(A.surface)
+        Modifier.padding(horizontal = 12.dp).fillMaxWidth().heightIn(max = 260.dp).glass(RoundedCornerShape(18.dp))
             .border(1.dp, A.border, RoundedCornerShape(18.dp)).verticalScroll(rememberScrollState()).testTag("skills"),
     ) {
         skills.forEach { sk ->
@@ -1692,10 +1692,7 @@ private fun DrawerContent(
         val scene = LocalScene.current
         Box(Modifier.fillMaxSize()) {
         if (A.sketch) SketchPaper()
-        else if (scene.mode != "default" && showWallpaper) {
-            Wallpaper(scene)
-            Box(Modifier.fillMaxSize().background((if (scene.dark == true) androidx.compose.ui.graphics.Color.Black else androidx.compose.ui.graphics.Color.White).copy(alpha = 0.18f)))
-        }
+        else if (scene.mode != "default" && showWallpaper) Box(Modifier.matchParentSize().glass(androidx.compose.ui.graphics.RectangleShape))
         Column(Modifier.fillMaxSize().padding(horizontal = 14.dp)) {
             Row(Modifier.padding(top = 10.dp, bottom = 14.dp, start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 26.dp)
@@ -1972,7 +1969,7 @@ private fun QueueStrip(items: List<MainVM.QueueItem>, onSendNow: () -> Unit, onR
     Column(Modifier.fillMaxWidth().padding(bottom = 10.dp).testTag("queue-strip"), verticalArrangement = Arrangement.spacedBy(6.dp)) {
         items.forEachIndexed { i, q ->
             Row(
-                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.bg).border(1.dp, A.border, RoundedCornerShape(14.dp))
+                Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.inner).border(1.dp, A.border, RoundedCornerShape(14.dp))
                     .clickable(enabled = q.removable) { onEdit(q.key) }.padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp).testTag("queued"),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -2025,7 +2022,7 @@ private fun RunningTasksSheet(jobs: List<com.aura.agent.net.BgJob>, checks: List
                     val lines = remember(j.tail) { j.tail.trimEnd().lines().takeLast(8).joinToString("\n") }
                     if (lines.isNotBlank()) Text(
                         lines, color = A.text.copy(alpha = 0.8f), fontSize = 11.sp, lineHeight = 15.sp, fontFamily = FontFamily.Monospace,
-                        modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(A.bg).padding(10.dp),
+                        modifier = Modifier.padding(top = 8.dp).fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(A.inner).padding(10.dp),
                     )
                 }
             }

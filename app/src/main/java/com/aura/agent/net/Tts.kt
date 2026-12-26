@@ -66,11 +66,11 @@ object GeminiTts {
     fun friendly(code: Int, body: String): String {
         val b = body.lowercase()
         return when {
-            "api key not valid" in b || "api_key_invalid" in b || code == 401 -> "Gemini rejected this API key. Check the key in Settings > Voice."
-            code == 429 || "quota" in b || "resource_exhausted" in b -> "Gemini voice limit reached for now. Wait a minute and try again."
-            code == 403 -> "This API key is not allowed to use Gemini voice (403). Enable the Gemini API for the key."
-            code in 500..599 -> "Gemini had a problem (HTTP $code). Try again shortly."
-            else -> "Gemini voice error (HTTP $code)."
+            "api key not valid" in b || "api_key_invalid" in b || code == 401 -> "Google AI rejected this API key. Check the key in Settings > Voice."
+            code == 429 || "quota" in b || "resource_exhausted" in b -> "Google AI voice limit reached for now. Wait a minute and try again."
+            code == 403 -> "This API key is not allowed to use Google AI voice (403). Enable the Google API for the key."
+            code in 500..599 -> "Google AI had a problem (HTTP $code). Try again shortly."
+            else -> "Google AI voice error (HTTP $code)."
         }
     }
 
@@ -94,8 +94,8 @@ object GeminiTts {
             if (code in 200..299) {
                 val inl = (AppJsonLenient.parseToJsonElement(resp) as? JsonObject)?.get("candidates")?.jsonArray?.firstOrNull()?.jsonObject
                     ?.get("content")?.jsonObject?.get("parts")?.jsonArray?.firstNotNullOfOrNull { it.jsonObject["inlineData"] ?: it.jsonObject["inline_data"] }?.jsonObject
-                    ?: throw TtsError("Gemini returned no audio for this text.")
-                val data = inl["data"]?.jsonPrimitive?.content ?: throw TtsError("Gemini returned no audio for this text.")
+                    ?: throw TtsError("Google AI returned no audio for this text.")
+                val data = inl["data"]?.jsonPrimitive?.content ?: throw TtsError("Google AI returned no audio for this text.")
                 val mime = inl["mimeType"]?.jsonPrimitive?.content ?: inl["mime_type"]?.jsonPrimitive?.content ?: ""
                 return@withContext parseAudio(mime, Base64.getDecoder().decode(data))
             }

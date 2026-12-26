@@ -59,7 +59,7 @@ object VideoWatch {
         synchronized(cache) { cache[slot] }?.let { return@withContext it }
         val link = "https://www.youtube.com/watch?v=$id"
         val long = durationSec != null && durationSec > MAX_SECONDS
-        var why = "Gemini gave no answer."
+        var why = "Google AI gave no answer."
         for (model in MODELS) {
             onStatus("Watching the video")
             try {
@@ -70,7 +70,7 @@ object VideoWatch {
                     } } }
                     putJsonObject("generationConfig") { put("maxOutputTokens", 8000); put("mediaResolution", "MEDIA_RESOLUTION_LOW") }
                 })
-                if (badKey(code, resp)) throw WatchException("Gemini refused the saved API key.")
+                if (badKey(code, resp)) throw WatchException("Google AI refused the saved API key.")
                 // the newer address for the same thing, for models that no longer take videos at the first one
                 if ((code == 400 || code == 404) && !long) ask("$base/interactions", key, buildJsonObject {
                     put("model", model); put("store", false)
@@ -83,12 +83,12 @@ object VideoWatch {
                     return@withContext notes
                 }
                 why = when (code) {
-                    429 -> "The Gemini key has reached its limit for now."
-                    403 -> "Gemini may not open this video (it must be public), or the key is not allowed to."
-                    in 200..299 -> "Gemini gave no answer for this video."
-                    else -> "Gemini could not open this video (HTTP $code)."
+                    429 -> "The Google AI key has reached its limit for now."
+                    403 -> "Google AI may not open this video (it must be public), or the key is not allowed to."
+                    in 200..299 -> "Google AI gave no answer for this video."
+                    else -> "Google AI could not open this video (HTTP $code)."
                 }
-            } catch (e: IOException) { why = "Gemini could not be reached: ${e.message ?: "network error"}." }
+            } catch (e: IOException) { why = "Google AI could not be reached: ${e.message ?: "network error"}." }
         }
         throw WatchException(why)
     }
