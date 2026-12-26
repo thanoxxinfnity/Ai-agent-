@@ -62,6 +62,7 @@ class StudioTest {
             // the app's one-step APK builder is put on the studio, ready to run
             val helper = File(home, "aura-studio/bin/aura-apk")
             assertTrue(helper.canExecute() && helper.readText().startsWith("#!/usr/bin/env bash\n# aura-apk"))
+            assertTrue(File(home, "aura-studio/bin/aura-game").let { it.canExecute() && "AURA_GAME_VERSION" in it.readText() })
 
             // an APK export that needs other Android build tools: they are added, and the export runs again
             val (e, eErr) = app.studio.run("studio_godot", buildJsonObject { put("project", "mygame"); put("args", "--export-debug \"Android\" \$HOME/aura-studio/out/g.apk") })

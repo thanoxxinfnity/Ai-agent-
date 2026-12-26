@@ -265,7 +265,10 @@ class StudioHub(private val app: App) {
         /** aura-apk (assets/cloud/aura_apk.sh): builds, checks and signs a game's APK on the studio in one step */
         @Volatile var APK_TOOL: (() -> String?)? = null
 
-        fun helpers(): Map<String, String> = APK_TOOL?.invoke()?.let { mapOf("aura-apk" to it) } ?: emptyMap()
+        /** aura-game (assets/cloud/aura_game.sh): playable 3D games to start from, and packs of real models */
+        @Volatile var GAME_TOOL: (() -> String?)? = null
+
+        fun helpers(): Map<String, String> = listOfNotNull(APK_TOOL?.invoke()?.let { "aura-apk" to it }, GAME_TOOL?.invoke()?.let { "aura-game" to it }).toMap()
 
         val NAMES = setOf("studio_blender", "studio_godot", "studio_shell", "studio_send_file")
 
@@ -367,6 +370,8 @@ class StudioHub(private val app: App) {
                 "studio_shell",
                 "Run a bash command on the user's 3D studio machine (in ~/aura-studio/projects, with blender and godot on the PATH): write Godot scenes and scripts, " +
                     "list or check files, unzip assets. Use studio_blender and studio_godot for the heavy runs. " +
+                    "Start every new 3D game with: aura-game new <project> <city|racing|platformer|shooter|adventure> \"Title\" (a playable game with real models, touch controls, menu, goal and sound, which you then change into what the user asked for); " +
+                    "get more real models with: aura-game packs, aura-game models <pack> [word], aura-game add <project> <pack> <model>...; take a picture while it is played with: aura-game look <project> [seconds] [hold=forward,left]; let the test player find its bugs with: aura-game test <project>. " +
                     "Build a game's APK with: aura-apk <project> [debug|release] (output ~/aura-studio/out/<project>.apk; the last line says AURA_APK_OK or AURA_APK_FAILED and why).",
                 buildJsonObject {
                     put("type", "object")

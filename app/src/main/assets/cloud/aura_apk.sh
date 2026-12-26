@@ -6,7 +6,7 @@
 # <project> is a folder in ~/aura-studio/projects, or a path. The APK goes to ~/aura-studio/out/<project>.apk unless named.
 # Steps: checks the APK kit; turns on the ETC2/ASTC textures Android needs; adds an Android export preset when the project has
 # none; imports the project; runs the game for a moment to catch script errors; looks at the game (is there more on the screen
-# than a box on empty ground, can it be played by touch, does it have sound); exports (adding any Android SDK package this
+# than a box on empty ground, can it be played by touch, does it have sound); lets the test player of aura-game play it; exports (adding any Android SDK package this
 # Godot asks for); then checks what is inside the APK and verifies its signature. The old APK is replaced only by a good one.
 # The last line is "AURA_APK_OK path=... size=... package=... version=..." or "AURA_APK_FAILED <why>".
 #
@@ -14,7 +14,7 @@
 # published game must be signed with the same key), unless the project's preset names a keystore of its own.
 # AURA_APK_CHECK=0 skips both game checks, AURA_APK_DRAFT=1 only the look at it (a rough draft the user asked for).
 # AURA_APK_SCENE=res://level.tscn looks at that scene instead of the first one (when the first one is a plain menu).
-AURA_APK_VERSION=2
+AURA_APK_VERSION=3
 set -u
 S="$HOME/aura-studio"; SDK="$S/android-sdk"
 export JAVA_HOME="$S/jdk17"
@@ -135,6 +135,15 @@ if [ "${AURA_APK_CHECK:-1}" != 0 ]; then
     grep -E 'SCRIPT ERROR|SHADER ERROR|Parse Error:|Compile Error:|Failed to load script' -A2 "$LOG.run" | head -24
     fail "the game printed errors when it ran (above): fix them first (or run with AURA_APK_CHECK=0 to build it anyway)"
   fi
+fi
+
+# a game started with aura-game has a test player: no APK of a game with bugs
+if [ "${AURA_APK_CHECK:-1}" != 0 ] && [ -f "$P/game/test.gd" ] && command -v aura-game >/dev/null 2>&1; then
+  if ! aura-game test "$P" >"$LOG.test" 2>&1; then
+    grep -vE '^TEST ok|^AURA_GAME' "$LOG.test" | tail -24
+    fail "the test player found bugs in the game (above). Repair them, run aura-game test $NAME until it finds none, then aura-apk again."
+  fi
+  say "the test player pressed every button and played three levels: no bug found"
 fi
 
 if [ "${AURA_APK_CHECK:-1}" != 0 ] && [ "${AURA_APK_DRAFT:-0}" != 1 ]; then

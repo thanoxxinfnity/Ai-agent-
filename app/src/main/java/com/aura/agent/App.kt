@@ -60,6 +60,7 @@ class App : Application() {
         com.aura.agent.net.CloudClient.bundledScript = { runCatching { assets.open("cloud/exec_server.py").bufferedReader().readText() }.getOrNull() }
         com.aura.agent.agent.StudioHub.SETUP_SCRIPT = { runCatching { assets.open("cloud/studio_setup.sh").bufferedReader().readText() }.getOrNull() }
         com.aura.agent.agent.StudioHub.APK_TOOL = { runCatching { assets.open("cloud/aura_apk.sh").bufferedReader().readText() }.getOrNull() }
+        com.aura.agent.agent.StudioHub.GAME_TOOL = { runCatching { assets.open("cloud/aura_game.sh").bufferedReader().readText() }.getOrNull() }
         com.aura.agent.data.StudioSkills.read = { id -> runCatching { assets.open("skills/$id.md").bufferedReader().readText() }.getOrNull() }
         com.aura.agent.net.TermBridges.relayScript = { runCatching { assets.open("cloud/aura_relay.py").bufferedReader().readText() }.getOrNull() }
         com.aura.agent.net.Gateway.bundledScript = { runCatching { assets.open("cloud/aura_gateway.js").bufferedReader().readText() }.getOrNull() }

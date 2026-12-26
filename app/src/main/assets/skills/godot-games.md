@@ -23,9 +23,42 @@ Decide these, in one short message to the user if they did not say:
 - the screen: portrait 720x1280 for phones held upright, landscape 1280x720 otherwise;
 - the controls: on a phone, on-screen buttons (section 6) or tap/drag;
 - the screens: menu (optional), game, game over / win;
-- the art: coloured shapes (ColorRect, Polygon2D) are fine for a first version. Use 3D models from Blender (skill blender-models) or images when asked.
+- the art: real models or drawings from the start, never bare boxes. **A 3D game starts with `aura-game new` (next section), always**; the Coin Runner example below is only for small 2D games.
 
 Keep the first version small and playable, then add features one at a time, testing after each.
+
+## 2b. 3D games: start from a playable one with real models
+
+Never build a 3D game out of BoxMesh, SphereMesh and CapsuleMesh. One command gives a finished small game: real models, touch controls, start menu, pause, goal, win and lose, levels, best result, sound. Run it with studio_shell (timeout 900):
+
+`aura-game new <project> <kind> "Title"`
+
+| kind | what it is | good for wishes like |
+|---|---|---|
+| `city` | a town with streets, houses, parks, traffic; drive passengers against the clock | taxi, bus, travel, delivery, driving, open city, police |
+| `racing` | a track through a forest, 3 rivals, 3 laps | car race, bike race, kart |
+| `platformer` | a hero jumps between islands, coins, a flag | jump and run, adventure, collecting |
+| `shooter` | first person, blasters, flying robots | shooting, FPS, war, aliens |
+| `adventure` | a knight fights skeletons in dungeons, treasure chest | fighting, sword, RPG, zombies, action |
+
+Pick the nearest kind yourself. Then turn it into the game the user asked for, in the same run:
+1. Read `game/rules.gd` (goal, numbers, maps, controls in `PAD`) and `game/shell.gd` (menu, touch buttons, end screen: `Shell.goal()`, `score()`, `flash()`, `sound()`, `win()`, `lose()`). The numbers at the top of rules.gd change the most with the least.
+2. Bring in the models the idea needs. `aura-game packs` lists 12 packs (cars, houses, roads, heroes with 76 animations, skeletons, dungeon, medieval, space, halloween, restaurant, furniture), `aura-game models <pack> [word]` the names, `aura-game add <project> <pack> <model>...` copies them in and prints the size of each, so you know the scale. City models are small: the town shows them 5 times as big.
+3. Something no pack has: model it in Blender with several parts and colours (skills blender-models, scenario-blender-hard-surface), export .glb, put it in `models/`.
+4. Change the title, goal, texts, places, people, colours, light and levels until it is the user's game and not the starter. Add what the wish names (a bus means a bus with stops and a crowd; a zombie game means zombies that come in waves).
+5. `aura-game look <project> 6 hold=forward` plays it and takes a picture. Look at it, repair, look again.
+6. `aura-game test <project>`: a test player taps Play, presses every touch button, plays three levels, starts again and again, and names every bug. Repair and repeat until the last line is `AURA_GAME_OK the test player found no bug`. `aura-apk` runs it too and makes no APK of a game with bugs. Never take the test out or make it easier. Keep `var car`, `var hero` or `var player` (the thing the user moves) and `PAD` in rules.gd, the test player looks for them.
+Keep `licenses/` in the project.
+
+What makes it a studio's game and not a trial. Go through this list before the APK, and do what is missing:
+- the first ten seconds are fun: the player moves at once and sees where to go;
+- every action answers with movement, sound and something to see (a bump, dust, a flash, a small camera shake);
+- three levels at least that differ in place, not only in numbers; each one can be won and can be lost;
+- the world is full where the player goes: ground with edges, houses or trees near and far, people, things that move by themselves, light with shadows;
+- one style: models from packs that match, one palette, the font of the starter; the size of each thing fits the others;
+- no text or button covers another; it all works on a long phone screen (the test uses one);
+- after losing, one tap plays again; the best result is kept.
+A known game as the wish ("like ...")? Build the same kind of play and controls, with your own name, characters, maps and logo.
 
 ## 3. Files of a working project (tested: "Coin Runner")
 
@@ -474,7 +507,7 @@ screen/immersive_mode=true
   - `Camera3D`;
   - `DirectionalLight3D`;
   - `WorldEnvironment` with an `Environment` (`background_mode = Environment.BG_COLOR`);
-  - `MeshInstance3D` with `BoxMesh` / `SphereMesh` / `CapsuleMesh` and a `StandardMaterial3D` (`albedo_color`);
+  - models as scenes (`load("res://models/car_taxi.gltf").instantiate()`), from `aura-game add` or Blender; `BoxMesh` and the like only for things nobody looks at;
   - `CharacterBody3D` + `CollisionShape3D` (`CapsuleShape3D`);
   - `StaticBody3D` floors.
 - Gravity is `ProjectSettings.get_setting("physics/3d/default_gravity")`. Godot is Y-up and 1 unit = 1 metre.
@@ -490,7 +523,7 @@ screen/immersive_mode=true
 - Put files in the project (`res://sounds/hit.ogg`, `res://art/ship.png`) and run `--import` before using them.
 - Play sounds with an `AudioStreamPlayer` node: `$Hit.stream = preload("res://sounds/hit.ogg")`, `$Hit.play()`. The studio has no speakers, which is fine.
 - Draw images with `Sprite2D` (`texture = preload("res://art/ship.png")`).
-- The studio cannot download art from most websites. Make shapes with ColorRect / Polygon2D / Line2D, draw with `_draw()`, make PNGs in code (skill godot-editor, section 2), or make models in Blender.
+- 3D models: `aura-game add` (section 2b). The studio cannot download art from most other websites: draw 2D art with `_draw()` or as PNGs in code (skill godot-editor, section 2), or make models in Blender.
 
 ## 12. When you finish
 

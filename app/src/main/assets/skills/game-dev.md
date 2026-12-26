@@ -18,7 +18,7 @@ Everyday words mean game terms: "the jump feels heavy" may be a longer wind-up, 
 ## 2. Which engine
 Look at the project before you choose: `project.godot` is Godot; `Assets/` with `ProjectSettings/` Unity; `*.uproject` Unreal; `go.mod` with ebiten Ebitengine; `Cargo.toml` with bevy Bevy; imports of phaser, pixi.js or three say it themselves; `game.project` Defold; `main.lua` with `love.` LÖVE; `import pygame` pygame; `.rbxl` or a Rojo file Roblox. Keep the engine and its version unless the user wants to move.
 
-No project yet: a small game to play at once and share is one HTML file (your skill pixel-games-web for pixel looks, `phaser-core` or `threejs-scene-setup` otherwise). A phone game as an APK, or a bigger one, is Godot: with a 3D studio set, load your skill godot-games first, it says how to build and export here.
+No project yet: a small game to play at once and share is one HTML file (your skill pixel-games-web for pixel looks, `phaser-core` or `threejs-scene-setup` otherwise). A phone game as an APK, or a bigger one, is Godot: with a 3D studio set, load your skill godot-games first, it says how to build and export here. **A 3D game there always starts with `aura-game new` (godot-games, section 2b): a playable game with real models, which you change into the user's. Never put one together from boxes.**
 
 What you cannot do here: open the Unity, Unreal or Roblox Studio editor. You write the files and scripts, check what can be checked, and tell the user what they have to run themselves.
 
@@ -52,7 +52,7 @@ What you cannot do here: open the Unity, Unreal or Roblox Studio editor. You wri
 For a new game go through all eight. For an upgrade, look at which steps are weak or missing and do those. Small wish, small game: each step may be a few lines, but none is skipped in silence.
 
 1. **One-page plan.** `GAME.md` in the project: the idea in one sentence, what the player does every ten seconds, goal and how one loses, controls on phone and keyboard, look, sound, list of levels, what is NOT in it. (`game-docs`)
-2. **Playable first.** Grey boxes, one level, the main action. Try it before anything gets pretty; not fun yet: change the action, not the colours. This stage is for you: never hand it over or call it a game, go straight on to the next steps. (`prototype-fast`)
+2. **Playable first.** One level, the main action (in 3D the starter from `aura-game new`; in 2D plain shapes for the moment). Try it before anything gets pretty; not fun yet: change the action, not the colours. This stage is for you: never hand it over or call it a game, go straight on to the next steps. (`prototype-fast`)
 3. **Levels with a rhythm.** Teach a thing safely, test it, combine it, then a rest. Tension rises in waves. Then hunt for dead ends: from every place the player can reach, the goal or a restart must be reachable; keys and doors in every order, a fall behind a one-way step, saving at a bad moment. Check it with a script that walks through all states when the level is data. (`level-design`)
 4. **Feel.** Every action answers within 0.1 s: easing instead of straight lines, a stop of 0.05 to 0.1 s on a hit, a short camera shake that fades, squash, particles, sound. A switch to turn shake off. (`game-feel`, `camera-systems`)
 5. **Menus and display.** Start, pause, settings, end, restart. Built for a phone first: touch areas of at least 48 dp, thumbs at the lower corners, nothing under the notch, readable at 360 px width, upright and sideways or locked to one of them. (`game-ui-ux`)

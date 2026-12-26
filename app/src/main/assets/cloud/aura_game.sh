@@ -1,0 +1,972 @@
+#!/usr/bin/env bash
+# aura-game: a finished, playable 3D game to start from, and thousands of real models to change it with. Runs on the 3D studio.
+#
+#   aura-game new <project> <kind> ["Title"]     kinds: city racing platformer shooter adventure
+#   aura-game look <project> [seconds] [hold=forward,left] [level=2]     a picture of the game while it is played
+#   aura-game test <project>                     a test player presses every button and plays three levels; says what is broken
+#   aura-game packs                              the model packs
+#   aura-game models <pack> [word]               the models in a pack
+#   aura-game add <project> <pack> <model>...    copies models into the project (res://models/<pack>/) and prints their sizes and animations
+#
+# Starter games and models come from public repositories, each tied to one commit: Kenney's starter kits (code MIT, models and sounds
+# CC0) and the KayKit packs by Kay Lousberg (CC0). They are kept in ~/aura-studio/kits. The last line is AURA_GAME_OK or AURA_GAME_FAILED.
+AURA_GAME_VERSION=1
+set -u
+S="$HOME/aura-studio"; KITS="$S/kits"; export PATH="$S/bin:$PATH"
+say() { echo "[game] $*"; }
+fail() { echo "AURA_GAME_FAILED $*"; exit 1; }
+usage() { sed -n '4,9p' "$0" | sed 's/^#  *//'; }
+
+PACKS="racing-kit|KenneyNL/Starter-Kit-Racing|2f2e5f2646dda89cb21d4e8539bab60c6e955dc8|models|trucks, a motorcycle, race track pieces, tents, forest
+platformer-kit|KenneyNL/Starter-Kit-3D-Platformer|3fa8a04b1c01ab23db43123d4ce814a34c3fc7f0|models|a little robot hero, platforms, coin, flag, bricks, clouds
+shooter-kit|KenneyNL/Starter-Kit-FPS|185fd2326d74a5cf858cffc616f87cf9696f9cc0|models|blasters, flying robots, platforms, walls
+city|KayKit-Game-Assets/KayKit-City-Builder-Bits|63976910ca04d16f0fc531b9c614244be8128713|gltf|houses, roads, cars, street lights, traffic lights, bushes, benches
+heroes|KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0|672074b73ba276876a19e8816ecdc5241817ab47|gltf|Knight, Barbarian, Mage, Rogue with 76 animations each, and their weapons
+skeletons|KayKit-Game-Assets/KayKit-Character-Pack-Skeletons-1.0|15b62b9bad122f72926c10fb14d622c73819fa54|gltf|four skeleton enemies with animations, and their weapons
+dungeon|KayKit-Game-Assets/KayKit-Dungeon-Remastered-1.0|b0ca9bd96a8072ab36a3a5464f00ed1e06a16d07|gltf|walls, floors, stairs, torches, chests, barrels, tables, banners, coins, keys
+medieval|KayKit-Game-Assets/KayKit-Medieval-Hexagon-Pack-1.0|84fa4e91af6a88989be7c99e0891cede11f2ca38|gltf|hexagon tiles, castles, houses, mills, trees, rocks, mountains
+space|KayKit-Game-Assets/KayKit-Space-Base-Bits-1.0|6dfbcac9927d06283752c4defd4882cfe0d29666|gltf|space base modules, landing pads, rover, solar panels, terrain
+halloween|KayKit-Game-Assets/KayKit-Halloween-Bits-1.0|6dc69bf6b2fa766a985754f35ec6a0324090e6c6|gltf|graves, crypt, pumpkins, dead trees, fences, lanterns
+restaurant|KayKit-Game-Assets/KayKit-Restaurant-Bits-1.0|153c8a7535b48237854cb54ff6890679f8c574d1|gltf|kitchen counters, stoves, food, plates, tables
+furniture|KayKit-Game-Assets/KayKit-Furniture-Bits-1.0|96d5930a8dbdb363409bbc2d3341718b00e17c9c|gltf|beds, sofas, shelves, lamps, tables, chairs"
+
+row() { echo "$PACKS" | grep -m1 "^$1|" || true; }
+
+# puts a pack in ~/aura-studio/kits and prints its folder
+kit() {
+  local r repo sha d t; r="$(row "$1")"; [ -n "$r" ] || { echo "there is no pack '$1' (see: aura-game packs)" >&2; return 1; }
+  repo="$(echo "$r" | cut -d'|' -f2)"; sha="$(echo "$r" | cut -d'|' -f3)"; d="$KITS/$1-${sha:0:8}"
+  if [ ! -f "$d/.done" ]; then
+    echo "[game] fetching the pack $1 (once)..." >&2
+    mkdir -p "$KITS"; t="$(mktemp -d "$KITS/.new-XXXXXX")" || return 1
+    local only=(); [ "$(echo "$r" | cut -d'|' -f4)" = gltf ] && only=(--wildcards '*/gltf/*' '*LICENSE*')
+    if ! curl -fsSL --retry 3 --connect-timeout 20 --max-time 600 "https://codeload.github.com/$repo/tar.gz/$sha" | tar -xz --strip-components=1 -C "$t" "${only[@]}"; then
+      echo "the pack $1 could not be fetched from github.com" >&2; return 1
+    fi
+    touch "$t/.done"; mv "$t" "$d" 2>/dev/null || [ -f "$d/.done" ] || return 1
+  fi
+  echo "$d"
+}
+
+files() { find "$1" \( -name '*.glb' -o -name '*.gltf' \) -not -path '*/.godot/*' | sort; }
+plain() { basename "$1" | sed -E 's/\.(gltf\.glb|glb|gltf)$//'; }
+
+# copies one model with everything it needs into a folder
+take() { local s; s="$(dirname "$1")"; mkdir -p "$2"; cp -f "$1" "$2/"; [ -f "${1%.gltf}.bin" ] && cp -f "${1%.gltf}.bin" "$2/"
+  case "$1" in *.glb) [ -d "$s/Textures" ] && cp -rf "$s/Textures" "$2/";; *) cp -f "$s"/*.png "$2/" 2>/dev/null;; esac; return 0; }
+
+project() { case "$1" in *[!A-Za-z0-9_-]*|"") fail "a project name has letters, digits, - and _ only";; esac; P="$S/projects/$1"; }
+
+measure() {
+  local w="$S/work/measure"; mkdir -p "$w"; printf 'config_version=5\n' >"$w/project.godot"
+  cat >"$w/measure.gd" <<'GD'
+extends SceneTree
+func box(n: Node, t: Transform3D, o: Array):
+	var x: Transform3D = t * n.transform if n is Node3D else t
+	if n is MeshInstance3D and n.mesh:
+		var b: AABB = x * n.mesh.get_aabb(); o[0] = b if o[0] == null else o[0].merge(b)
+	for c in n.get_children(): box(c, x, o)
+func _init():
+	for f in OS.get_cmdline_user_args():
+		var d := GLTFDocument.new(); var s := GLTFState.new()
+		if d.append_from_file(f, s) != OK: continue
+		var n := d.generate_scene(s); var o := [null]; box(n, Transform3D.IDENTITY, o)
+		var a := n.find_children("*", "AnimationPlayer"); var b: AABB = o[0] if o[0] != null else AABB()
+		print("MODEL ", f.get_file(), "  size ", b.size.snapped(Vector3.ONE * 0.01), "  lowest corner ", b.position.snapped(Vector3.ONE * 0.01), ("  animations: " + ", ".join(a[0].get_animation_list())) if a else "")
+		n.free()
+	quit()
+GD
+  timeout 120 godot --headless --path "$w" --script measure.gd -- "$@" 2>/dev/null | grep '^MODEL ' | cut -c7-
+}
+
+# a picture of the running game; the words after the seconds go to the game (see game/shell.gd)
+look() {
+  local p="$S/projects/$1" secs="$2" d="$S/work/shot-$1"; shift 2
+  command -v xvfb-run >/dev/null 2>&1 || { say "no picture: xvfb-run is not installed on the studio"; return 1; }
+  mkdir -p "$d"; rm -f "$d"/f*.png "$d"/f*.wav
+  timeout 280 xvfb-run -a -s "-screen 0 2400x2400x24" godot --path "$p" --rendering-driver opengl3 --rendering-method gl_compatibility --audio-driver Dummy \
+    --write-movie "$d/f.png" --fixed-fps 15 --quit-after $((secs * 15)) -- play "$@" >"$S/work/look-$(basename "$p").log" 2>&1
+  grep -E 'SCRIPT ERROR|Parse Error|Compile Error|Failed to load' -A2 "$S/work/look-$(basename "$p").log" | head -20
+  local last; last="$(ls "$d"/f*.png 2>/dev/null | tail -1)"; [ -n "$last" ] || { say "no picture could be taken"; return 1; }
+  mkdir -p "$S/out"; cp -f "$last" "$S/out/$(basename "$p")-play.png"; rm -f "$d"/f*.png "$d"/f*.wav
+  say "picture after $secs seconds of play: $S/out/$(basename "$p")-play.png"
+}
+
+wavs() {
+  python3 -I - "$1" <<'PY'
+import math, random, struct, sys, wave
+R = 22050
+def put(name, parts):
+    n = int(R * max(a + d for a, d, *_ in parts)); out = [0.0] * n
+    for at, long, f0, f1, vol, noise in parts:
+        ph = 0.0
+        for i in range(int(R * long)):
+            k = i / (R * long); ph += 2 * math.pi * (f0 + (f1 - f0) * k) / R; j = int(R * at) + i
+            if j < n: out[j] += vol * (1 - k) ** 1.6 * min(1, i / 90) * (random.uniform(-1, 1) if noise else math.sin(ph) + 0.3 * math.sin(2 * ph))
+    with wave.open("%s/%s.wav" % (sys.argv[1], name), "wb") as w:
+        w.setnchannels(1); w.setsampwidth(2); w.setframerate(R); w.writeframes(b"".join(struct.pack("<h", int(max(-1, min(1, v)) * 30000)) for v in out))
+random.seed(3)
+put("click", [(0, .07, 700, 500, .4, False)])
+put("pick", [(0, .1, 520, 640, .4, False), (.08, .16, 780, 900, .4, False)])
+put("win", [(i * .12, .4, f, f, .32, False) for i, f in enumerate((523, 659, 784, 1047))])
+put("lose", [(i * .2, .45, f, f * .92, .35, False) for i, f in enumerate((392, 330, 262))])
+put("swing", [(0, .16, 0, 0, .3, True)])
+PY
+}
+
+kit_gd() { case "$1" in
+shell) cat <<'GD'
+extends CanvasLayer
+## The frame around the game (autoload "Shell"): start menu, pause, end screen, touch controls, sounds, best result and level.
+## It adds res://game/rules.gd to the running scene; the rules say what the controls are (PAD), and call goal(), score(), win(), lose().
+
+const INK := Color(0.09, 0.1, 0.16)
+const TINT := Color(1, 0.72, 0.2)
+
+var running := false
+var level := 1
+var best := 0
+var rules: Node
+var title := str(ProjectSettings.get_setting("application/config/name"))
+
+var _scene: Node
+var _ours := true
+var _direct := false
+var _test := false
+var _hold: PackedStringArray = []
+var _save := ConfigFile.new()
+var _pads := Control.new()
+var _goal := Label.new()
+var _score := Label.new()
+var _big := Label.new()
+var _pause := Button.new()
+var _panel := PanelContainer.new()
+var _box := VBoxContainer.new()
+var _stick := -1
+var _from := Vector2.ZERO
+var _at := Vector2.ZERO
+var _look := -1
+var _held := {}
+var _font: Font
+
+func _ready():
+	layer = 50
+	process_mode = Node.PROCESS_MODE_ALWAYS
+	if ResourceLoader.exists("res://game/font.ttf"): _font = load("res://game/font.ttf")
+	if _save.load("user://save.cfg") == OK:
+		level = _save.get_value("game", "level", 1); best = _save.get_value("game", "best", 0)
+	for a in OS.get_cmdline_user_args():     # "-- play hold=forward,left level=2" starts at once and holds keys: for test pictures
+		if a == "play": _direct = true
+		if a == "test" and ResourceLoader.exists("res://game/test.gd"): _test = true; add_child(load("res://game/test.gd").new())
+		if a.begins_with("hold="): _hold = a.substr(5).split(",")
+		if a.begins_with("level="): level = int(a.substr(6))
+	_pads.set_anchors_preset(Control.PRESET_FULL_RECT); _pads.mouse_filter = Control.MOUSE_FILTER_IGNORE; _pads.draw.connect(_draw_pads); add_child(_pads)
+	_label(_goal, 26, HORIZONTAL_ALIGNMENT_LEFT); _goal.position = Vector2(28, 20); add_child(_goal)
+	_label(_score, 38, HORIZONTAL_ALIGNMENT_CENTER); _score.set_anchors_and_offsets_preset(Control.PRESET_CENTER_TOP); _score.grow_horizontal = Control.GROW_DIRECTION_BOTH; _score.offset_top = 14; add_child(_score)
+	_label(_big, 110, HORIZONTAL_ALIGNMENT_CENTER); _big.set_anchors_and_offsets_preset(Control.PRESET_CENTER); _big.grow_horizontal = Control.GROW_DIRECTION_BOTH; _big.grow_vertical = Control.GROW_DIRECTION_BOTH; add_child(_big)
+	_button(_pause, "II", Color(1, 1, 1, 0.85), INK); _pause.custom_minimum_size = Vector2(72, 64); _pause.set_anchors_and_offsets_preset(Control.PRESET_TOP_RIGHT)
+	_pause.offset_left = -108; _pause.offset_right = -32; _pause.offset_top = 18; _pause.offset_bottom = 82; _pause.pressed.connect(func(): show_panel("Paused", "", [["Go on", _resume], ["Again", again], ["Menu", menu]])); add_child(_pause)
+	var s := StyleBoxFlat.new(); s.bg_color = Color(INK, 0.86); s.set_corner_radius_all(34); s.set_content_margin_all(38)
+	_panel.add_theme_stylebox_override("panel", s); _panel.set_anchors_and_offsets_preset(Control.PRESET_CENTER)
+	_panel.grow_horizontal = Control.GROW_DIRECTION_BOTH; _panel.grow_vertical = Control.GROW_DIRECTION_BOTH; add_child(_panel)
+	_box.add_theme_constant_override("separation", 16); _panel.add_child(_box); _panel.hide()
+
+func _label(l: Label, size: int, align: int):
+	l.add_theme_font_size_override("font_size", size); l.add_theme_color_override("font_outline_color", INK); l.add_theme_constant_override("outline_size", max(8, size / 6))
+	if _font: l.add_theme_font_override("font", _font)
+	l.horizontal_alignment = align as HorizontalAlignment; l.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+func _button(b: Button, text: String, back: Color, ink: Color):
+	b.text = text; b.focus_mode = Control.FOCUS_NONE; b.custom_minimum_size = Vector2(340, 78)
+	if _font: b.add_theme_font_override("font", _font)
+	b.add_theme_font_size_override("font_size", 32)
+	for c in ["font_color", "font_hover_color", "font_pressed_color"]: b.add_theme_color_override(c, ink)
+	for n in ["normal", "hover", "pressed"]:
+		var s := StyleBoxFlat.new(); s.bg_color = back.darkened(0.15) if n == "pressed" else back; s.set_corner_radius_all(26); s.border_width_bottom = 6; s.border_color = back.darkened(0.3); b.add_theme_stylebox_override(n, s)
+
+## What the rules use
+
+func goal(text: String): _goal.text = text
+func score(text: String): _score.text = text
+
+## a big word in the middle for a moment (3, 2, 1, GO)
+func flash(text: String, seconds := 0.8):
+	_big.text = text; _big.modulate.a = 1.0
+	create_tween().tween_property(_big, "modulate:a", 0.0, seconds)
+
+func sound(name: String, db := 0.0):
+	var f := "res://sounds/%s.ogg" % name
+	if not ResourceLoader.exists(f): f = "res://sounds/%s.wav" % name
+	if not ResourceLoader.exists(f): return
+	var p := AudioStreamPlayer.new(); p.stream = load(f); p.volume_db = db; add_child(p); p.finished.connect(p.queue_free); p.play()
+
+## points counts for the best result; the next level opens
+func win(text: String, points := 0):
+	if not running: return
+	sound("win"); level += 1; _end("You did it!", text, points, "Next level")
+
+func lose(text: String, points := 0):
+	if not running: return
+	sound("lose"); _end("Try again", text, points, "Again")
+
+## The screens
+
+func _end(head: String, text: String, points: int, go: String):
+	running = false; best = maxi(best, points); _save.set_value("game", "level", level); _save.set_value("game", "best", best)
+	if not _test: _save.save("user://save.cfg")
+	if best > 0: text += "\nBest: %d" % best
+	show_panel(head, text, [[go, again], ["Menu", menu]])
+
+func menu(): _direct = false; _reload()
+func again(): _direct = true; _reload()
+func _reload(): running = false; _ours = true; _release(); get_tree().paused = false; get_tree().reload_current_scene()
+func _resume(): _panel.hide(); running = true; get_tree().paused = false
+
+func show_panel(head: String, text: String, buttons: Array):
+	running = false; get_tree().paused = true; _release()
+	for c in _box.get_children(): _box.remove_child(c); c.queue_free()
+	for t in [[head, 62], [text, 28]]:
+		if t[0] == "": continue
+		var l := Label.new(); _label(l, t[1], HORIZONTAL_ALIGNMENT_CENTER); l.text = t[0]; _box.add_child(l)
+	for i in buttons.size():
+		var b := Button.new(); _button(b, buttons[i][0], TINT if i == 0 else Color(1, 1, 1, 0.92), INK); b.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+		b.pressed.connect(func(): sound("click"); buttons[i][1].call()); _box.add_child(b)
+	_panel.reset_size(); _panel.show()
+
+func _play():
+	_panel.hide(); running = true; get_tree().paused = false
+	if rules.has_method("begin"): rules.begin()
+
+func _process(_d):
+	var now := get_tree().current_scene
+	if now and now != _scene:
+		var fell := running and not _ours
+		_scene = now; _ours = false; _goal.text = ""; _score.text = ""
+		rules = load("res://game/rules.gd").new(); rules.name = "Rules"; now.add_child(rules)
+		_keys(); rules.process_mode = Node.PROCESS_MODE_PAUSABLE
+		if fell: lose("You fell")
+		elif _direct: _play()
+		else: show_panel(title, "%s\nLevel %d" % [rules.ABOUT, level], [["Play", _play]])
+	if running:
+		for a in _hold: Input.action_press(a)
+	_pads.visible = running; _pause.visible = running; _pads.queue_redraw()
+
+## Touch controls: PAD = {stick = [left, right, up, down], steer = [left, right], buttons = [[text, action], ...], look = true}
+
+func _keys():
+	var keys := {left = KEY_LEFT, right = KEY_RIGHT, up = KEY_UP, down = KEY_DOWN, forward = KEY_UP, back = KEY_DOWN, jump = KEY_SPACE, attack = KEY_SPACE, dodge = KEY_SHIFT}
+	for a in _actions():
+		if not InputMap.has_action(a):
+			InputMap.add_action(a)
+			if a in keys: var e := InputEventKey.new(); e.physical_keycode = keys[a]; InputMap.action_add_event(a, e)
+
+func _actions() -> Array:
+	return rules.PAD.get("stick", []) + rules.PAD.get("steer", []) + rules.PAD.get("buttons", []).map(func(b): return b[1])
+
+func _spots() -> Array:      # [text, action, centre, radius]
+	var s := _pads.size; var o := []; var bs: Array = rules.PAD.get("buttons", []); var places := [Vector2(120, 130), Vector2(290, 105), Vector2(130, 300), Vector2(300, 265)]
+	for i in bs.size(): o.append([bs[i][0], bs[i][1], s - places[i], 82.0 if i == 0 else 66.0])
+	var st: Array = rules.PAD.get("steer", [])
+	if st: o.append(["<", st[0], Vector2(120, s.y - 125), 82.0]); o.append([">", st[1], Vector2(310, s.y - 125), 82.0])
+	return o
+
+func _input(e):
+	if not running or not rules: return
+	if e is InputEventScreenTouch:
+		if not e.pressed:
+			if e.index == _stick: _stick = -1; _push(Vector2.ZERO)
+			if e.index == _look: _look = -1
+			if e.index in _held: Input.action_release(_held[e.index]); _held.erase(e.index)
+			return
+		for b in _spots():
+			if e.position.distance_to(b[2]) < b[3] * 1.2: _held[e.index] = b[1]; Input.action_press(b[1]); return
+		if rules.PAD.has("stick") and e.position.x < _pads.size.x * 0.45 and _stick < 0: _stick = e.index; _from = e.position; _at = e.position
+		elif rules.PAD.get("look", false): _look = e.index
+	elif e is InputEventScreenDrag:
+		if e.index == _stick: _at = e.position; _push((_at - _from).limit_length(95) / 95)
+		elif e.index == _look and rules.has_method("look"): rules.look(e.relative)
+		elif e.index in _held and rules.PAD.has("steer"):      # the thumb slides from one steering button to the other
+			for b in _spots():
+				if e.position.distance_to(b[2]) < b[3] and b[1] != _held[e.index] and b[1] in rules.PAD.steer and _held[e.index] in rules.PAD.steer:
+					Input.action_release(_held[e.index]); _held[e.index] = b[1]; Input.action_press(b[1])
+
+func _push(v: Vector2):
+	var st: Array = rules.PAD.stick
+	for p in [[st[0], -v.x], [st[1], v.x], [st[2], -v.y], [st[3], v.y]]:
+		if p[1] > 0.12: Input.action_press(p[0], p[1])
+		else: Input.action_release(p[0])
+
+func _release():
+	_stick = -1; _look = -1; _held.clear()
+	if rules and is_instance_valid(rules): for a in _actions(): if InputMap.has_action(a): Input.action_release(a)
+
+func _draw_pads():
+	if not running or not is_instance_valid(rules): return
+	var f: Font = _font if _font else ThemeDB.fallback_font
+	for b in _spots():
+		var on := Input.is_action_pressed(b[1])
+		_pads.draw_circle(b[2], b[3], Color(INK, 0.35 if not on else 0.6)); _pads.draw_arc(b[2], b[3], 0, TAU, 48, Color(1, 1, 1, 0.75), 4.0, true)
+		if b[0] in ["<", ">"]:
+			var k := -1.0 if b[0] == "<" else 1.0
+			_pads.draw_colored_polygon(PackedVector2Array([b[2] + Vector2(34 * k, 0), b[2] + Vector2(-20 * k, -32), b[2] + Vector2(-20 * k, 32)]), Color(1, 1, 1, 0.95))
+		else:
+			var w := f.get_string_size(b[0], HORIZONTAL_ALIGNMENT_CENTER, -1, 28).x
+			_pads.draw_string(f, b[2] + Vector2(-w / 2, 10), b[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color.WHITE)
+	if rules.PAD.has("stick"):
+		var c := _from if _stick >= 0 else Vector2(175, _pads.size.y - 165)
+		var k := c + ((_at - _from).limit_length(95) if _stick >= 0 else Vector2.ZERO)
+		_pads.draw_circle(c, 105, Color(INK, 0.28)); _pads.draw_arc(c, 105, 0, TAU, 48, Color(1, 1, 1, 0.6), 4.0, true); _pads.draw_circle(k, 48, Color(1, 1, 1, 0.8))
+GD
+;;
+city) cat <<'GD'
+extends Node3D
+## A town to drive in: streets, houses, parks, traffic, and passengers who want to get somewhere. The town is built from the numbers below.
+const ABOUT := "Take passengers where they want to go"
+const PAD := {steer = ["left", "right"], buttons = [["Gas", "forward"], ["Brake", "back"]]}
+const CAR := "car_taxi"         # car_sedan, car_hatchback, car_police, car_stationwagon or your own model in models/
+const TRAFFIC := ["car_sedan", "car_hatchback", "car_police", "car_stationwagon"]
+const BLOCKS := 4               # blocks along each side
+const SEED := 7                 # another number, another town
+const SECONDS := 75.0           # time at the start; each ride adds RIDE_SECONDS
+const RIDE_SECONDS := 22.0
+const RIDES := 4                # rides on level 1; each level asks for one more
+const TOP_SPEED := 24.0
+const K := 5.0                  # the models are small: 1 unit becomes 5 metres
+const TILE := 2.0 * K
+const LANE := 0.24 * TILE
+const FLOOR := 0.05 * K
+const PEOPLE := ["Rogue", "Mage", "Barbarian"]
+
+var rng := RandomNumberGenerator.new()
+var car := CharacterBody3D.new()
+var body: Node3D
+var camera := Camera3D.new()
+var arrow := MeshInstance3D.new()
+var ring := MeshInstance3D.new()
+var person: Node3D
+var traffic: Array[Dictionary] = []
+var speed := 0.0
+var turn := 0.0
+var time := SECONDS
+var rides := 0
+var money := 0
+var riding := false
+var target := Vector3.ZERO
+var engine := AudioStreamPlayer.new()
+
+func model(name: String, at: Vector3, angle := 0.0, k := K, parent: Node = self) -> Node3D:
+	var n: Node3D = load("res://models/%s" % name).instantiate(); n.scale = Vector3.ONE * k; n.position = at; n.rotation_degrees.y = angle; parent.add_child(n); return n
+
+func solid(at: Vector3, size: Vector3):
+	var b := StaticBody3D.new(); var c := CollisionShape3D.new(); c.shape = BoxShape3D.new(); c.shape.size = size; b.position = at; b.add_child(c); add_child(b)
+
+func spot(i: float, j: float) -> Vector3: return Vector3(i, 0, j) * TILE
+
+func _ready():
+	rng.seed = SEED
+	var sun := DirectionalLight3D.new(); sun.rotation_degrees = Vector3(-48, 38, 0); sun.light_color = Color(1, 0.95, 0.85); sun.light_energy = 0.95; sun.shadow_enabled = true; sun.directional_shadow_max_distance = 110; add_child(sun)
+	var env := Environment.new(); var sky := Sky.new(); var m := ProceduralSkyMaterial.new(); m.sky_top_color = Color(0.25, 0.55, 0.95); m.sky_horizon_color = Color(0.8, 0.9, 1); m.ground_horizon_color = Color(0.8, 0.9, 1); m.ground_bottom_color = Color(0.45, 0.6, 0.45)
+	sky.sky_material = m; env.background_mode = Environment.BG_SKY; env.sky = sky; env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; env.ambient_light_color = Color(0.72, 0.8, 0.95); env.ambient_light_energy = 0.55; env.reflected_light_source = Environment.REFLECTION_SOURCE_DISABLED; env.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	env.fog_enabled = true; env.fog_light_color = Color(0.8, 0.9, 1); env.fog_density = 0.0008; env.fog_sky_affect = 0.0
+	var we := WorldEnvironment.new(); we.environment = env; add_child(we)
+	var grass := MeshInstance3D.new(); grass.mesh = PlaneMesh.new(); grass.mesh.size = Vector2.ONE * 900; var gm := StandardMaterial3D.new(); gm.albedo_color = Color(0.43, 0.68, 0.36); gm.roughness = 1; grass.material_override = gm; grass.position.y = -0.05; add_child(grass)
+	var end := BLOCKS * 3
+	solid(Vector3(end * TILE / 2, FLOOR - 1, end * TILE / 2), Vector3(end * TILE + 90, 2, end * TILE + 90))
+	for i in range(-1, end + 2):
+		for j in range(-1, end + 2): _tile(i, j, end)
+	for s in [-1, 1]:      # nobody leaves the town
+		solid(spot(end / 2.0 + s * (end / 2.0 + 0.6), end / 2.0) + Vector3.UP * 5, Vector3(1, 10, end * TILE + 20)); solid(spot(end / 2.0, end / 2.0 + s * (end / 2.0 + 0.6)) + Vector3.UP * 5, Vector3(end * TILE + 20, 10, 1))
+	_cars(); _me(); _next()
+
+## roads run on every third row and column; the four tiles between them are a block
+func _tile(i: int, j: int, end: int):
+	var out := i < 0 or j < 0 or i > end or j > end; var a := posmod(i, 3) == 0 and not out; var b := posmod(j, 3) == 0 and not out; var p := spot(i, j)
+	if a and b:
+		var e := [i == 0, i == end, j == 0, j == end]
+		if (e[0] or e[1]) and (e[2] or e[3]): model("road_corner_curved.gltf", p, 90 if e[0] and e[2] else 0 if e[1] and e[2] else 180 if e[0] else 270)
+		elif true in e: model("road_tsplit.gltf", p, 0 if e[0] else 180 if e[1] else 270 if e[2] else 90)
+		else: model("road_junction.gltf", p); model("trafficlight_B.gltf", p + Vector3(1, 0.02, 1) * TILE * 0.42 + Vector3.UP * FLOOR, 180)
+	elif a or b:
+		var c := posmod(i if b else j, 3) == 1 and rng.randf() < 0.4
+		model("road_straight_crossing.gltf" if c else "road_straight.gltf", p, 90 if b else 0)
+		var side := (Vector3(1, 0, 0) if a else Vector3(0, 0, 1)) * TILE * 0.44 * (1 if rng.randf() < 0.5 else -1)
+		var lamp := model("streetlight.gltf", p + side + Vector3.UP * FLOOR); lamp.rotation.y = atan2(side.z, -side.x) + PI
+	else:
+		if out and rng.randf() < 0.15: return
+		var face := 0.0      # the front looks at the street next to it
+		if posmod(j, 3) == 1: face = 180.0
+		if out: face = 0.0 if j < 0 else 180.0 if j > end else 90.0 if i < 0 else 270.0
+		if rng.randf() < 0.16 and not out: _park(p)
+		else: model("building_%s.gltf" % "ABCDEFGH"[rng.randi() % 8], p, face); solid(p + Vector3(0, 6, 0), Vector3(TILE * 0.86, 12, TILE * 0.86))
+
+func _park(p: Vector3):
+	model("base.gltf", p)
+	var g := MeshInstance3D.new(); g.mesh = BoxMesh.new(); g.mesh.size = Vector3(TILE * 0.84, 0.12, TILE * 0.84); var m := StandardMaterial3D.new(); m.albedo_color = Color(0.4, 0.7, 0.33); g.material_override = m; g.position = p + Vector3.UP * 0.5; add_child(g)
+	for n in 5: var t := model("bush.gltf", p + Vector3(rng.randf_range(-3.4, 3.4), 0.5, rng.randf_range(-3.4, 3.4)), rng.randf() * 360, rng.randf_range(6, 12)); solid(t.position + Vector3.UP, Vector3(0.8, 2, 0.8))
+	model("bench.gltf", p + Vector3(0, 0.5, 0), 90 * rng.randi_range(0, 3), 7)
+
+func _wheels(n: Node3D, way: float):
+	for w in n.find_children("*wheel*", "Node3D", true, false): w.rotate_object_local(Vector3.RIGHT, way / 0.3)
+
+## each car drives round one block, on its own side of the street
+func _cars():
+	for i in BLOCKS:
+		for j in BLOCKS:
+			if rng.randf() < 0.3: continue
+			var o := spot(i * 3, j * 3); var n := LANE; var f := 3 * TILE - LANE; var way := [Vector3(n, 0, n), Vector3(f, 0, n), Vector3(f, 0, f), Vector3(n, 0, f)].map(func(v): return o + v + Vector3.UP * FLOOR)
+			var b := AnimatableBody3D.new(); b.sync_to_physics = false; var c := CollisionShape3D.new(); c.shape = BoxShape3D.new(); c.shape.size = Vector3(2, 1.8, 4.6); c.position.y = 1; b.add_child(c); add_child(b)
+			model(TRAFFIC[rng.randi() % TRAFFIC.size()] + ".gltf", Vector3.UP * 0.3, 0, K, b)
+			b.position = way[0].lerp(way[1], 0.5); traffic.append({node = b, way = way, to = 1, speed = 0.0, top = rng.randf_range(6, 9)}); b.look_at(way[1], Vector3.UP, true)
+
+func _me():
+	var c := CollisionShape3D.new(); c.shape = CapsuleShape3D.new(); c.shape.radius = 1.05; c.shape.height = 4.6; c.rotation_degrees.x = 90; c.position.y = 1.25; car.add_child(c)
+	body = model(CAR + ".gltf", Vector3.UP * 0.3, 0, K, car); car.position = spot(3, 4) + Vector3(-LANE, FLOOR, 0); car.motion_mode = CharacterBody3D.MOTION_MODE_FLOATING; add_child(car)
+	add_child(camera); camera.fov = 70; camera.far = 500; camera.make_current()
+	var glow := StandardMaterial3D.new(); glow.albedo_color = Color(1, 0.75, 0.1); glow.emission_enabled = true; glow.emission = Color(1, 0.6, 0); glow.emission_energy_multiplier = 0.6
+	arrow.mesh = PrismMesh.new(); arrow.mesh.size = Vector3(1.3, 1.8, 0.35); arrow.material_override = glow; arrow.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(arrow)
+	var see := glow.duplicate(); see.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA; see.albedo_color.a = 0.4; see.cull_mode = BaseMaterial3D.CULL_DISABLED
+	ring.mesh = CylinderMesh.new(); ring.mesh.top_radius = 3.4; ring.mesh.bottom_radius = 3.4; ring.mesh.height = 5; ring.mesh.cap_top = false; ring.mesh.cap_bottom = false; ring.material_override = see; ring.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF; add_child(ring)
+	if ResourceLoader.exists("res://sounds/engine.ogg"): engine.stream = load("res://sounds/engine.ogg"); engine.volume_db = -16; add_child(engine); engine.finished.connect(engine.play)
+	_view(1.0)
+
+func begin(): engine.play(); Shell.flash("GO!")
+
+## the next place: a passenger who waits, or where the passenger wants to go
+func _next():
+	var old := target
+	while target.distance_to(old) < 35 or target.distance_to(car.position) < 25:
+		var i := rng.randi_range(0, BLOCKS); var j := rng.randi_range(0, BLOCKS * 3); if j % 3 == 0: j += 1 if j < BLOCKS * 3 else -1
+		target = spot(i * 3, j) if rng.randf() < 0.5 else spot(j, i * 3)
+	ring.position = target + Vector3.UP * 2.4
+	if person: person.queue_free(); person = null
+	if not riding:
+		var side := Vector3(1, 0, 0) if posmod(roundi(target.x / TILE), 3) == 0 else Vector3(0, 0, 1)
+		person = model("people/%s.glb" % PEOPLE[rng.randi() % PEOPLE.size()], target + side * TILE * 0.43 + Vector3.UP * FLOOR * 2, 0, 0.95); person.look_at(target + Vector3.UP * FLOOR * 2, Vector3.UP, true)
+		for n in person.find_children("*", "Node3D", true, false): if n.get_parent() is BoneAttachment3D and n.get_parent().name.begins_with("handslot"): n.hide()
+		var a: AnimationPlayer = person.find_children("*", "AnimationPlayer")[0]; a.get_animation("Cheer").loop_mode = Animation.LOOP_LINEAR; a.play("Cheer")
+
+func _view(k: float):
+	var f := car.basis.z
+	camera.position = camera.position.lerp(car.position - f * 9.5 + Vector3.UP * 4.6, k); camera.look_at(car.position + f * 6 + Vector3.UP * 1.2); camera.fov = 66 + absf(speed) * 0.5
+
+func _physics_process(delta):
+	time -= delta
+	var gas := Input.get_axis("back", "forward"); var top := TOP_SPEED if gas > 0 else 8.0
+	speed = move_toward(speed, gas * top, (14.0 if gas * speed >= 0 else 34.0) * delta) if gas else move_toward(speed, 0, 7 * delta)
+	turn = lerpf(turn, Input.get_axis("right", "left"), 1 - exp(-8 * delta))
+	car.rotate_y(turn * 1.9 * delta * clampf(speed / 7, -1, 1))
+	car.velocity = car.basis.z * speed; car.move_and_slide(); car.position.y = FLOOR
+	if car.get_slide_collision_count():
+		var hit := absf(speed) - Vector2(car.velocity.x, car.velocity.z).length()
+		if hit > 5: Shell.sound("impact", -4)
+		speed = signf(speed) * minf(absf(speed), Vector2(car.velocity.x, car.velocity.z).length() + 1)
+	_wheels(body, speed * delta * 0.2); body.rotation.z = turn * speed * 0.004; body.rotation.x = lerpf(body.rotation.x, -gas * 0.03, 0.1)
+	engine.pitch_scale = 0.6 + absf(speed) / TOP_SPEED * 1.5
+	for t in traffic: _drive(t, delta)
+	_view(1 - exp(-6 * delta))
+	var away := target - car.position; away.y = 0
+	arrow.position = car.position + Vector3.UP * 4.2; if away.length() > 0.5: arrow.look_at(arrow.position + away, Vector3.UP); arrow.rotate_object_local(Vector3.RIGHT, -PI / 2); ring.rotate_y(delta)
+	var want := RIDES + Shell.level - 1
+	Shell.score("%d" % ceili(maxf(time, 0))); Shell.goal("Rides %d/%d\n%d coins\n%s %d m" % [rides, want, money, "To" if riding else "Pick up", int(away.length())])
+	if away.length() < 5.5 and absf(speed) < 7:
+		riding = not riding
+		if riding: Shell.sound("pick"); Shell.flash("Let's go!")
+		else: rides += 1; money += 20 + int(time / 5); time += RIDE_SECONDS; Shell.sound("coin"); Shell.flash("+%d" % (20 + int(time / 5)))
+		if rides >= want: Shell.win("%d rides, %d coins" % [rides, money], money); return
+		_next()
+	if time <= 0: Shell.lose("The time is up after %d rides" % rides, money)
+
+func _drive(t: Dictionary, delta: float):
+	var n: Node3D = t.node; var to: Vector3 = t.way[t.to] - n.position; var f := n.basis.z
+	var free := true
+	for o in traffic.map(func(x): return x.node) + [car]:
+		if o == n: continue
+		var d: Vector3 = o.position - n.position
+		if d.length() < 9 and d.dot(f) > 0 and absf(d.dot(n.basis.x)) < 2.2: free = false
+	t.speed = move_toward(t.speed, (t.top if to.length() > 8 else 4.5) if free else 0.0, (6 if free else 20) * delta)
+	if to.length() < 2.5: t.to = (t.to + 1) % 4
+	n.rotation.y = rotate_toward(n.rotation.y, atan2(to.x, to.z), t.speed * 0.45 * delta); n.position += n.basis.z * t.speed * delta; _wheels(n, t.speed * delta * 0.2)
+GD
+;;
+racing) cat <<'GD'
+extends Node
+## Race against three trucks on the track drawn in the GridMap of scenes/main.tscn. Change the track there, the rest follows it.
+const ABOUT := "Win the race: 3 laps, 3 rivals"
+const PAD := {steer = ["left", "right"], buttons = [["Gas", "forward"], ["Brake", "back"]]}
+const LAPS := 3
+const RIVAL_SPEED := 6.6       # metres a second on level 1; each level adds LEVEL_SPEED
+const LEVEL_SPEED := 0.4
+const TRACK := [3, 4, 5, 6]     # the items of the mesh library that are road
+
+var path := Curve3D.new()
+var size := 0.0
+var car: Node3D
+var camera := Camera3D.new()
+var rivals: Array[Dictionary] = []
+var bodies: Array[RID] = []
+var done := 0.0
+var last := 0.0
+var time := 0.0
+var go := false
+
+func _ready():
+	var main := get_parent(); car = main.get_node("Vehicle")
+	_trace(main.get_node("GridMap"))
+	var env: Environment = main.get_node("Environment").environment; env.glow_enabled = false; env.background_mode = Environment.BG_COLOR; env.background_color = Color(0.55, 0.8, 0.98)
+	last = path.get_closest_offset(car.position)
+	var i := 0
+	for n in ["vehicle-truck-red", "vehicle-truck-green", "vehicle-truck-purple"]:
+		var t: Node3D = main.get_node(n); var b := AnimatableBody3D.new(); var c := CollisionShape3D.new(); c.shape = BoxShape3D.new(); c.shape.size = Vector3(0.9, 1, 1.5); c.position.y = 0.5
+		b.sync_to_physics = false; b.collision_layer = 9; b.add_child(c); t.add_child(b); bodies.append(b.get_rid())
+		rivals.append({node = t, at = last + 1.5 + i * 2.2, from = last, side = [-1.3, 1.3, -1.3][i], speed = RIVAL_SPEED + Shell.level * LEVEL_SPEED - i * 0.35}); i += 1
+	add_child(camera); camera.fov = 68; camera.make_current()
+	_place(0.0); _follow(1.0); car.set_physics_process(false)
+
+## walks the road from the cell under the car, all the way round
+func _trace(map: GridMap):
+	var cells := map.get_used_cells().filter(func(c): return map.get_cell_item(c) in TRACK)
+	var pos := func(c): return map.to_global(map.map_to_local(c))
+	var here: Vector3i = cells[0]
+	for c in cells: if pos.call(c).distance_to(car.position) < pos.call(here).distance_to(car.position): here = c
+	var way := [here]; var dir := Vector3i(0, 0, 1)
+	while way.size() <= cells.size():
+		var next = null
+		for d in [dir, Vector3i(dir.z, 0, dir.x), Vector3i(-dir.z, 0, -dir.x)]:
+			if here + d in cells and (not (here + d) in way or here + d == way[0]): next = d; break
+		if next == null or here + next == way[0]: break
+		here += next; dir = next; way.append(here)
+	var n := way.size()
+	for i in n + 1:
+		var p: Vector3 = pos.call(way[i % n]); var h: Vector3 = (pos.call(way[(i + 1) % n]) - pos.call(way[(i - 1 + n) % n])) / 5.5
+		p.y = 0; h.y = 0; path.add_point(p, -h, h)
+	size = path.get_baked_length()
+
+func begin():
+	for w in ["3", "2", "1"]: Shell.flash(w); Shell.sound("click"); await get_tree().create_timer(0.8, false).timeout
+	Shell.flash("GO!"); Shell.sound("win"); go = true; car.set_physics_process(true)
+
+func _place(delta: float):
+	for r in rivals:
+		r.at += r.speed * delta
+		var a := path.sample_baked(fposmod(r.at, size)); var f := (path.sample_baked(fposmod(r.at + 1.2, size)) - a).normalized()
+		var p: Vector3 = a + Vector3(-f.z, 0, f.x) * r.side
+		var q := PhysicsRayQueryParameters3D.create(p + Vector3.UP * 4, p + Vector3.DOWN * 3, 1); q.exclude = bodies; var hit := car.get_world_3d().direct_space_state.intersect_ray(q) if delta > 0 else {}
+		p.y = lerpf(r.node.position.y, hit.position.y, 0.3) if hit else r.node.position.y if delta > 0 else -0.15
+		r.node.position = p; r.node.rotation.y = lerp_angle(r.node.rotation.y, atan2(f.x, f.z), 0.15 if delta > 0 else 1.0)
+		for w in r.node.find_children("wheel*", "Node3D", true, false): w.rotation.x += r.speed * delta * 3
+
+func _follow(k: float):
+	var m: Node3D = car.get_node("Container"); var b := m.global_basis.z; b.y = 0; b = b.normalized()
+	camera.global_position = camera.global_position.lerp(m.global_position - b * 4.6 + Vector3.UP * 2.3, k)
+	camera.look_at(m.global_position + b * 3.0 + Vector3.UP * 0.4)
+
+func _physics_process(delta):
+	_follow(1 - exp(-7 * delta))
+	if not go: return
+	time += delta; _place(delta)
+	var here := path.get_closest_offset(car.get_node("Container").global_position); var d := wrapf(here - last, -size / 2, size / 2)
+	if absf(d) < size / 6: done += d
+	last = here
+	var ahead := rivals.filter(func(r): return r.at - r.from > done).size(); var lap := clampi(int(done / size) + 1, 1, LAPS)
+	Shell.score("Lap %d/%d" % [lap, LAPS]); Shell.goal("Place %d/%d\n%d:%04.1f" % [ahead + 1, rivals.size() + 1, int(time) / 60, fmod(time, 60)])
+	if done >= size * LAPS:
+		if ahead == 0: Shell.win("First place in %.1f seconds" % time, int(10000 / time))
+		else: Shell.lose("Place %d. The first one wins the race." % (ahead + 1))
+GD
+;;
+platformer) cat <<'GD'
+extends Node
+## Collect every coin of scenes/main.tscn, then reach the flag, before the time is up. New places and coins go into that scene.
+const ABOUT := "Collect all coins, then reach the flag"
+const PAD := {stick = ["move_left", "move_right", "move_forward", "move_back"], buttons = [["Jump", "jump"]], look = true}
+const SECONDS := 150.0
+
+var player: Node3D
+var flag: Node3D
+var view: Node3D
+var coins := 0
+var got := 0
+var time := 0.0
+
+func _ready():
+	var main := get_parent(); player = main.get_node("Player"); view = main.get_node("View"); flag = main.get_node("World/flag")
+	coins = main.get_node("World").get_children().filter(func(n): return n.name.begins_with("coin")).size()
+	time = maxf(60, SECONDS - 10 * Shell.level)
+	player.coin_collected.connect(func(n): got = n)
+
+func look(v: Vector2): view.camera_rotation += Vector3(-v.y, -v.x, 0) * 0.25; view.camera_rotation.x = clampf(view.camera_rotation.x, -80, -10)
+
+func _process(delta):
+	if not player.is_inside_tree(): return
+	time -= delta; Shell.score("%d" % ceili(maxf(time, 0)))
+	Shell.goal("\n\nCoins %d/%d" % [got, coins] if got < coins else "\n\nNow to the flag!")
+	if time <= 0: Shell.lose("The time is up", got * 10)
+	elif got >= coins and player.global_position.distance_to(flag.global_position) < 2.2: Shell.win("All %d coins, %d seconds left" % [coins, int(time)], coins * 10 + int(time))
+GD
+;;
+shooter) cat <<'GD'
+extends Node
+## Shoot every enemy of scenes/main.tscn. New enemies go under "Enemies" in that scene; each level makes them tougher.
+const ABOUT := "Shoot down every robot"
+const PAD := {stick = ["move_left", "move_right", "move_forward", "move_back"], buttons = [["Fire", "shoot"], ["Jump", "jump"], ["Swap", "weapon_toggle"]], look = true}
+
+var player: Node3D
+var enemies: Node
+var all := 0
+var time := 0.0
+
+func _ready():
+	player = get_parent().get_node("Player"); enemies = get_parent().get_node("Enemies"); all = enemies.get_child_count()
+	for e in enemies.get_children(): e.health = 80 + 20 * Shell.level
+	player.mouse_captured = false; Input.mouse_mode = Input.MOUSE_MODE_VISIBLE      # the finger looks around, not the mouse
+
+func look(v: Vector2): player.handle_rotation(v.x * 1.8, v.y * 1.8, false)
+
+func _process(delta):
+	time += delta; var left := enemies.get_child_count()
+	Shell.score("Robots %d/%d" % [all - left, all])
+	if left == 0: Shell.win("All robots down in %d seconds" % int(time), int(5000 / maxf(time, 5)))
+	elif player.health <= 0: Shell.lose("Your health is gone", (all - left) * 10)
+GD
+;;
+adventure) cat <<'GD'
+extends Node3D
+## Sword fights in a dungeon: beat every skeleton, then open the golden chest. The dungeons are the maps below.
+## . floor  P you  s skeleton  w strong skeleton  m mage  o coin  b barrels  t table  c column  C golden chest  (a space is rock)
+const ABOUT := "Beat all skeletons, then open the golden chest"
+const PAD := {stick = ["left", "right", "up", "down"], buttons = [["Hit", "attack"], ["Dodge", "dodge"]]}
+const HERO := "Knight"           # Knight, Barbarian, Mage, Rogue
+const WEAPONS := ["1H_Sword", "Round_Shield", "1H_Axe", "Barbarian_Round_Shield", "2H_Staff", "Knife"]
+const MAPS := [
+	["b.P.b   ", "..o..   ", "..s..  b", "..t..o.s", "  .. ..o", " cs.o...", " b..o.wC"],
+	["P.o b.o ", "...s..s ", "c.o.c.. ", " ..  .. ", "b.s..w.o", "o....t.C"],
+	["b.o.....b", ".s.c.c.s.", "o...P...o", ".w.c.c.w.", "b...m...b", "   ...   ", "  bs.sb  ", "  ..C..  "]]
+const T := 4.0
+const SPEED := 6.5
+const WALLS := ["wall", "wall", "wall_cracked", "wall_arched", "wall_shelves", "wall_window_closed"]
+
+var rng := RandomNumberGenerator.new()
+var map: Array
+var hero := CharacterBody3D.new()
+var act: AnimationPlayer
+var camera := Camera3D.new()
+var foes: Array[Dictionary] = []
+var coins: Array[Node3D] = []
+var chest: Node3D
+var hp := 100.0
+var gold := 0
+var busy := 0.0
+var safe := 0.0
+var shake := 0.0
+
+func model(name: String, at: Vector3, angle := 0.0, parent: Node = self) -> Node3D:
+	var n: Node3D = load("res://models/%s" % name).instantiate(); n.position = at; n.rotation_degrees.y = angle; parent.add_child(n); return n
+
+func solid(at: Vector3, size: Vector3):
+	var b := StaticBody3D.new(); var c := CollisionShape3D.new(); c.shape = BoxShape3D.new(); c.shape.size = size; b.position = at; b.add_child(c); add_child(b)
+
+func cell(x: int, y: int) -> String:
+	return map[y][x] if y >= 0 and y < map.size() and x >= 0 and x < map[y].length() else " "
+
+func _ready():
+	map = MAPS[(Shell.level - 1) % MAPS.size()]; rng.seed = Shell.level
+	var env := Environment.new(); env.background_mode = Environment.BG_COLOR; env.background_color = Color(0.02, 0.02, 0.04); env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; env.ambient_light_color = Color(0.6, 0.62, 0.95); env.ambient_light_energy = 0.38
+	env.glow_enabled = true; env.tonemap_mode = Environment.TONE_MAPPER_FILMIC; var we := WorldEnvironment.new(); we.environment = env; add_child(we)
+	var moon := DirectionalLight3D.new(); moon.rotation_degrees = Vector3(-58, 28, 0); moon.light_color = Color(0.8, 0.85, 1); moon.light_energy = 0.5; moon.shadow_enabled = true; moon.directional_shadow_max_distance = 45; add_child(moon)
+	solid(Vector3(20, -1, 20), Vector3(200, 2, 200))
+	var lamps := 0
+	for y in map.size():
+		for x in map[y].length():
+			var c := cell(x, y); if c == " ": continue
+			var p := Vector3(x, 0, y) * T
+			model("floor_tile_large.gltf.glb" if rng.randf() < 0.8 else "floor_tile_large_rocks.gltf.glb" if c == "." else "floor_dirt_large.gltf.glb", p, 90 * rng.randi_range(0, 3))
+			for d in [[0, -1, 0], [-1, 0, 90], [1, 0, 270], [0, 1, 180]]:
+				if cell(x + d[0], y + d[1]) != " ": continue
+				var v := Vector3(d[0], 0, d[1]); solid(p + v * (T / 2 + 0.5) + Vector3.UP * 2, Vector3(T + 1 if d[1] else 1.0, 4, T + 1 if d[0] else 1.0))
+				if d[1] == 1: model("barrier.gltf.glb", p + v * (T / 2 + 0.2)); continue      # low in front, so the room stays in view
+				model(WALLS[rng.randi() % WALLS.size()] + ".gltf.glb", p + v * (T / 2 + 0.4), d[2])
+				if d[1] == -1 and (x + y) % 2 == 0:
+					model("torch_mounted.gltf.glb", p + v * (T / 2 - 0.15) + Vector3.UP * 2.3); lamps += 1
+					var l := OmniLight3D.new(); l.position = p + v * (T / 2 - 0.9) + Vector3.UP * 3; l.light_color = Color(1, 0.6, 0.25); l.light_energy = 1.7; l.omni_range = 8; add_child(l)
+				elif d[1] == -1 and rng.randf() < 0.6: model("banner_%s.gltf.glb" % ["red", "blue", "green"][rng.randi() % 3], p + v * (T / 2 + 0.35))
+			match c:
+				"P": _hero(p)
+				"s": _foe("Skeleton_Minion", p, 40, 8)
+				"w": _foe("Skeleton_Warrior", p, 90, 12)
+				"m": _foe("Skeleton_Mage", p, 140, 15)
+				"o": coins.append(model("coin.gltf.glb", p + Vector3.UP * 0.8)); coins[-1].scale = Vector3.ONE * 1.8
+				"b": model(["barrel_large", "barrel_small_stack", "crates_stacked", "box_stacked"][rng.randi() % 4] + ".gltf.glb", p + Vector3(-0.5, 0.05, -0.5), rng.randf() * 90); solid(p + Vector3.UP, Vector3(2, 2, 2))
+				"t": model("table_long_decorated_A.gltf.glb", p + Vector3.UP * 0.05, 90); solid(p + Vector3.UP * 0.5, Vector3(4, 1, 2))
+				"c": model("pillar_decorated.gltf.glb", p).scale = Vector3.ONE * 0.6; solid(p + Vector3.UP * 2, Vector3(1.5, 4, 1.5))
+				"C": chest = model("chest_gold.glb", p + Vector3.UP * 0.05); solid(p + Vector3.UP * 0.6, Vector3(1.7, 1.2, 1.4))
+	add_child(camera); camera.fov = 50; camera.make_current(); _view(1.0)
+
+func _figure(b: CharacterBody3D, name: String, p: Vector3) -> AnimationPlayer:
+	var c := CollisionShape3D.new(); c.shape = CapsuleShape3D.new(); c.shape.radius = 0.55; c.shape.height = 2; c.position.y = 1; b.add_child(c); b.position = p + Vector3.UP * 0.05; add_child(b)
+	var m := model("people/%s.glb" % name, Vector3.ZERO, 0, b); m.name = "Model"
+	for n in m.find_children("*", "Node3D", true, false):
+		if n.get_parent() is BoneAttachment3D and n.get_parent().name.begins_with("handslot"): n.visible = str(n.name) in WEAPONS
+	var a: AnimationPlayer = m.find_children("*", "AnimationPlayer")[0]
+	for w in ["Idle", "Running_A", "Walking_A", "Walking_D_Skeletons"]: if a.has_animation(w): a.get_animation(w).loop_mode = Animation.LOOP_LINEAR
+	a.play("Idle"); return a
+
+func _hero(p: Vector3): act = _figure(hero, HERO, p); hero.collision_layer = 2
+
+func _foe(name: String, p: Vector3, life: int, bite: int):
+	var b := CharacterBody3D.new(); b.collision_layer = 4; b.collision_mask = 5; var a := _figure(b, name, p); var hand := b.find_children("handslot*r", "BoneAttachment3D", true, false)
+	if hand: model("Skeleton_Staff.gltf" if name == "Skeleton_Mage" else "Skeleton_Blade.gltf", Vector3.ZERO, 0, hand[0])
+	var bar := Sprite3D.new(); bar.texture = GradientTexture2D.new(); bar.texture.width = 64; bar.texture.height = 7; bar.texture.gradient = Gradient.new(); bar.texture.gradient.colors = [Color(1, 0.25, 0.25), Color(1, 0.4, 0.2)]
+	bar.billboard = BaseMaterial3D.BILLBOARD_ENABLED; bar.pixel_size = 0.025; bar.position.y = 3; bar.no_depth_test = true; bar.hide(); b.add_child(bar)
+	foes.append({node = b, act = a, hp = life * (1 + 0.15 * (Shell.level - 1)), full = life * (1 + 0.15 * (Shell.level - 1)), bite = bite, wait = 0.0, bar = bar})
+
+func _view(k: float):
+	camera.position = camera.position.lerp(hero.position + Vector3(0, 11.5, 9.5), k); camera.look_at(camera.position + Vector3(0, -10.6, -9.5))
+	camera.h_offset = rng.randf_range(-shake, shake); camera.v_offset = rng.randf_range(-shake, shake)
+
+func _face(n: Node3D, d: Vector3, k := 0.25): n.rotation.y = lerp_angle(n.rotation.y, atan2(d.x, d.z), k)
+
+func _physics_process(delta):
+	busy -= delta; safe -= delta; shake = move_toward(shake, 0, delta); _view(1 - exp(-6 * delta))
+	var v := Input.get_vector("left", "right", "up", "down"); var go := Vector3(v.x, 0, v.y)
+	if busy <= 0:
+		if Input.is_action_just_pressed("dodge"): busy = 0.45; safe = 0.45; act.play("Dodge_Forward", 0.1, 1.4); hero.velocity = hero.basis.z * 13; Shell.sound("jump")
+		elif Input.is_action_pressed("attack"): _hit()
+		else:
+			hero.velocity = go * SPEED
+			if go: _face(hero, go)
+			act.play("Running_A" if go else "Idle", 0.15)
+	else: hero.velocity = hero.velocity.move_toward(Vector3.ZERO, 22 * delta)
+	hero.velocity.y = -4; hero.move_and_slide()
+	for f in foes: _hunt(f, delta)
+	for c in coins.duplicate():
+		c.rotate_y(3 * delta)
+		if c.position.distance_to(hero.position) < 1.9: coins.erase(c); c.queue_free(); gold += 10; Shell.sound("coin")
+	var left := foes.filter(func(f): return f.hp > 0).size()
+	Shell.score("Health %d" % maxf(hp, 0)); Shell.goal("Gold %d\n%s" % [gold, "Skeletons %d" % left if left else "Open the golden chest!"])
+	if left == 0 and hero.position.distance_to(chest.position) < 2.6: _open()
+
+func _hit():
+	busy = 0.55; var near = null
+	for f in foes: if f.hp > 0 and (near == null or f.node.position.distance_to(hero.position) < near.node.position.distance_to(hero.position)): near = f
+	if near and near.node.position.distance_to(hero.position) < 4.5: _face(hero, near.node.position - hero.position, 1.0)
+	act.stop(); act.play(["1H_Melee_Attack_Slice_Diagonal", "1H_Melee_Attack_Chop", "1H_Melee_Attack_Slice_Horizontal"][rng.randi() % 3], 0.05, 1.7); hero.velocity = hero.basis.z * 5; Shell.sound("swing", -6)
+	await get_tree().create_timer(0.22, false).timeout
+	for f in foes:
+		var d: Vector3 = f.node.position - hero.position
+		if f.hp <= 0 or d.length() > 3.3 or d.normalized().dot(hero.basis.z) < 0.2: continue
+		f.hp -= 25; f.wait = 0.7; f.node.velocity = d.normalized() * 9; f.bar.show(); f.bar.scale.x = maxf(f.hp / f.full, 0.01); shake = 0.12; Shell.sound("impact", -4)
+		f.act.stop(); f.act.play("Hit_A" if f.hp > 0 else "Death_A", 0.05)
+		if f.hp <= 0: gold += 15; hp = minf(hp + 10, 100); f.node.collision_layer = 0; f.bar.hide()
+
+func _hunt(f: Dictionary, delta: float):
+	var n: CharacterBody3D = f.node; f.wait -= delta; var d := hero.position - n.position; d.y = 0
+	if f.hp <= 0: return
+	if f.wait > 0: n.velocity = n.velocity.move_toward(Vector3.ZERO, 30 * delta)
+	elif d.length() < 2.1:
+		_face(n, d, 1.0); n.velocity = Vector3.ZERO; f.wait = 1.5; f.act.play("1H_Melee_Attack_Chop", 0.1, 1.1); _bite(f)
+	elif d.length() < 9: _face(n, d); n.velocity = d.normalized() * 3.4; f.act.play("Walking_D_Skeletons", 0.2, 1.5)
+	else: n.velocity = Vector3.ZERO; f.act.play("Idle", 0.2)
+	n.velocity.y = -4; n.move_and_slide()
+
+func _bite(f: Dictionary):
+	await get_tree().create_timer(0.45, false).timeout
+	if f.hp <= 0 or safe > 0 or hp <= 0 or f.node.position.distance_to(hero.position) > 2.8: return
+	hp -= f.bite; shake = 0.25; Shell.sound("impact")
+	if busy <= 0: act.play("Hit_A", 0.05); busy = 0.25
+	if hp <= 0:
+		busy = 9; act.play("Death_A", 0.1); await get_tree().create_timer(1.3, false).timeout; Shell.lose("The skeletons got you", gold)
+
+func _open():
+	set_physics_process(false); act.play("Cheer", 0.2); Shell.sound("pick")
+	var lid: Node3D = chest.find_child("*lid*", true, false); if lid: create_tween().tween_property(lid, "rotation:x", -1.7, 0.6)
+	await get_tree().create_timer(1.6, false).timeout; Shell.win("%d gold, %d health left" % [gold, hp], gold + int(hp))
+GD
+;;
+test) cat <<'GD'
+extends Node
+## A test player: aura-game test <project> starts the game with it. It taps Play and every touch button (screen), then plays three
+## levels with changing keys, starts again and again, and looks for what players would call a bug. Lines: "TEST ok ..." / "TEST bad ...".
+var screen := false
+var f := 0
+var level := 0
+var begun := 0
+var ends := 0
+var far := 0.0
+var from := Vector3.INF
+var spot := Vector2.ZERO
+var nodes: Array[int] = []
+var rng := RandomNumberGenerator.new()
+
+func _ready(): process_mode = Node.PROCESS_MODE_ALWAYS; rng.seed = 11; screen = DisplayServer.get_name() != "headless"
+
+func check(good: bool, what: String): print("TEST ", "ok " if good else "bad ", what)
+
+func tap(p: Vector2, down: bool, i := 0):
+	var e := InputEventScreenTouch.new(); e.index = i; e.pressed = down; e.position = get_viewport().get_screen_transform() * p; Input.parse_input_event(e)
+
+func _process(_d):
+	f += 1
+	if not is_instance_valid(Shell.rules) or not Shell.rules.is_inside_tree(): return
+	if screen: _fingers()
+	else: _levels()
+
+func _fingers():
+	var spots: Array = Shell._spots()
+	match f:
+		20: spot = Shell._box.get_children().filter(func(c): return c is Button)[0].get_global_rect().get_center(); tap(spot, true)
+		24: tap(spot, false)
+		40: check(Shell.running, "a tap on Play starts the game")
+		44: for i in spots.size(): if i == 0 or not spots[i][1] in ["back", "right"]: tap(spots[i][2], true, i + 1)
+		48: for i in spots.size(): if i == 0 or not spots[i][1] in ["back", "right"]: check(Input.is_action_pressed(spots[i][1]), "the button %s answers to a finger" % spots[i][0])
+		50:
+			for i in 9: tap(Vector2.ZERO, false, i)
+			var all := get_viewport().get_visible_rect().size
+			for s in spots: if s[2].x - s[3] < 0 or s[2].y - s[3] < 0 or s[2].x + s[3] > all.x or s[2].y + s[3] > all.y: check(false, "the button %s hangs over the edge of the screen" % s[0])
+		56: check(not spots.any(func(s): return Input.is_action_pressed(s[1])), "the buttons let go again")
+		60: spot = Shell._pause.get_global_rect().get_center(); tap(spot, true)
+		64: tap(spot, false)
+		72: check(get_tree().paused and Shell._panel.visible, "the pause button works"); get_tree().quit()
+
+func _levels():
+	if f == 5 or f - begun > 1500:
+		if level: check(far > 2.0 or from == Vector3.INF, "level %d: the player can move (%.0f m)" % [level, far])
+		if level == 3:
+			check(nodes.max() < nodes.min() * 3 + 200, "nothing piles up when a level starts again"); print("TEST ok played three levels, %d times to an end" % ends); get_tree().quit(); return
+		level += 1; begun = f; far = 0; from = Vector3.INF; Shell.level = level; Shell.again(); return
+	if f - begun < 10: return
+	if f - begun == 10: nodes.append(int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)))
+	if not Shell.running:
+		if Shell._panel.visible: ends += 1; Shell.level = level; Shell.again()
+		return
+	for n in ["car", "hero", "player"]:
+		if n in Shell.rules and Shell.rules.get(n) is Node3D:
+			var b: Node3D = Shell.rules.get(n); if b.has_node("Container") and b.get_node("Container") is Node3D: b = b.get_node("Container")
+			var p := b.global_position
+			if not p.is_finite() or p.y < -60: check(false, "level %d: the player fell out of the world" % level); begun = f - 1501; return
+			if from != Vector3.INF: far = maxf(far, p.distance_to(from))
+			else: from = p
+			break
+	if f % 24 == 0:
+		var all: Array = Shell._actions()
+		for a in all: Input.action_release(a)
+		for i in 2: Input.action_press(all[rng.randi() % all.size()])
+		if "forward" in all and rng.randf() < 0.7: Input.action_release("back"); Input.action_press("forward")
+	if Shell.rules.has_method("look") and f % 7 == 0: Shell.rules.look(Vector2(rng.randf_range(-30, 30), rng.randf_range(-6, 6)))
+GD
+;;
+esac; }
+
+new() {
+  local name="${1:-}" kind="${2:-}" title="${3:-}"; project "$name"
+  case "$kind" in city|racing|platformer|shooter|adventure) ;; *) fail "the kind is one of: city racing platformer shooter adventure";; esac
+  [ -e "$P" ] && fail "there is already a project $name. Take another name, or change that one."
+  command -v godot >/dev/null 2>&1 || fail "Godot is not installed on the studio: run the setup in Aura (Settings > Headless Blender & Godot Studio)."
+  command -v python3 >/dev/null 2>&1 || fail "python3 is missing on the studio"
+  title="$(printf '%s' "${title:-$name}" | tr -d '"\\\n' | cut -c1-40)"
+  local race plat t; race="$(kit racing-kit)" && plat="$(kit platformer-kit)" || fail "the starter game could not be fetched"
+  mkdir -p "$S/projects" "$S/work"; t="$(mktemp -d "$S/work/new-XXXXXX")"
+  case "$kind" in
+    racing) cp -r "$race/." "$t/";;
+    platformer) cp -r "$plat/." "$t/";;
+    shooter) local f; f="$(kit shooter-kit)" || fail "the starter game could not be fetched"; cp -r "$f/." "$t/";;
+    city)
+      local c h m; c="$(kit city)" && h="$(kit heroes)" || fail "the models could not be fetched"
+      files "$c" | while read -r m; do take "$m" "$t/models"; done
+      for m in Rogue Mage Barbarian; do take "$(files "$h" | grep "/$m.glb")" "$t/models/people"; done; mkdir -p "$t/licenses"; cp "$(find "$c" -name 'LICENSE*' | head -1)" "$t/licenses/models.txt";;
+    adventure)
+      local d h k m; d="$(kit dungeon)" && h="$(kit heroes)" && k="$(kit skeletons)" || fail "the models could not be fetched"
+      for m in floor_tile_large floor_tile_large_rocks floor_dirt_large wall wall_cracked wall_arched wall_shelves wall_window_closed barrier torch_mounted banner_red banner_blue banner_green coin barrel_large barrel_small_stack crates_stacked box_stacked table_long_decorated_A pillar_decorated chest_gold; do
+        take "$(files "$d" | grep -E "/$m(\.gltf)?\.glb$" | head -1)" "$t/models"; done
+      for m in Knight Barbarian Mage Rogue; do take "$(files "$h" | grep "/$m.glb")" "$t/models/people"; done
+      for m in Minion Warrior Mage; do take "$(files "$k" | grep "/Skeleton_$m.glb")" "$t/models/people"; done
+      for m in Blade Staff; do take "$(files "$k" | grep "/Skeleton_$m.gltf")" "$t/models"; done; mkdir -p "$t/licenses"; cp "$(find "$d" -name 'LICENSE*' | head -1)" "$t/licenses/models.txt";;
+  esac
+  rm -rf "$t/.done" "$t/screenshots" "$t/vector" "$t/.gitattributes" "$t/.gitignore" "$t/splash-screen.png" "$t/splash-screen.png.import" "$t/icon.png" "$t/icon.png.import"
+  mkdir -p "$t/game" "$t/sounds" "$t/licenses"
+  cp "$plat/fonts/lilita_one_regular.ttf" "$t/game/font.ttf"; cp "$plat/fonts/license.txt" "$t/licenses/font.txt"; cp "$plat/LICENSE.md" "$t/licenses/starter-kit.txt"
+  cp -n "$plat/sounds/coin.ogg" "$plat/sounds/jump.ogg" "$race/audio/impact.ogg" "$race/audio/engine.ogg" "$t/sounds/" 2>/dev/null
+  wavs "$t/sounds" || fail "the sounds could not be made"
+  kit_gd shell >"$t/game/shell.gd"; kit_gd "$kind" >"$t/game/rules.gd"; kit_gd test >"$t/game/test.gd"
+  local g="$t/project.godot"
+  if [ ! -f "$g" ]; then
+    printf 'config_version=5\n\n[application]\n\nconfig/name=""\nrun/main_scene="res://scenes/main.tscn"\n\n[display]\n\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\n\n[rendering]\n\nanti_aliasing/quality/msaa_3d=1\n' >"$g"
+    mkdir -p "$t/scenes"; printf '[gd_scene load_steps=2 format=3]\n\n[ext_resource type="Script" path="res://scenes/main.gd" id="1"]\n\n[node name="Main" type="Node3D"]\nscript = ExtResource("1")\n' >"$t/scenes/main.tscn"
+    printf 'extends Node3D\n## The world is built by res://game/rules.gd; what you place here by hand is there too.\n' >"$t/scenes/main.gd"
+  fi
+  python3 -I - "$g" "$title" <<'PY'
+import re, sys
+p, title = sys.argv[1:]; s = open(p, encoding="utf-8").read()
+def put(sec, key, val):
+    global s
+    s = re.sub(r"(?m)^%s=.*\n" % re.escape(key), "", s); line = "%s=%s\n" % (key, val)
+    s = s.replace("[%s]\n" % sec, "[%s]\n\n%s" % (sec, line), 1) if "[%s]\n" % sec in s else s.rstrip("\n") + "\n\n[%s]\n\n%s" % (sec, line)
+for k in ("boot_splash/image", "config/tags", "movie_writer/movie_file"): s = re.sub(r"(?m)^%s=.*\n" % re.escape(k), "", s)
+put("application", "config/name", '"%s"' % title); put("application", "config/icon", '"res://icon.png"')
+put("autoload", "Shell", '"*res://game/shell.gd"')
+put("display", "window/stretch/mode", '"canvas_items"'); put("display", "window/stretch/aspect", '"expand"'); put("display", "window/handheld/orientation", "4")
+put("input_devices", "pointing/emulate_touch_from_mouse", "true")
+put("rendering", "renderer/rendering_method", '"mobile"'); put("rendering", "textures/vram_compression/import_etc2_astc", "true")
+for k in [k for k in re.findall(r"(?m)^(environment/ss[^=]*|lights_and_shadows/[^=]*)=", s)]: s = re.sub(r"(?m)^%s=.*\n" % re.escape(k), "", s)
+open(p, "w", encoding="utf-8").write(s)
+PY
+  # a plain icon until the first picture of the game is there
+  printf 'extends SceneTree\nfunc _init():\n\tvar a := OS.get_cmdline_user_args(); var i := Image.new()\n\tif i.load(a[0]) != OK: i = Image.create(512, 512, false, Image.FORMAT_RGB8); i.fill(Color(0.98, 0.7, 0.2))\n\tvar n := mini(i.get_width(), i.get_height()) * 7 / 10; i = i.get_region(Rect2i((i.get_width() - n) / 2, (i.get_height() - n) / 2, n, n)); i.resize(512, 512, Image.INTERPOLATE_LANCZOS); i.save_png(a[1]); quit()\n' >"$S/work/icon.gd"
+  mkdir -p "$S/work/measure"; printf 'config_version=5\n' >"$S/work/measure/project.godot"
+  timeout 60 godot --headless --path "$S/work/measure" --script "$S/work/icon.gd" -- none "$t/icon.png" >/dev/null 2>&1
+  mv "$t" "$P" && chmod 755 "$P" || fail "could not write $P"
+  say "importing the models (a minute the first time)..."
+  local i; for i in 1 2 3; do      # a first import now and then stops half way; the next one goes on from there
+    timeout 900 godot --headless --path "$P" --import >"$S/work/new-$name.log" 2>&1 && ! grep -qE 'Parse Error:|Compile Error:|SCRIPT ERROR' "$S/work/new-$name.log" && break
+  done
+  if grep -E 'Parse Error:|Compile Error:|SCRIPT ERROR' -A2 "$S/work/new-$name.log" | head -20 | grep .; then fail "the starter game does not run with this Godot (errors above)"; fi
+  if look "$name" 5 hold=forward,up; then
+    timeout 60 godot --headless --path "$S/work/measure" --script "$S/work/icon.gd" -- "$S/out/$name-play.png" "$P/icon.png" >/dev/null 2>&1; timeout 300 godot --headless --path "$P" --import >/dev/null 2>&1
+  fi
+  say "the rules, numbers and controls are in game/rules.gd; menu, touch buttons, end screen and sounds in game/shell.gd. The scene: scenes/main.tscn."
+  echo "AURA_GAME_OK $P"
+}
+
+# plays the game as a tester would; every "TEST bad" and every error the game prints is a bug
+tests() {
+  local name="$1" p="$2" l="$S/work/test-$1.log" bugs
+  [ -f "$p/game/shell.gd" ] || fail "this project has no game/shell.gd, so the test player cannot play it. Test it by hand."
+  if [ ! -f "$p/game/test.gd" ] || ! grep -q 'game/test.gd' "$p/game/shell.gd"; then fail "game/test.gd or its line in game/shell.gd is gone: put them back"; fi
+  [ -d "$p/.godot" ] || timeout 900 godot --headless --path "$p" --import >/dev/null 2>&1
+  say "the test player plays three levels and presses every button..."
+  timeout 280 godot --headless --path "$p" --fixed-fps 60 --quit-after 6000 -- test >"$l" 2>&1 & local a=$!
+  if command -v xvfb-run >/dev/null 2>&1; then
+    timeout 200 xvfb-run -a -s "-screen 0 1600x1000x24" godot --path "$p" --resolution 1280x576 --rendering-driver opengl3 --rendering-method gl_compatibility --audio-driver Dummy --fixed-fps 60 --quit-after 120 -- test >"$l.touch" 2>&1
+  else : >"$l.touch"; say "the touch buttons were not tried: xvfb-run is not installed"; fi
+  wait "$a"
+  grep -h '^TEST ' "$l" "$l.touch" | sort -u
+  bugs="$(grep -hE '^TEST bad|SCRIPT ERROR|SHADER ERROR|Parse Error|Compile Error|Failed to load|^ERROR: ' "$l" "$l.touch" | grep -vE 'resources still in use|ObjectDB|RID allocations|Compatibility renderer|only (available|supported)|leaked|V-Sync|Pages in use|never freed' | sort | uniq -c | sort -rn | head -12)"
+  grep -q 'TEST ok played three levels' "$l" || bugs="$bugs
+the game did not get through three levels"
+  if [ -n "$bugs" ]; then echo "$bugs"; grep -hE -A2 'SCRIPT ERROR' "$l" "$l.touch" | grep 'at:' | sort -u | head -8; fail "the test player found bugs (above). Repair them and run: aura-game test $name"; fi
+  echo "AURA_GAME_OK the test player found no bug"
+}
+
+add() {
+  local name="${1:-}" pack="${2:-}" d m f got=(); project "$name"; [ -f "$P/project.godot" ] || fail "there is no project $name"
+  [ $# -ge 3 ] || fail "usage: aura-game add <project> <pack> <model>..."
+  shift 2; d="$(kit "$pack")" || fail "no pack $pack"
+  for m in "$@"; do
+    f="$(files "$d" | while read -r x; do [ "$(plain "$x")" = "$(plain "$m")" ] && echo "$x"; done | head -1)"
+    [ -n "$f" ] || { say "there is no model '$m' in $pack (see: aura-game models $pack)"; continue; }
+    take "$f" "$P/models/$pack"; got+=("$P/models/$pack/$(basename "$f")")
+  done
+  [ ${#got[@]} -gt 0 ] || fail "nothing was added"
+  measure "${got[@]}"; timeout 600 godot --headless --path "$P" --import >/dev/null 2>&1
+  echo "AURA_GAME_OK added ${#got[@]} to $P/models/$pack (load with res://models/$pack/<file name>)"
+}
+
+case "${1:-}" in
+  new) shift; new "$@";;
+  add) shift; add "$@";;
+  test) shift; [ -n "${1:-}" ] || fail "name the project"; case "$1" in /*) P="$1";; *) project "$1";; esac; [ -f "$P/project.godot" ] || fail "there is no project $1"; tests "$(basename "$P")" "$P";;
+  look) shift; project "${1:-}"; [ -f "$P/project.godot" ] || fail "there is no project ${1:-}"; n="$1"; shift; s=6; case "${1:-}" in [1-9]|[1-9][0-9]) s="$1"; shift;; esac; [ "$s" -le 60 ] || s=60
+    look "$n" "$s" "$@" && echo "AURA_GAME_OK $S/out/$n-play.png" || fail "no picture";;
+  packs) echo "$PACKS" | awk -F'|' '{ print $1 ": " $5 }'; echo "AURA_GAME_OK";;
+  models) d="$(kit "${2:-}")" || fail "no pack ${2:-}"; files "$d" | while read -r x; do plain "$x"; done | grep -i -- "${3:-}" | sort -u | paste -sd' ' -; echo "AURA_GAME_OK";;
+  *) usage; fail "say what to do (see above)";;
+esac

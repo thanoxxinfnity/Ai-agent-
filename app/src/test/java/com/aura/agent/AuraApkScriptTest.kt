@@ -76,6 +76,15 @@ class AuraApkScriptTest {
         assertEquals(0, ProcessBuilder("python3", "-c", py, File(home, "look.png").absolutePath, "$full").inheritIO().start().waitFor())
     }
 
+    @Test fun no_apk_of_a_game_in_which_the_test_player_finds_bugs() {
+        val g = File(s, "projects/my-game/game/test.gd"); g.parentFile.mkdirs(); g.writeText("extends Node\n")
+        exe(File(s, "bin/aura-game"), "#!/usr/bin/env bash\necho 'TEST ok Play'; echo 'TEST bad the button Gas answers to a finger'; echo AURA_GAME_FAILED; exit 1\n")
+        val (code, out) = apk("my-game")
+        assertEquals(1, code); assertTrue(out, "TEST bad the button Gas" in out && "TEST ok" !in out && "AURA_APK_FAILED the test player found bugs" in out)
+        exe(File(s, "bin/aura-game"), "#!/usr/bin/env bash\necho AURA_GAME_OK\n")
+        apk("my-game", env = mapOf("AURA_APK_DRAFT" to "1")).let { (_, o) -> assertTrue(o, "no bug found" in o && "AURA_APK_OK" in o) }
+    }
+
     @Test fun a_box_on_empty_ground_is_no_game_and_neither_is_one_without_touch() {
         Assume.assumeTrue(ProcessBuilder("which", "xvfb-run").start().waitFor() == 0)
         val main = File(s, "projects/my-game/main.gd"); main.writeText("extends Node3D\nfunc _process(d):\n\tif Input.is_key_pressed(KEY_W): pass\n")
