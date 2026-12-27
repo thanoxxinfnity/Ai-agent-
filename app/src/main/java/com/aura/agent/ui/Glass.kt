@@ -107,7 +107,7 @@ internal fun ModalBottomSheet(
     onDismissRequest = onDismissRequest, sheetState = sheetState, shape = shape, containerColor = Color.Transparent, contentColor = A.text,
     tonalElevation = 0.dp, dragHandle = null, windowInsets = WindowInsets(0, 0, 0, 0),
 ) {
-    Column(Modifier.fillMaxWidth().glass(shape, containerColor).navigationBarsPadding()) {
+    Column(Modifier.fillMaxWidth().tapEndsSelection().glass(shape, containerColor).navigationBarsPadding()) {
         Box(Modifier.align(Alignment.CenterHorizontally)) { dragHandle() }
         content()
     }
@@ -121,7 +121,7 @@ internal fun AlertDialog(
 ) {
     val shape = RoundedCornerShape(28.dp)
     androidx.compose.material3.AlertDialog(
-        onDismissRequest, confirmButton, modifier.glass(shape, containerColor), dismissButton, icon, title, text, shape = shape,
+        onDismissRequest, confirmButton, modifier.tapEndsSelection().glass(shape, containerColor), dismissButton, icon, title, text, shape = shape,
         containerColor = Color.Transparent, titleContentColor = A.text, textContentColor = A.text, tonalElevation = 0.dp, properties = properties,
     )
 }

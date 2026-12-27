@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "45"
+VERSION = "46"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1559,6 +1559,8 @@ def _explain(code, body):
                 "provider; install curl on the sandbox (apt-get install -y curl), or switch window mode off so the phone calls it." % (code, body.strip()[:120]))
     if code == 401:
         return "the provider rejected the API key (HTTP 401). Check the key in the app's provider settings."
+    if "missing or invalid authorization header" in b:
+        return "no API key reached the model's provider. Add its key in the app's provider settings, then send the message again."
     return "the provider answered HTTP %d: %s" % (code, body.strip()[:300])
 
 

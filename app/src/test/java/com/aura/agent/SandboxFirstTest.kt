@@ -35,8 +35,12 @@ class SandboxFirstTest {
         assertEquals("https://generativelanguage.googleapis.com/v1beta/openai/chat/completions", gem["url"]!!.jsonPrimitive.content)
         assertEquals("gemini-2.5-flash", gem["model"]!!.jsonPrimitive.content)
         val gh = gem["headers"]!!.jsonObject
-        assertEquals("AQ.Ab8RN6FAKEFAKEFAKE", gh["x-goog-api-key"]!!.jsonPrimitive.content)
-        assertNull("a Google key is never sent as a bearer token", gh["Authorization"])
+        assertEquals("Bearer AQ.Ab8RN6FAKEFAKEFAKE", gh["Authorization"]!!.jsonPrimitive.content)
+        assertNull("that address refuses a key in Google's own header", gh["x-goog-api-key"])
+        // when the phone makes the call for the sandbox, it finds the provider at that address, and the one that has a key
+        val g = Provider("g", "Gemini", "https://generativelanguage.googleapis.com/v1beta", "AIzaFAKE", wire = "gemini")
+        assertEquals("g", Llm.providerAt(listOf(g.copy(id = "empty", apiKey = ""), g), gem["url"]!!.jsonPrimitive.content)!!.id)
+        assertNull(Llm.providerAt(listOf(g), "https://integrate.api.nvidia.com/v1/chat/completions"))
         val ant = spec(Provider("a", "Anthropic", "https://api.anthropic.com", "sk-ant-FAKE", wire = "anthropic"), "claude-x")!!
         assertEquals("https://api.anthropic.com/v1/chat/completions", ant["url"]!!.jsonPrimitive.content)
         assertEquals("Bearer sk-ant-FAKE", ant["headers"]!!.jsonObject["Authorization"]!!.jsonPrimitive.content)

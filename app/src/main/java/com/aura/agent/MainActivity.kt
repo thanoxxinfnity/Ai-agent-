@@ -11,14 +11,18 @@ import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import com.aura.agent.ui.AuraTheme
 import com.aura.agent.ui.MainScreen
+import com.aura.agent.ui.tapEndsSelection
 
 class MainActivity : ComponentActivity() {
     private val vm: MainVM by viewModels()
@@ -51,7 +55,7 @@ class MainActivity : ComponentActivity() {
             val sketch = com.aura.agent.ui.drawnLook(vm)
             com.aura.agent.ui.WithAppLanguage(vm) {
                 AuraTheme(dark, wallpaper = scene.mode != "default", fire = scene.mode == "destroyed", sketch = sketch) {
-                    androidx.compose.runtime.CompositionLocalProvider(com.aura.agent.ui.LocalScene provides scene, com.aura.agent.ui.LocalAnswerFont provides com.aura.agent.ui.answerFont(scene.mode)) { MainScreen(vm) }
+                    androidx.compose.runtime.CompositionLocalProvider(com.aura.agent.ui.LocalScene provides scene, com.aura.agent.ui.LocalAnswerFont provides com.aura.agent.ui.answerFont(scene.mode)) { Box(Modifier.fillMaxSize().tapEndsSelection()) { MainScreen(vm) } }
                 }
             }
         }

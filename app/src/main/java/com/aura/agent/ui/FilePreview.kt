@@ -20,7 +20,6 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -88,7 +87,7 @@ fun FilePreviewDialog(
     }) else null
     val fail: (String) -> Unit = { failed = it }
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxSize().background(A.bg).statusBarsPadding().navigationBarsPadding().testTag("file-preview-dialog")) {
+        Column(Modifier.fillMaxSize().tapEndsSelection().background(A.bg).statusBarsPadding().navigationBarsPadding().testTag("file-preview-dialog")) {
             Row(Modifier.fillMaxWidth().padding(start = 18.dp, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(att.name, color = A.text, fontFamily = HeadFont, fontSize = 18.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)

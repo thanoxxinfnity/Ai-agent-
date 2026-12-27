@@ -505,7 +505,7 @@ object Llm {
 
     /** the user's provider whose chat address is [url] (as [windowSpec] gave it to the sandbox), or null */
     fun providerAt(providers: List<Provider>, url: String): Provider? =
-        providers.firstOrNull { WireBodies.detect(it) == WireBodies.CHAT && it.baseUrl.trimEnd('/') + "/chat/completions" == url.trimEnd('/') }
+        providers.filter { windowUrl(it)?.trimEnd('/') == url.trimEnd('/') }.let { at -> at.firstOrNull { it.apiKey.isNotBlank() } ?: at.firstOrNull() }
 
     private val relayClient by lazy { Http.client.newBuilder().readTimeout(10, TimeUnit.MINUTES).build() }
 
@@ -522,19 +522,25 @@ object Llm {
         try { call.execute().use { r -> r.code to r.body?.string().orEmpty() } } finally { h?.dispose() }
     }
 
-    fun windowSpec(p: Provider, model: String): JsonObject? {
+    /** where the sandbox sends its model calls for [p]: it speaks chat/completions, which Gemini and Anthropic answer too at their own addresses */
+    private fun windowUrl(p: Provider): String? {
         val base = p.baseUrl.trim().trimEnd('/')
         val origin = runCatching { java.net.URI(base).let { "${it.scheme}://${it.authority}" } }.getOrNull() ?: return null
-        // the sandbox speaks chat/completions; Gemini and Anthropic answer that too at their own addresses, so every model can run there
-        val (url, fmt) = when (WireBodies.detect(p)) {
-            WireBodies.CHAT, WireBodies.RESPONSES -> "$base/chat/completions" to WireBodies.CHAT
-            WireBodies.GEMINI -> if ("generativelanguage.googleapis.com" in origin) "$origin/v1beta/openai/chat/completions" to WireBodies.GEMINI else return null
-            WireBodies.ANTHROPIC -> if ("api.anthropic.com" in origin) "$origin/v1/chat/completions" to WireBodies.CHAT else return null
-            else -> return null
+        return when (WireBodies.detect(p)) {
+            WireBodies.CHAT, WireBodies.RESPONSES -> "$base/chat/completions"
+            WireBodies.GEMINI -> "$origin/v1beta/openai/chat/completions".takeIf { "generativelanguage.googleapis.com" in origin }
+            WireBodies.ANTHROPIC -> "$origin/v1/chat/completions".takeIf { "api.anthropic.com" in origin }
+            else -> null
         }
-        val h = Request.Builder().url(url).auth(p, fmt).build().headers
+    }
+
+    fun windowSpec(p: Provider, model: String): JsonObject? {
+        val url = windowUrl(p) ?: return null
+        // these addresses all read the key as a bearer token, whatever header the provider's own format uses: Google answers
+        // "Missing or invalid Authorization header" there to a key sent as x-goog-api-key
+        val h = Request.Builder().url(url).auth(p, WireBodies.CHAT).build().headers
         return buildJsonObject {
-            put("url", url); put("model", if (fmt == WireBodies.GEMINI) model.removePrefix("models/") else model)
+            put("url", url); put("model", if (WireBodies.detect(p) == WireBodies.GEMINI) model.removePrefix("models/") else model)
             putJsonArray("fallbacks") { fallbackModels(p, model).forEach { add(it) } }
             putJsonObject("headers") { for ((n, v) in h) put(n, v) }
         }
@@ -556,6 +562,7 @@ object Llm {
                 "HTTP $code: $at does not accept chat requests. The Base URL of this provider is probably wrong: a website or a gateway address does not work here (the Cloud Agent Gateway goes under Settings > Cloud services). For Google AI use https://generativelanguage.googleapis.com/v1beta, for services with the standard chat API the address that ends in /v1."
             "client_not_allowed" in b || (code == 403 && "permission_error" in b) ->
                 "This provider blocks chat apps like Aura (it only allows its own approved coding clients). The key is fine, but the provider refuses this app. Use a provider that allows API access, such as Google AI or NVIDIA."
+            "missing or invalid authorization header" in b -> "No API key reached the provider${at?.let { " ($it)" }.orEmpty()}. Add the key in Settings > provider."
             code == 401 -> "The provider rejected the API key (401). Check the key in Settings > provider."
             code == 429 -> "The provider is rate limiting requests (429). Wait a moment and try again."
             code in 500..599 -> "The provider had a problem (HTTP $code). Try again shortly."

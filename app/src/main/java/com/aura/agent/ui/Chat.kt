@@ -16,7 +16,6 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.*
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.draw.drawBehind
@@ -920,7 +919,7 @@ private fun sentLabel(at: Long): String {
 @Composable
 private fun SelectTextDialog(text: String, onDismiss: () -> Unit) {
     androidx.compose.ui.window.Dialog(onDismiss, androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
-        Column(Modifier.fillMaxWidth(0.94f).heightIn(max = 620.dp).glass(RoundedCornerShape(24.dp)).padding(20.dp).testTag("select-dialog")) {
+        Column(Modifier.fillMaxWidth(0.94f).heightIn(max = 620.dp).tapEndsSelection().glass(RoundedCornerShape(24.dp)).padding(20.dp).testTag("select-dialog")) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Select text", color = A.text, fontSize = 17.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f))
                 IconBtn(R.drawable.ic_close, onDismiss, tint = A.dim, size = 36.dp, modifier = Modifier.testTag("select-close"))
