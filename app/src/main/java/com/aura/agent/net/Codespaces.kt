@@ -122,6 +122,18 @@ class CloudClient(
         }.getOrNull()
     }
 
+    /** "13.0 of 15.0 GB used" on the sandbox (its own limit, where it has one), or null when it does not say. */
+    suspend fun serverDisk(): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            client(15).newCall(req("/health").get().build()).execute().use { r ->
+                val d = (AppJsonLenient.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject)?.get("disk") as? JsonObject
+                fun gb(k: String) = d?.get(k)?.jsonPrimitive?.intOrNull?.let { String.format(java.util.Locale.US, "%.1f", it / 1024.0) }
+                val used = gb("used"); val limit = gb("limit")
+                if (used == null || limit == null) null else "$used of $limit GB used"
+            }
+        }.getOrNull()
+    }
+
     /** The variable names set on the sandbox itself (its shell files and its own keys); null when the server is too old to say. */
     suspend fun envNames(): List<String>? = withContext(Dispatchers.IO) {
         client(15).newCall(req("/env/names").get().build()).execute().use { r ->

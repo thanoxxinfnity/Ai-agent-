@@ -275,10 +275,11 @@ class StudioHub(private val app: App) {
         /** every studio command starts in ~/aura-studio/projects with the studio's own Blender and Godot first on the PATH */
         const val PRE = "S=\$HOME/aura-studio; export PATH=\"\$S/bin:\$PATH\"; mkdir -p \"\$S/projects\" \"\$S/work\" \"\$S/out\"; chmod +x \"\$S\"/bin/aura-* 2>/dev/null; cd \"\$S/projects\"; "
 
+        // a machine with a disk limit of its own (SERVER_DISK) says nothing here: df would show the host's whole disk
         const val STATUS_CMD = "S=\$HOME/aura-studio; export PATH=\"\$S/bin:\$PATH\"; " +
             "b=\$(blender -b --factory-startup -noaudio --python-expr \"import bpy; print('AURA_BLENDER', bpy.app.version_string)\" 2>/dev/null | grep -m1 AURA_BLENDER | cut -d' ' -f2- | tr ' ' '_'); " +
             "g=\$(godot --headless --version 2>/dev/null | grep -m1 -E '^[0-9]+\\.[0-9]+'); " +
-            "echo \"STUDIO_STATUS blender=\${b:-none} godot=\${g:-none} apk=\$([ -f \"\$S/.android-ready\" ] && echo yes || echo no) ram_mb=\$(free -m 2>/dev/null | awk '/Mem/{print \$2}') disk_free=\$(df -h \"\$HOME\" 2>/dev/null | tail -1 | awk '{print \$4}')\""
+            "echo \"STUDIO_STATUS blender=\${b:-none} godot=\${g:-none} apk=\$([ -f \"\$S/.android-ready\" ] && echo yes || echo no) ram_mb=\$(free -m 2>/dev/null | awk '/Mem/{print \$2}') disk_free=\$(grep -qs SERVER_DISK= /proc/1/environ || df -h \"\$HOME\" 2>/dev/null | tail -1 | awk '{print \$4}')\""
 
         private const val DAY = 24 * 3600_000L
 

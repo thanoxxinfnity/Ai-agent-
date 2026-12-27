@@ -173,10 +173,11 @@ private fun SandboxForm(vm: MainVM, start: SandboxConn, onDone: () -> Unit) {
                     val why = runCatching { c.healthProblem() }.getOrElse { it.message ?: "it did not answer" }
                     val v = if (why == null) runCatching { c.serverVersion() }.getOrNull() else null
                     val busy = if (why == null) runCatching { c.serverBusy() }.getOrNull() else null
+                    val disk = if (why == null) runCatching { c.serverDisk() }.getOrNull() else null
                     testing = false
                     bad = why != null
                     val term = com.aura.agent.net.TermBridges.kindOf(com.aura.agent.net.SandboxAddress.parse(conn.url).base)
-                    note = why?.let { "It did not answer: $it." } ?: ("It works" + (term?.let { " (a ${it.label} web terminal: Aura runs its own server inside it)" } ?: "") + (v?.let { ": Aura server v$it" } ?: "") + (if (busy != null && busy > 0) ", busy with $busy task(s) now." else ", free now."))
+                    note = why?.let { "It did not answer: $it." } ?: ("It works" + (term?.let { " (a ${it.label} web terminal: Aura runs its own server inside it)" } ?: "") + (v?.let { ": Aura server v$it" } ?: "") + (if (busy != null && busy > 0) ", busy with $busy task(s) now." else ", free now.") + (disk?.let { " Disk: $it." } ?: ""))
                 }
             }, primary = false, modifier = Modifier.testTag("sandbox-new-test"))
             PillButton("Save", {

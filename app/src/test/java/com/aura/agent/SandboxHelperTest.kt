@@ -158,3 +158,25 @@ class SandboxHelperTest {
         }
     }
 }
+
+/** A real exec_server on a machine with a small disk (disk_guard_check.py): it never lets a command run the machine over its limit. */
+class DiskGuardTest {
+    @Test fun a_command_that_would_fill_the_disk_is_stopped_and_the_users_files_stay() {
+        org.junit.Assume.assumeTrue(java.io.File("/proc/self/io").canRead() && runCatching { ProcessBuilder("python3", "--version").start().waitFor(20, java.util.concurrent.TimeUnit.SECONDS) }.getOrDefault(false))
+        val dir = java.nio.file.Files.createTempDirectory("diskguard").toFile()
+        val o = try {
+            java.io.File("src/main/assets/cloud/exec_server.py").copyTo(java.io.File(dir, "exec_server.py"))
+            val script = java.io.File(javaClass.classLoader!!.getResource("disk_guard_check.py")!!.toURI())
+            val p = ProcessBuilder("python3", script.absolutePath, dir.absolutePath).directory(dir).start()
+            val out = p.inputStream.bufferedReader().readText(); val err = p.errorStream.bufferedReader().readText()
+            assertTrue(p.waitFor(90, java.util.concurrent.TimeUnit.SECONDS)); assertEquals(err, 0, p.exitValue())
+            kotlinx.serialization.json.Json.parseToJsonElement(out.trim().lines().last()) as kotlinx.serialization.json.JsonObject
+        } finally { dir.deleteRecursively() }
+        fun s(k: String) = (o[k] as kotlinx.serialization.json.JsonPrimitive).content
+        assertEquals("fine", s("small"))
+        assertTrue(o.toString(), "disk is almost full" in s("said") && "finished" !in s("said") && s("exit") != "0")
+        assertTrue("the limit was never passed: $o", s("used_after").toInt() < 400)
+        assertEquals("a cache is downloaded again by itself", "false", s("cache")); assertEquals("the user's file is not touched", "true", s("mine")); assertEquals("true", s("alive"))
+        assertTrue(o.toString(), "df shows" in s("start") && "0.4 GB" in s("start") && "holiday.zip" in s("start") && "asking them first" in s("after"))
+    }
+}

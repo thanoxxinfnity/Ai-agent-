@@ -31,7 +31,12 @@ if command -v flock >/dev/null 2>&1; then flock -w 5 9 || { say "Another setup i
 
 # $1 is a newer version than $2
 newer() { [ -n "$1" ] && [ "$1" != "$2" ] && [ "$(printf '%s\n%s\n' "$1" "$2" | sort -V | tail -1)" = "$1" ]; }
-free_mb() { df -Pm "$S" 2>/dev/null | awk 'NR==2{print $4}'; }
+# a rented machine may have a limit of its own (SERVER_DISK, in MB) that df does not show; passing it switches the machine off
+free_mb() {
+  local f l="${AURA_DISK_MB:-${SERVER_DISK:-$(tr '\0' '\n' 2>/dev/null </proc/1/environ | sed -n 's/^SERVER_DISK=//p' | head -1)}}" u; f="$(df -Pm "$S" 2>/dev/null | awk 'NR==2{print $4}')"
+  case "$l" in ''|*[!0-9]*) ;; *) u="$(du -xsm "${AURA_DISK_ROOT:-/}" 2>/dev/null | tail -1 | cut -f1)"; [ -n "$u" ] && [ $((l - u)) -lt "${f:-999999999}" ] && f=$((l - u)) ;; esac
+  echo "$f"
+}
 # the file $1 is the one named $2 in the checksum list at $3 (made with the tool $4). Without a list a first install goes on, an update does not
 sum_ok() {
   local want; want="$(fetch -m 30 "$3" 2>/dev/null | awk -v f="$2" '{n=$2; sub(/^\*/,"",n); if (n==f) {print $1; exit}}')"
@@ -238,12 +243,13 @@ install_android() {
   local tdir="$HOME/.local/share/godot/export_templates/$ver.stable"
   if [ ! -f "$tdir/android_debug.apk" ]; then
     say "APK kit: downloading Godot's export templates for $tag (about 1 GB)..."
+    [ "$(free_mb)" -ge 2000 ] 2>/dev/null || { say "FAILED: the export templates need 2 GB of free disk; there is not enough."; return 1; }
     fetch -o "$S/dl/templates.tpz" "$GODOT_SITE/download/$tag/Godot_v${tag}_export_templates.tpz" || { say "FAILED: the export templates could not be downloaded."; return 1; }
-    rm -rf "$S/dl/tpl"; mkdir -p "$S/dl/tpl" && unzip -q -o "$S/dl/templates.tpz" -d "$S/dl/tpl" || { say "FAILED: the export templates could not be unpacked."; return 1; }
+    rm -rf "$S/dl/tpl"; mkdir -p "$S/dl/tpl" && unzip -q -o "$S/dl/templates.tpz" 'templates/android_*' templates/version.txt -d "$S/dl/tpl" || { say "FAILED: the export templates could not be unpacked."; return 1; }
     [ -f "$S/dl/tpl/templates/version.txt" ] && tdir="$HOME/.local/share/godot/export_templates/$(tr -d '[:space:]' <"$S/dl/tpl/templates/version.txt")"
-    mkdir -p "$tdir" && cp -f "$S/dl/tpl/templates/"* "$tdir/"
+    mkdir -p "$tdir" && mv -f "$S/dl/tpl/templates/"* "$tdir/"
     rm -rf "$S/dl/tpl" "$S/dl/templates.tpz"
-    # only Android is kept: the other platforms' templates are large and not needed for an APK
+    # only Android's are unpacked and kept: the other platforms' templates are large and not needed for an APK
     find "$tdir" -maxdepth 1 -type f ! -name 'android_*' ! -name 'version.txt' -delete
   fi
   # Godot finds the SDK, Java and the key through its editor settings
@@ -291,7 +297,7 @@ apk_probe() {
 }
 
 report() {
-  echo "STUDIO_STATUS blender=$(blender_version | tr ' ' '_' | sed 's/^$/none/') godot=$(godot_version | sed 's/^$/none/') apk=$([ -f "$S/.android-ready" ] && echo yes || echo no) ram_mb=$(free -m 2>/dev/null | awk '/Mem/{print $2}') disk_free=$(df -h "$HOME" 2>/dev/null | tail -1 | awk '{print $4}')"
+  echo "STUDIO_STATUS blender=$(blender_version | tr ' ' '_' | sed 's/^$/none/') godot=$(godot_version | sed 's/^$/none/') apk=$([ -f "$S/.android-ready" ] && echo yes || echo no) ram_mb=$(free -m 2>/dev/null | awk '/Mem/{print $2}') disk_free=$(free_mb | awk '{printf "%dG", $1/1024}')"
 }
 
 rc=0

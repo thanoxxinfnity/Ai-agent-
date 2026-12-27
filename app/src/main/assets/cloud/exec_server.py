@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "44"
+VERSION = "45"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -25,12 +25,229 @@ MAX_OUT = 20000
 MAX_JOB_BUF = 5_000_000
 JOB_TTL_SEC = 3600
 
+# The disk. A rented machine often has a limit of its own that df does not show (df shows the whole host's disk), and the host stops
+# the machine when the limit is passed. So the real use is measured, Aura's leftovers are cleaned when space runs low, and a command
+# that is about to fill the disk is stopped: one failed command instead of a machine that is switched off.
+DISK_ROOT = os.environ.get("AURA_DISK_ROOT", "/")
+DISK = {"used": None, "at": 0, "written": 0, "cleaned": 0, "freed": 0}   # used: MB; written: what programs had written by then
+DISK_LOCK = threading.Lock()
+DISK_LOW, DISK_STOP = int(os.environ.get("AURA_DISK_LOW", "1500")), int(os.environ.get("AURA_DISK_STOP", "300"))
+DISK_FULL_NOTE = ("\n[stopped: this machine's disk is almost full, and the host switches the whole machine off when the limit is passed. "
+                  "Free some space first, then run it again so that it needs less.]\n")
+
+
+_DISK_LIMIT = []
+
+
+def _disk_limit():
+    """The machine's own limit in MB, when it has one that df does not show."""
+    if not _DISK_LIMIT:
+        env = [os.environ.get("AURA_DISK_MB", ""), os.environ.get("SERVER_DISK", "")]
+        try:
+            # a login shell often starts with a clean environment; the machine's first process still has what the host gave it
+            with open(os.environ.get("AURA_DISK_ENV", "/proc/1/environ"), "rb") as f:
+                env += [x[12:].decode("utf-8", "replace") for x in f.read().split(b"\0") if x.startswith(b"SERVER_DISK=")]
+        except OSError:
+            pass
+        _DISK_LIMIT.append(next((int(v) for v in env if v.isdigit() and int(v) >= 100), None))
+    return _DISK_LIMIT[0]
+
+
+def _disk_written():
+    """MB written by the programs running here, those they started included (a finished one counts at its parent)."""
+    n = 0
+    for p in os.listdir("/proc") if os.path.isdir("/proc") else []:
+        if p.isdigit():
+            try:
+                with open("/proc/%s/io" % p) as f:
+                    n += int(re.search(r"^write_bytes: (\d+)", f.read(), re.M).group(1))
+            except Exception:
+                pass
+    return n // 1048576
+
+
+def _disk_measure():
+    if _disk_limit() is None:
+        return
+    with DISK_LOCK:
+        w = _disk_written()
+        cmd = ["du", "-xsm", DISK_ROOT]
+        if shutil.which("ionice"):
+            cmd = ["ionice", "-c3"] + cmd
+        try:
+            # du's exit code is not 0 when a file vanished meanwhile; its sum is still right
+            out = subprocess.run(["nice", "-n", "15"] + cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=240).stdout
+            DISK.update(used=int(out.split()[0]), at=time.time(), written=w)
+        except Exception:
+            DISK["at"] = time.time()
+
+
+def _disk_state():
+    """{"used", "limit", "free"} in MB, or None while it is not known yet."""
+    limit = _disk_limit()
+    try:
+        d = shutil.disk_usage(HOME)
+    except OSError:
+        return None
+    if limit is None:
+        return {"used": (d.total - d.free) // 1048576, "limit": d.total // 1048576, "free": d.free // 1048576}
+    if DISK["used"] is None:
+        return None
+    return {"used": DISK["used"], "limit": limit, "free": max(0, min(limit - DISK["used"], d.free // 1048576))}
+
+
+def _disk_clean():
+    """Removes only what is downloaded again by itself: package caches and the studio's old downloads. Never the user's files."""
+    busy = ""
+    for p in os.listdir("/proc") if os.path.isdir("/proc") else []:
+        if p.isdigit():
+            try:
+                with open("/proc/%s/cmdline" % p, "rb") as f:
+                    busy += " ".join(os.path.basename(x) for x in f.read().decode("utf-8", "replace").split("\0")[:3]) + "\n"
+            except OSError:
+                pass
+    def runs(rx):
+        return re.search(r"(^|[ /])(%s)( |$)" % rx, busy, re.M)
+    if not runs("npm|npx|npm-cli.js|npx-cli.js|pnpm|yarn"):
+        shutil.rmtree(os.path.join(HOME, ".npm", "_cacache"), ignore_errors=True)
+    if not runs("pip|pip3|uv"):
+        shutil.rmtree(os.path.join(HOME, ".cache", "pip"), ignore_errors=True)
+    old = [("/var/cache/apt/archives", ".deb")] if DISK_ROOT == "/" and not runs("apt|apt-get|dpkg") else []
+    if not runs("studio_setup.sh"):
+        old.append((os.path.join(HOME, "aura-studio", "dl"), ""))
+    for d, end in old:
+        try:
+            for n in os.listdir(d):
+                p = os.path.join(d, n)
+                if n.endswith(end) and time.time() - os.path.getmtime(p) > 3600:
+                    if os.path.isdir(p) and not os.path.islink(p):
+                        shutil.rmtree(p, ignore_errors=True)
+                    else:
+                        os.remove(p)
+        except OSError:
+            pass
+    DISK["cleaned"] = time.time()
+
+
+def _disk_commands():
+    """The commands that may be filling the disk: the running ones of the tasks, and jobs started in the last half hour."""
+    now = time.time()
+    with AGENTS_LOCK:
+        out = [(t["cmd_proc"], t) for t in AGENTS.values() if t.get("cmd_proc")]
+    with BG_LOCK:
+        out += [(j["proc"], j) for j in BG.values() if not j["done"] and now - j["started"] < 1800]
+    with JOBS_LOCK:
+        out += [(j["proc"], j) for j in JOBS.values() if j.get("proc") and not j["done"] and now - j.get("started", 0) < 1800]
+        out += [(r["proc"], r) for r in STREAMS if now - r["started"] < 1800]
+    return out
+
+
+def _disk_signal(procs, sig):
+    for p, _ in procs:
+        try:
+            os.killpg(p.pid, sig)
+        except OSError:
+            pass
+
+
+def _disk_look(active):
+    """One look: measures when it is time, or at once when a lot was written; then cleans, and stops what would fill the disk."""
+    limit = _disk_limit()
+    if limit is None:
+        return
+    grown = max(0, _disk_written() - DISK["written"])
+    left = limit - (DISK["used"] or 0)
+    gap = (60 if left < 2 * DISK_LOW else 300) if active else 1800
+    near = DISK["used"] is not None and grown > 50 and left - grown < 2 * DISK_STOP
+    if near:
+        # what runs waits while the disk is measured, so that it cannot run over the limit meanwhile
+        held = _disk_commands()
+        _disk_signal(held, signal.SIGSTOP)
+        try:
+            _disk_measure()
+            if limit - DISK["used"] < DISK_LOW:
+                _disk_clean()
+                _disk_measure()
+            if limit - DISK["used"] < DISK_STOP:
+                for p, owner in held:
+                    owner["disk_stop"] = True
+                    _kill(p)
+        finally:
+            _disk_signal(held, signal.SIGCONT)
+        return
+    if DISK["used"] is None or grown > 400 or time.time() - DISK["at"] > gap:
+        _disk_measure()
+        if DISK["used"] is not None and limit - DISK["used"] < DISK_LOW and time.time() - DISK["cleaned"] > 1800:
+            before = DISK["used"]
+            _disk_clean()
+            _disk_measure()
+            DISK["freed"] = max(0, before - DISK["used"])
+
+
+def _disk_watch():
+    while True:
+        try:
+            _disk_look(bool(_disk_commands()) or any(not t["done"] for t in list(AGENTS.values())))
+        except Exception:
+            pass
+        time.sleep(float(os.environ.get("AURA_DISK_EVERY", "4")))
+
+
+def _gb(mb):
+    return "%.1f GB" % (mb / 1024.0)
+
+
+def _disk_big():
+    """Large archives lying around, the usual leftovers of installs."""
+    found = []
+    for root in dict.fromkeys([HOME, "/tmp", "/opt"] if DISK_ROOT == "/" else [HOME]):
+        for d, dirs, files in os.walk(root):
+            if d[len(root):].count("/") >= 4:
+                dirs[:] = []
+            dirs[:] = [x for x in dirs if x not in ("node_modules", ".git")]
+            for n in files:
+                if re.search(r"\.(zip|tpz|tgz|7z|deb|iso|tar(\.\w+)?)$", n):
+                    try:
+                        found.append((os.path.getsize(os.path.join(d, n)) // 1048576, os.path.join(d, n)))
+                    except OSError:
+                        pass
+    return sorted((x for x in found if x[0] >= 50), reverse=True)[:5]
+
+
+def _disk_note(start=False):
+    """What the AI is told: the limit when a task starts, and a warning after a command while space is low."""
+    st = _disk_state()
+    if not st:
+        return ""
+    low = st["free"] < DISK_LOW
+    if not start and not low:
+        return ""
+    text = "%s free of %s" % (_gb(st["free"]), _gb(st["limit"]))
+    if start:
+        text = "\n\nDISK: " + text + "."
+        if _disk_limit() is not None:
+            text += (" This is the machine's own limit: df shows the host's whole disk, so do not go by df. When the limit is passed the "
+                     "host switches this machine off, with everything on it.")
+        text += (" Before a large download, check that it fits. From a large archive unpack only the files you need, and delete your own "
+                 "archives and temporary folders as soon as you are done with them.")
+    else:
+        text = "\n[DISK LOW: " + text + ". Delete what you made yourself and no longer need before you write more"
+    if low:
+        big = _disk_big()
+        if big:
+            text = text.rstrip(".") + ". Large archives here: " + ", ".join("%s (%d MB)" % (p, n) for n, p in big)
+        text = text.rstrip(".") + ". Never delete the user's files, or anything you did not make, without asking them first"
+        text += "." if start else ".]"
+    return text
+
+
 # Background jobs (started by /exec_start): each runs in its own thread, detached from whichever HTTP
 # connection started it, so a long command keeps running on this machine even if the phone's own network
 # drops or the request is never read back. /exec_poll fetches whatever output has landed since, and
 # still works once the phone reconnects, however long that takes - the job does not care if anyone is listening.
 JOBS = {}
 JOBS_LOCK = threading.Lock()
+STREAMS = []   # the commands of /exec_stream that run now
 
 
 def _gc_jobs_locked():
@@ -46,11 +263,11 @@ def _run_job(job_id, data):
     code = 1
     try:
         proc = subprocess.Popen(data["cmd"], shell=True, executable="/bin/bash", cwd=data.get("cwd") or os.getcwd(),
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=child_env(data))
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=child_env(data), start_new_session=True)
         with JOBS_LOCK:
             job["proc"] = proc
         killed = []
-        timer = threading.Timer(int(data.get("timeout") or 300), lambda: (killed.append(1), proc.kill()))
+        timer = threading.Timer(int(data.get("timeout") or 300), lambda: (killed.append(1), _kill(proc)))
         timer.start()
         try:
             while True:
@@ -67,6 +284,9 @@ def _run_job(job_id, data):
             with JOBS_LOCK:
                 job["buf"].extend(b"\n[timed out]\n")
             code = 124
+        elif job.get("disk_stop"):
+            with JOBS_LOCK:
+                job["buf"].extend(DISK_FULL_NOTE.encode())
     except Exception as e:
         with JOBS_LOCK:
             job["buf"].extend(("\n[server error: %s]\n" % e).encode())
@@ -80,7 +300,7 @@ def _start_job(data):
     job_id = "%d-%d" % (int(time.time() * 1000), threading.get_ident())
     with JOBS_LOCK:
         _gc_jobs_locked()
-        JOBS[job_id] = {"buf": bytearray(), "done": False, "exit": None, "proc": None, "finished_at": None}
+        JOBS[job_id] = {"buf": bytearray(), "done": False, "exit": None, "proc": None, "finished_at": None, "started": time.time()}
     threading.Thread(target=_run_job, args=(job_id, data), daemon=True).start()
     return job_id
 
@@ -3757,6 +3977,8 @@ def _bg_reader(j):
     except Exception:
         code = p.poll()
     with BG_LOCK:
+        if j.get("disk_stop"):
+            j["buf"].extend(DISK_FULL_NOTE.encode())
         j["exit"] = -1 if code is None else code
         j["done"] = True
         j["ended"] = time.time()
@@ -6614,7 +6836,8 @@ def _agent_tool_raw(name, args_json, task):
             t = max(5, min(int(a.get("timeout_seconds") or 120), 900))
             p = subprocess.Popen(a["command"], shell=True, executable="/bin/bash", cwd=AGENT_WORK, stdout=subprocess.PIPE,
                                  stderr=subprocess.STDOUT, env=_agent_env(task), text=True, errors="replace", start_new_session=True)
-            task["proc"] = p
+            task["proc"] = task["cmd_proc"] = p
+            task["disk_stop"] = False
             try:
                 out, _ = p.communicate(timeout=t)
             except subprocess.TimeoutExpired:
@@ -6625,8 +6848,8 @@ def _agent_tool_raw(name, args_json, task):
                     out = ""
                 return tail(out or "") + "\n[timed out after %ds]" % t, True
             finally:
-                task["proc"] = None
-            return tail(out or "") + "\n[exit %d]" % p.returncode, p.returncode != 0
+                task["proc"] = task["cmd_proc"] = None
+            return tail(out or "") + (DISK_FULL_NOTE if task.get("disk_stop") else "") + "\n[exit %d]" % p.returncode + _disk_note(), p.returncode != 0
         if name == "read_file":
             with open(os.path.abspath(os.path.expanduser(a["path"])), "r", errors="replace") as f:
                 return tail(f.read()), False
@@ -6926,7 +7149,7 @@ def _agent_run(tid):
     finished = False
     try:
         task["tools"] = _task_tools(task)
-        system += _mcp_note(task)
+        system += _mcp_note(task) + _disk_note(start=True)
         limit = FORGE_MAX_STEPS if task.get("forge") else AGENT_MAX_STEPS
         while True:
             finished = False
@@ -7334,7 +7557,7 @@ class H(BaseHTTPRequestHandler):
             if u.path == "/health":
                 with AGENTS_LOCK:
                     busy = sum(1 for t in AGENTS.values() if not t["done"])
-                return self._send(200, {"ok": True, "version": VERSION, "busy": busy, "machine": MACHINE})
+                return self._send(200, {"ok": True, "version": VERSION, "busy": busy, "machine": MACHINE, "disk": _disk_state()})
             if u.path == "/api/health" or u.path.startswith("/api/tasks"):
                 code, out = _gateway_proxy("GET", u.path, None)
                 return self._send(code, out)
@@ -7458,9 +7681,12 @@ class H(BaseHTTPRequestHandler):
         self.end_headers()
         timeout = int(data.get("timeout") or 300)
         proc = subprocess.Popen(data["cmd"], shell=True, executable="/bin/bash", cwd=data.get("cwd") or os.getcwd(),
-                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=child_env(data))
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=child_env(data), start_new_session=True)
+        run = {"proc": proc, "started": time.time()}
+        with JOBS_LOCK:
+            STREAMS.append(run)
         killed = []
-        timer = threading.Timer(timeout, lambda: (killed.append(1), proc.kill()))
+        timer = threading.Timer(timeout, lambda: (killed.append(1), _kill(proc)))
         timer.start()
         try:
             while True:
@@ -7471,9 +7697,13 @@ class H(BaseHTTPRequestHandler):
             code = proc.wait()
         finally:
             timer.cancel()
+            with JOBS_LOCK:
+                STREAMS.remove(run)
         if killed:
             self._chunk({"o": "\n[timed out]\n"})
             code = 124
+        elif run.get("disk_stop"):
+            self._chunk({"o": DISK_FULL_NOTE})
         self._chunk({"exit": code})
         self.wfile.write(b"0\r\n\r\n")
         self.wfile.flush()
@@ -7597,5 +7827,6 @@ class H(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
+    threading.Thread(target=_disk_watch, daemon=True).start()
     # AURA_HOST=127.0.0.1 when the phone reaches this server through a web terminal on the same machine (aura_relay.py)
     ThreadingHTTPServer((os.environ.get("AURA_HOST", "0.0.0.0"), PORT), H).serve_forever()
