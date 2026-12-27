@@ -15,6 +15,25 @@ The studio runs Blender headless: `studio_blender` runs one Python script with `
 - Print what you made: object names, the triangle count and the file size. The user and you can then check it.
 - Before you claim a model is good, render a preview picture (section 7) and look at it, or send it to the user.
 
+### Deeper skills for one craft
+
+This page comes first. For more depth load one of these library skills with use_skill, two at most, and turn its advice into one headless `bpy` script; steps with a brush, a mouse or an MCP server do not work here.
+
+| Work | Skill |
+|---|---|
+| Car, plane, ship, mech | `blender-vehicle-artist`, `blender-hardsurface-modeling` |
+| Person, animal, monster | `blender-character-artist`, `blender-creature-artist`; bones: `blender-character-rigging` |
+| Street, landscape, building, plants | `blender-environment-artist`, `blender-environment-kits`, `blender-archviz`, `blender-vegetation-artist` |
+| Prop, furniture | `blender-prop-artist` |
+| Copy a reference picture, logo or mascot | `reference-to-3d`, `mascot-logo-reconstruction` |
+| Realistic, low-poly or cartoon look | `blender-realistic-style`, `blender-lowpoly-style`, `blender-stylized-style`, `blender-stylized-npr` |
+| Materials, UVs, baking | `blender-pbr-materials`, `blender-retopology-uv`, `blender-texture-baking` |
+| Light, camera, render | `blender-lighting-lookdev`, `blender-camera-framing`, `blender-rendering` |
+| Movement, cloth, smoke, weather | `blender-animation`, `blender-simulation`, `blender-weather-fx` |
+| Many of one thing, by rule | `blender-geometry-nodes`, `blender-procedural-modeling` |
+| Ready for a game | `blender-game-optimization`, `blender-lod-pipeline`, `blender-collision-proxy`, `blender-export-pipelines` |
+| Something looks broken | `blender-asset-qa` |
+
 ## 2. A complete tested script
 
 This script makes a low-poly tree with a glowing lantern. It covers the common steps: materials, a shaped mesh, a "sculpted" look, a custom mesh, applying modifiers, joining, the origin, two animations, the triangle count, the .glb export and a preview picture. Start from it and change what the model needs.

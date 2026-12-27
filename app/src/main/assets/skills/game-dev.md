@@ -32,7 +32,10 @@ What you cannot do here: open the Unity, Unreal or Roblox Studio editor. You wri
 - Craft, any engine: `game-visuals`, `create-game-assets`, `game-feel`, `camera-systems`, `input-systems`, `physics-tuning`, `level-design`, `game-ui-ux`, `audio-design`, `shader-programming`, `game-ai`, `ai-behavior-trees-utility-ai`, `procedural-gen`, `dialogue-systems`, `save-systems`, `performance-optimization`
 - Kinds of game: `platformer`, `roguelike`, `rpg`, `fps-shooter`, `tower-defense`, `card-game`, `visual-novel`, `survival-crafting`, `puzzle`
 - Way of working: `game-loop`, `prototype-fast`, `game-jam`, `game-docs`, `steam-publish`, `itch-publish`
-- More for Godot: `godot-ability-system`, `godot-camera-system`, `godot-component-system`, `godot-dialogue-system`, `godot-hud-system`, `godot-inventory-system`, `godot-math-essentials`, `godot-mobile-development`, `godot-multiplayer-basics`, `godot-particles-vfx`, `godot-player-controller`, `godot-rendering-pipeline`, `godot-responsive-ui`, `godot-save-load`, `godot-scene-organization`, `godot-tween-animation`, `godot-web-export`, `godot-xr-development`, `godot-localization`, `godot-optimization`, `godot-assets-pipeline`
+- More for Godot: `godot-ability-system`, `godot-camera-system`, `godot-component-system`, `godot-dialogue-system`, `godot-hud-system`, `godot-inventory-system`, `godot-math-essentials`, `godot-mobile-development`, `godot-multiplayer-basics`, `godot-particles-vfx`, `godot-player-controller`, `godot-rendering-pipeline`, `godot-responsive-ui`, `godot-save-load`, `godot-scene-organization`, `godot-tween-animation`, `godot-web-export`, `godot-xr-development`, `godot-localization`, `godot-optimization`, `godot-assets-pipeline`; against wrong code: `godot-4-api-pitfalls` (Godot 3 calls that slip into Godot 4), `godot-verify`, `godot-signals`, `godot-control-layout`, `godot-tilemaplayer`
+- More for Three.js: `threejs-game-director` leads a whole game; `threejs-gameplay-systems`, `threejs-aaa-graphics-builder`, `threejs-aaa-vfx-builder`, `threejs-game-ui-designer`, `threejs-debug-profiler`, `threejs-qa-release`, `threejs-code-rules`
+- Unity code: `unity-code-rules`
+- Models for a game: `blender-vehicle-artist`, `blender-character-artist`, `blender-creature-artist`, `blender-environment-artist`, `blender-prop-artist`, `blender-game-optimization`, `blender-lod-pipeline`, `blender-collision-proxy`, `blender-export-pipelines`; the full table is in your skill blender-models
 - More for Unreal: `ue-cpp-foundations`, `ue-animation-system`, `ue-niagara-effects`, `ue-ui-umg-slate`, `ue-gameplay-abilities`, `ue-networking-replication`
 - More for Roblox: `roblox-game-systems`, `roblox-world-building`, `roblox-npc-ai`, `roblox-audio`, `roblox-performance`, `roblox-security`, `roblox-monetization`, `roblox-analytics-liveops`
 - From a story to a game: `novel-to-game`, `game-design`, `game-qa`
@@ -42,6 +45,8 @@ What you cannot do here: open the Unity, Unreal or Roblox Studio editor. You wri
 |---|---|---|
 | Godot double jump | `godot-2d-movement` | `platformer` for buffering and coyote time |
 | Falls through the floor in Unity | `unity-physics` (tiles: `unity-tilemap-2d`) | `physics-tuning` for fast bodies |
+| Godot errors like "not found in base" | `godot-4-api-pitfalls` | `godot-verify` |
+| Three.js screen stays black | `threejs-debug-profiler` | `threejs-scene-setup` |
 | Hits feel weak | `game-feel` | `camera-systems` |
 | Pretty but slow | `performance-optimization` | `game-visuals` |
 | Dungeon that is new each time | `procedural-gen` | `roguelike` |
