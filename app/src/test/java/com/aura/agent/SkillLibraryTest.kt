@@ -35,7 +35,7 @@ class SkillLibraryTest {
         val games = all.filter { it.repo == "gamedev-skills/awesome-gamedev-agent-skills" }.map { it.name }
         assertEquals(82, games.size); assertEquals(emptyList<String>(), games.filter { "`$it`" !in guide("game-dev") })
         val craft = guide("blender-models").substringAfter("### Deeper skills").substringBefore("## 2."); assertEquals(emptyList<String>(), Regex("`([a-z0-9]+(?:-[a-z0-9]+)+)`").findAll(craft).map { it.groupValues[1] }.filter { it !in names }.toList())
-        for ((q, want) in listOf("blender car vehicle model" to "blender-vehicle-artist", "blender character rig bones" to "blender-character-rigging", "threejs game effects explosions" to "threejs-aaa-vfx-builder", "godot 3 api errors in godot 4" to "godot-4-api-pitfalls"))
+        for ((q, want) in listOf("blender car vehicle model" to "blender-vehicle-artist", "3d head from face video" to "face-3d", "make a 3d avatar of my face" to "face-3d", "blender character rig bones" to "blender-character-rigging", "threejs game effects explosions" to "threejs-aaa-vfx-builder", "godot 3 api errors in godot 4" to "godot-4-api-pitfalls"))
             assertTrue("$q -> ${SkillLibrary.find(all, q).map { it.name }}", SkillLibrary.find(all, q, 5).any { it.name == want })
         val section = guide("game-dev").substringAfter("## 3.").substringBefore("## 5."); assertEquals(emptyList<String>(), Regex("`([^`]+)`").findAll(section).map { it.groupValues[1] }.filter { it !in names }.toList())
         for (w in listOf("ui-ux-pro-max", "extract-design", "react-bits", "3d-world-building", "impeccable")) assertTrue(w, w in names && "`$w`" in guide("pro-website"))

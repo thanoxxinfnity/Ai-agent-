@@ -33,6 +33,18 @@ This page comes first. For more depth load one of these library skills with use_
 | Many of one thing, by rule | `blender-geometry-nodes`, `blender-procedural-modeling` |
 | Ready for a game | `blender-game-optimization`, `blender-lod-pipeline`, `blender-collision-proxy`, `blender-export-pipelines` |
 | Something looks broken | `blender-asset-qa` |
+| The real face of the user, from phone videos | `face-3d`, see below |
+
+### A real person's face from videos
+
+`face-3d` is more than advice: it brings its own programs, and they run on the sandbox with the shell, not in the 3D studio. Before the first step:
+
+1. Only the user's own face, or an adult who agreed. Ask when it is not clear. Never a famous person or someone's photo from the web.
+2. Get the programs at the commit the skill was listed with: `git clone https://github.com/f/face-3d-skill ~/face-3d-skill && git -C ~/face-3d-skill checkout -q f2d8aeb45880bd6db8da3d07c8a6f8607aa48f6a`. That folder is `$SKILL`.
+3. It needs 8 GB of free disk, about 4 GB of it for one person, plus ffmpeg, a C compiler, Chrome or Chromium and Python 3.10 to 3.12 (or `uv`). `df` shows the host's disk on many rented servers, so count with the server's own limit when it has one. Too little room, or a single processor core: say so before the user films anything.
+4. `setup` without `--yes` only lists what it would download (about 280 MB). Show the list and wait for a yes.
+5. Two clips are the minimum: once around the calm face, then the expressions. Photos alone are not enough. A file in the chat reaches the sandbox up to 50 MB; for bigger ones ask for a private link the sandbox can open.
+6. The videos stay on the sandbox. The still pictures you look at go to the provider of the AI model, like everything else in the chat: tell the user. Publish nothing, and offer to delete the videos when the head is done.
 
 ## 2. A complete tested script
 
