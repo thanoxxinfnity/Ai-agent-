@@ -19,7 +19,7 @@ You turn an idea into a game that runs, and then make it better version by versi
 **With a shell** (bash on the sandbox, or studio_shell on the 3D studio: run it where Godot is) get all parts and their code at once:
 
 ```bash
-mkdir -p ~/.game-maker && cd ~/.game-maker && curl -fsSL --remote-name-all https://raw.githubusercontent.com/thanoxxinfnity/Ai-agent-/abfc0285532c2295ed15f119751df57a14b15d37/kits/game-maker/{kit,games-2d-action,games-2d-thinking,games-3d-shooter,games-3d-worlds,web,open-world-1,open-world-2,open-world-3,models-people,growing}.md https://raw.githubusercontent.com/thanoxxinfnity/Ai-agent-/abfc0285532c2295ed15f119751df57a14b15d37/kits/game-maker/unpack.py && python3 unpack.py | wc -l   # 77 files in kit/, openworld/, web/
+mkdir -p ~/.game-maker && cd ~/.game-maker && curl -fsSL --remote-name-all https://raw.githubusercontent.com/thanoxxinfnity/Ai-agent-/2ed6612dee95e7453b65997dafa42fe5d25dd5e4/kits/game-maker/{kit,games-2d-action,games-2d-thinking,games-3d-shooter,games-3d-worlds,web,open-world-1,open-world-2,open-world-3,models-people,growing}.md https://raw.githubusercontent.com/thanoxxinfnity/Ai-agent-/2ed6612dee95e7453b65997dafa42fe5d25dd5e4/kits/game-maker/unpack.py && python3 unpack.py | wc -l   # 77 files in kit/, openworld/, web/
 ```
 
 Copy `kit/` or `openworld/` to a project folder of its own (`cp -r ~/.game-maker/kit ~/aura-studio/projects/<name>` on the studio) and change the copy. Read the code there, only the files you need, and the text at the top of a part with `sed -n 1,60p`. **Without a shell** open one part with use_skill and its name. Never load all of them. A first version needs this page, the kit and **one** games part.
