@@ -546,11 +546,27 @@ object Llm {
         }
     }
 
+    /** The first model of [chain] the sandbox can call, with the others as its backups: the sandbox goes on with the next one when a model gives no answer. */
+    fun windowSpec(chain: List<Pair<Provider, String>>): JsonObject? {
+        val specs = chain.mapNotNull { (p, m) ->
+            windowSpec(p, m)?.let { s -> JsonObject(s + mapOf("name" to JsonPrimitive("$m (${p.name})"), "say" to JsonPrimitive(ModelIdentity.line(m, p.name)))) }
+        }
+        val first = specs.firstOrNull() ?: return null
+        return if (specs.size == 1) first else JsonObject(first + ("backups" to JsonArray(specs.drop(1).take(8))))
+    }
+
     /** The provider says this model id does not exist (any more): a missing or retired model, not a wrong address or key. */
     fun modelGone(code: Int, body: String): Boolean {
         if (code != 404 && code != 410) return false
         val b = body.lowercase()
         return "model" in b && ("not found" in b || "does not exist" in b || "no longer" in b || "deprecated" in b || "decommissioned" in b)
+    }
+
+    /** an empty balance or a used-up quota: asking the same model again does not help */
+    fun noMoney(code: Int, body: String): Boolean {
+        val b = body.lowercase()
+        return code == 402 || (code in setOf(400, 403, 429) && listOf("insufficient balance", "insufficient_balance", "insufficient_quota", "insufficient_user_quota", "insufficient credit", "insufficient funds",
+            "exceeded your current quota", "please recharge", "out of credit", "credit balance is too low", "balance or quota of this provider is used up").any { it in b })
     }
 
     /** Short, readable explanation instead of a raw HTTP dump. */
@@ -563,6 +579,7 @@ object Llm {
             "client_not_allowed" in b || (code == 403 && "permission_error" in b) ->
                 "This provider blocks chat apps like Aura (it only allows its own approved coding clients). The key is fine, but the provider refuses this app. Use a provider that allows API access, such as Google AI or NVIDIA."
             "missing or invalid authorization header" in b -> "No API key reached the provider${at?.let { " ($it)" }.orEmpty()}. Add the key in Settings > provider."
+            noMoney(code, body) -> "The balance or quota of this provider is used up (HTTP $code). Add credit there, or pick another model."
             code == 401 -> "The provider rejected the API key (401). Check the key in Settings > provider."
             code == 429 -> "The provider is rate limiting requests (429). Wait a moment and try again."
             code in 500..599 -> "The provider had a problem (HTTP $code). Try again shortly."

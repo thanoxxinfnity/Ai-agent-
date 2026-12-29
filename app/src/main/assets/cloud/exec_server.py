@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "46"
+VERSION = "47"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1559,6 +1559,8 @@ def _explain(code, body):
                 "provider; install curl on the sandbox (apt-get install -y curl), or switch window mode off so the phone calls it." % (code, body.strip()[:120]))
     if code == 401:
         return "the provider rejected the API key (HTTP 401). Check the key in the app's provider settings."
+    if _no_money(code, body):
+        return "the balance or quota of this provider is used up (HTTP %d: %s). Add credit there, or pick another model." % (code, body.strip()[:160])
     if "missing or invalid authorization header" in b:
         return "no API key reached the model's provider. Add its key in the app's provider settings, then send the message again."
     return "the provider answered HTTP %d: %s" % (code, body.strip()[:300])
@@ -1569,6 +1571,14 @@ RETRY_CODES = (408, 429, 500, 502, 503, 504, 520, 521, 522, 523, 524, 529)
 # all, so the task goes on by itself once the provider has room; Stop ends the wait
 BUSY_FOR = int(os.environ.get("AURA_BUSY_FOR", str(2 * 3600)))
 RETRY_SCALE = float(os.environ.get("AURA_RETRY_SCALE", "1"))   # tests make the waits short
+
+
+def _no_money(code, body):
+    """an empty balance or a used-up quota: asking the same model again does not help"""
+    b = (body or "").lower()
+    return code == 402 or (code in (400, 403, 429) and any(w in b for w in (
+        "insufficient balance", "insufficient_balance", "insufficient_quota", "insufficient_user_quota", "insufficient credit", "insufficient funds",
+        "exceeded your current quota", "please recharge", "out of credit", "credit balance is too low")))
 
 
 def _busy_error(code, body):
@@ -3862,9 +3872,79 @@ def _asks(t):
     return out
 
 
+class ModelDown(RuntimeError):
+    """one model gave no answer; soon: it may well answer later (busy, a dropped connection), so it is worth waiting for"""
+    def __init__(self, text, soon):
+        RuntimeError.__init__(self, text)
+        self.soon = soon
+
+
+DOWN_HARD, DOWN_SOON = 1800, 60   # seconds a model that failed is passed over: a refusal or an empty balance, anything else
+
+
+def _msgs_for(spec, messages, mixed):
+    """The conversation as this provider takes it: the signature Google puts on its tool calls means nothing to other providers (some
+    refuse it), and Google asks for one on calls another model made."""
+    google = "googleapis.com" in spec["url"]
+    out = []
+    for m in messages:
+        calls = m.get("tool_calls")
+        if calls and not google and any("extra_content" in c for c in calls):
+            m = dict(m, tool_calls=[{k: v for k, v in c.items() if k != "extra_content"} for c in calls])
+        elif calls and google and mixed and not any("extra_content" in c for c in calls):
+            m = dict(m, tool_calls=[dict(calls[0], extra_content={"google": {"thought_signature": "skip_thought_signature_validator"}})] + list(calls[1:]))
+        out.append(m)
+    return out
+
+
 def _llm_call(spec, system, messages, task=None, tools=True):
+    """One model turn. When the app sent other providers' models along (Auto mode, or a backup provider), a model that gives no answer
+    (empty balance, rejected key, limit, server trouble) is passed over and the next one goes on with the same conversation."""
+    backups = [b for b in (spec.get("backups") or []) if b.get("url") and b.get("model")]
+    if not backups:
+        return _llm_once(spec, system, messages, task, tools)
+    root = _root(task) if task is not None else {}
+    down = root.setdefault("down", {})
+    key = lambda s: (s["url"], s["model"])
+    now = time.time()
+    chain = [spec] + backups
+    chain = [s for s in chain if down.get(key(s), 0) <= now] + sorted((s for s in chain if down.get(key(s), 0) > now), key=lambda s: down[key(s)])
+
+    def ask(s, quick):
+        mine = system
+        if s.get("say"):   # the model is told its own name
+            mine = re.sub(r"\n\nModel in use: [^\n]*", lambda _: s["say"], system or "", count=1)
+        k = key(s)
+        r = _llm_once(s, mine, _msgs_for(s, messages, bool(root.get("mixed"))), task, tools, quick)
+        down.pop(k, None)
+        return r
+
+    failed = []
+    for i, s in enumerate(chain):
+        if failed:
+            text = "Switched to %s because %s" % (s.get("name") or s["model"], failed[-1][1])
+            if task is not None and root.get("switched") != text:
+                root["switched"] = text
+                _agent_event(root, {"t": "switch", "d": text[:300]})
+        if s is not spec:
+            root["mixed"] = True
+        k, name = key(s), s.get("name") or s["model"]
+        try:
+            return ask(s, True)
+        except ModelDown as e:
+            down[k] = time.time() + (DOWN_SOON if e.soon else DOWN_HARD)
+            failed.append((s, "%s gave no answer: %s" % (name, str(e)[:160]), e.soon))
+    # none answered: the first one that is only busy is waited for, like a model without backups
+    soon = next((s for s, _, w in failed if w), None)
+    if soon is not None:
+        return ask(soon, False)
+    raise RuntimeError("None of your %d models could answer. %s" % (len(failed), " | ".join(w for _, w, _ in failed)))
+
+
+def _llm_once(spec, system, messages, task=None, tools=True, quick=False):
     """One model turn, streamed: the provider sends the answer in pieces as it writes, so a slow free model never hits a
-    proxy's 100-second limit (Cloudflare 524). Busy or failing models fall back to the backup models the app sent."""
+    proxy's 100-second limit (Cloudflare 524). Busy or failing models fall back to the backup models of the same provider.
+    quick: another provider can take over, so this one is not waited for."""
     models = [spec["model"]] + [m for m in (spec.get("fallbacks") or []) if m and m != spec["model"]][:3]
     openrouter = "openrouter.ai" in spec["url"]
     body = {"model": models[0], "stream": True,
@@ -3880,6 +3960,7 @@ def _llm_call(spec, system, messages, task=None, tools=True):
     which = 0
     busy = 0
     busy_until = None
+    hard = False   # the last failure was a refusal, not trouble that passes
     other = 0   # failures that are not "busy": these end the call after 14
     attempt = -1
     while True:
@@ -3912,7 +3993,8 @@ def _llm_call(spec, system, messages, task=None, tools=True):
                 which += 1
                 body.pop("models", None)
                 continue
-            if e.code not in RETRY_CODES:
+            if e.code not in RETRY_CODES or (quick and _no_money(e.code, e.body)):
+                hard = True
                 break
             # this model is busy or timing out: the next backup model gets the next try
             if not openrouter and which + 1 < len(models):
@@ -3926,8 +4008,9 @@ def _llm_call(spec, system, messages, task=None, tools=True):
             last = str(e)
             break
         except Exception as e:
+            hard = False
             last = "could not reach the provider from this machine: %s" % e
-        if task is not None and task.get("fail_fast") and attempt >= 1:
+        if (quick or (task is not None and task.get("fail_fast"))) and attempt >= 1:
             break   # a company seat: the next model in its chain takes over instead of waiting here
         if waiting:
             if busy_until is None:
@@ -3947,7 +4030,7 @@ def _llm_call(spec, system, messages, task=None, tools=True):
             if task is not None and task.get("cancel"):
                 raise Cancelled()
             time.sleep(0.25)
-    raise RuntimeError(last or "the provider did not answer")
+    raise ModelDown(last or "the provider did not answer", not hard)
 
 
 # ---------- background jobs the agent starts (dev servers, long builds, log watchers) ----------
@@ -4043,7 +4126,8 @@ def _task_secrets(task):
     """Keys this task knows (the provider key from the request headers, the GitHub token, the keys the app sent, the keys and
     tokens set on this machine, this server's own password): never shown in any output."""
     out = []
-    for v in ((task.get("spec") or {}).get("headers") or {}).values():
+    spec = task.get("spec") or {}
+    for v in [v for s in [spec] + (spec.get("backups") or []) for v in (s.get("headers") or {}).values()]:
         v = str(v)
         out.append(v)
         if " " in v:
@@ -7373,6 +7457,8 @@ def _agent_start(data):
     spec = data.get("spec") or {}
     if not str(spec.get("url", "")).startswith(("http://", "https://")) or not spec.get("model"):
         raise ValueError("spec needs url and model")
+    spec["backups"] = [b for b in (spec.get("backups") or []) if isinstance(b, dict) and b.get("model")
+                       and str(b.get("url", "")).startswith(("http://", "https://"))][:8]
     tid = "t%d-%d" % (int(time.time() * 1000), threading.get_ident() % 100000)
     with AGENTS_LOCK:
         now = time.time()

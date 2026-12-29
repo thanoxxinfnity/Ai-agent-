@@ -91,13 +91,13 @@ object LlmRouter {
         val onRoute: (IntentRouter.Intent) -> Unit = {},
     )
 
-    private fun switchable(e: LlmError) = e.dead || e.code == 0 || e.code in setOf(401, 403, 408, 429) || e.code in 500..599
+    private fun switchable(e: LlmError) = e.dead || e.code == 0 || e.code in setOf(401, 402, 403, 408, 429) || e.code in 500..599
 
     /** Pause a failing provider: a rejected key or a removed model for long, anything else for longer each time it fails again. */
     private fun penalize(key: String, e: LlmError) {
         when {
             e.dead -> Cooldowns.mark(key, 24 * 3_600_000L)
-            e.code == 401 || e.code == 403 -> Cooldowns.mark(key, 30 * 60_000L)
+            e.code in 401..403 -> Cooldowns.mark(key, 30 * 60_000L)
             e.code == 429 -> Cooldowns.markFailure(key, (e.retryAfterSec ?: 60L) * 1000)
             else -> Cooldowns.markFailure(key)
         }
@@ -105,17 +105,32 @@ object LlmRouter {
 
     private fun cooldownMs(e: LlmError) = when {
         e.code == 429 -> (e.retryAfterSec ?: 60L) * 1000
-        e.code == 401 || e.code == 403 -> 30 * 60_000L
+        e.code in 401..403 -> 30 * 60_000L
         else -> 30_000L
     }
 
     private fun reason(e: LlmError) = when {
         e.dead -> "it was removed"
+        e.code == 402 || Llm.noMoney(e.code, e.message.orEmpty()) -> "its balance or quota is used up"
         e.code == 429 -> "it is rate limited"
         e.code == 401 -> "its key was rejected"
         e.code == 403 -> "it refused this app"
         e.code >= 500 -> "it had a server problem"
         else -> "it did not answer"
+    }
+
+    /** Auto mode: the models to try for [ask], in order; a provider's free model comes last, for when its paid one has no balance left */
+    fun autoOrder(store: Store, ask: String): Pair<IntentRouter.Intent, List<Pair<Provider, String>>> {
+        val cands = store.candidates(); val intent = IntentRouter.classify(ask)
+        val order = IntentRouter.route(cands, cands.associate { (p, _) -> p to p.models.filter { ModelGuard.reason(p, it) == null } }, intent)
+        return intent to order + store.freeSpares(order)
+    }
+
+    /** The models a sandbox task may use, in order: the chosen one first, then what may take over (Auto mode's models, or the backup provider). */
+    fun chain(store: Store, lead: Pair<Provider, String>?, ask: String): List<Pair<Provider, String>> {
+        val auto = if (store.autoMode.value) autoOrder(store, ask).second else emptyList()
+        val first = lead ?: auto.firstOrNull() ?: store.current() ?: return emptyList()
+        return (listOf(first) + auto + listOfNotNull(store.fallbackFor(first.first))).distinctBy { it.first.id to it.second }
     }
 
     /**
@@ -134,9 +149,8 @@ object LlmRouter {
         var cands = if (lead != null) listOf(lead) else if (auto) store.candidates() else listOfNotNull(store.current())
         // Auto mode: heavy coding and reasoning to the strongest model, quick questions to the fastest, by what the latest message asks
         if (auto && cands.isNotEmpty()) {
-            val intent = IntentRouter.classify(msgs.lastOrNull { it.role == "user" }?.content.orEmpty())
-            val pool = cands.associate { (p, _) -> p to p.models.filter { ModelGuard.reason(p, it) == null } }
-            cands = IntentRouter.route(cands, pool, intent)
+            val (intent, order) = autoOrder(store, msgs.lastOrNull { it.role == "user" }?.content.orEmpty())
+            cands = order
             hooks.onRoute(intent)
         }
         if (cands.isEmpty()) throw LlmError("No model selected. Open Settings, add a provider and pick a model.")

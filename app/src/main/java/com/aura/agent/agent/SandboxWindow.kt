@@ -163,9 +163,10 @@ class SandboxWindow(private val app: App) {
 
     private suspend fun buildBody(chatId: String, resume: Boolean, sb: com.aura.agent.data.SandboxConn? = null): JsonObject? {
         val team = Teams.active(app)
-        // a team whose lead has its own model runs on it; else the chat's model
-        val spec = (Teams.leadOf(team, app.store) ?: Company.ceoModel(app))?.let { (p, m) -> Llm.windowSpec(p, m) }
-            ?: app.store.current()?.let { (p, model) -> Llm.windowSpec(p, model) } ?: return null
+        // a team whose lead has its own model runs on it; else the chat's model, or in Auto mode the one that suits the message. What may
+        // take over when it gives no answer (Auto mode's other models, a backup provider) goes with the task
+        val ask = dao.messagesOnce(chatId).lastOrNull { it.role == "user" }?.content.orEmpty()
+        val spec = Llm.windowSpec(com.aura.agent.net.LlmRouter.chain(app.store, Teams.leadOf(team, app.store) ?: Company.ceoModel(app), ask)) ?: return null
         val ghToken = app.store.githubToken.value
         return buildJsonObject {
             put("spec", spec)
@@ -330,6 +331,7 @@ class SandboxWindow(private val app: App) {
                     dao.messagesOnce(chatId).firstOrNull { it.role == "user" && (it.toolName == GIVEN || it.toolName == QUEUED) && it.content.take(200) == heard }
                         ?.let { dao.upsertMessage(it.copy(toolName = null)) }
                 }
+                "switch" -> dao.upsertMessage(MessageEntity("w-$id-$i", chatId, "switch", s("d"), ++t))
                 "summary" -> app.extras.addWorkLog(chatId, s("d"))
                 "company" -> (ev["d"] as? JsonObject)?.let { Company.update(chatId, it) }
                 "browser" -> {

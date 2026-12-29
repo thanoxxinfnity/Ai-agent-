@@ -322,6 +322,11 @@ class Store(ctx: Context) {
         return out.filter { com.aura.agent.net.ModelGuard.reason(it.first, it.second) == null }
     }
 
+    /** a free model of each provider whose chosen model costs money: with an empty balance there, the free one may still answer */
+    fun freeSpares(cands: List<Pair<Provider, String>>): List<Pair<Provider, String>> = cands.mapNotNull { (p, m) ->
+        if (m in p.free) null else p.models.firstOrNull { it != m && it in p.free && com.aura.agent.net.ModelGuard.reason(p, it) == null }?.let { p to it }
+    }
+
     fun select(providerId: String, model: String) {
         setAuto(false)
         _activeProvider.value = providerId; _activeModel.value = model
