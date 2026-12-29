@@ -117,6 +117,22 @@ class ProviderEditorPriceUiTest : UiBase() {
         assertEquals(listOf("beta-m"), models("F"))
     }
 
+    @Test fun after_choose_free_the_free_models_are_ticked_one_by_one() {
+        rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
+        val st = vm().store; st.providers.value.forEach { st.deleteProvider(it.id) }
+        st.upsertProvider(Provider("E", "Custom", "http://x/v1", "k", models = listOf("gold-m", "free-a", "free-b", "free-c"), defaultModel = "gold-m", free = listOf("free-a", "free-b", "free-c"), priced = true))
+        fun open() { rule.runOnUiThread { vm().go(Route.Provider("E")) }; rule.waitForIdle() }
+        fun now() = st.providers.value.first { it.id == "E" }
+        open(); tap("choose-free"); tap("use-free-b")
+        assertTrue("the unticked one can be ticked again, the paid one stays away", see("free-b") && gone("gold-m")); tap("save-provider")
+        assertEquals(listOf("free-a", "free-c"), now().models); assertEquals("free-own", now().pick)
+        open(); assertTrue("opened again: still the free ones to choose from", see("free-b") && gone("gold-m")); tap("use-free-b"); tap("save-provider")
+        assertEquals(3, now().models.size); assertEquals("all of them again: new free ones come in by themselves", "free", now().pick)
+        open(); tap("untick-all"); tap("use-free-c"); tap("save-provider"); assertEquals("the default and the one ticked", setOf("free-a", "free-c"), now().models.toSet())
+        open(); tap("tick-all"); tap("save-provider"); assertEquals("free", now().pick); assertEquals(3, now().models.size); assertTrue("gold-m" in now().skipped)
+        open(); tap("choose-all"); tap("use-free-a"); assertTrue(see("gold-m") && see("free-a")); tap("save-provider"); assertEquals("own", now().pick); assertEquals(listOf("gold-m", "free-b", "free-c").toSet(), now().models.toSet())
+    }
+
     @Test fun a_free_connection_never_takes_over_a_provider_with_a_key() {
         val e = com.aura.agent.net.FreeCatalog.entry("kilo")!!
         val own = Provider("own", "Mine", e.baseUrl, "k", pick = "paid"); assertNull(com.aura.agent.net.FreeCatalog.connected(e, listOf(own)))
@@ -136,7 +152,7 @@ class ProviderEditorPriceUiTest : UiBase() {
         assertEquals(listOf("beta-m"), now().models); assertEquals(listOf("alpha-m", "gamma-m"), now().skipped); assertEquals("beta-m", now().defaultModel); assertEquals("the chat leaves the model that is gone", "beta-m", st.activeModel.value)
         open(); tap("choose-paid"); tap("save-provider"); assertEquals(listOf("alpha-m", "gamma-m"), now().models); assertEquals("alpha-m", now().defaultModel)
         open(); tap("use-alpha-m"); tap("use-gamma-m"); tap("save-provider")
-        assertEquals("the last one cannot be taken away", listOf("gamma-m"), now().models); assertEquals("gamma-m", now().defaultModel); assertEquals("own", now().pick)
+        assertEquals("the last one cannot be taken away", listOf("gamma-m"), now().models); assertEquals("gamma-m", now().defaultModel); assertEquals("paid-own", now().pick)
         open(); tap("choose-all"); tap("save-provider"); assertEquals(listOf("alpha-m", "beta-m", "gamma-m"), now().models); assertTrue(now().skipped.isEmpty())
     }
 
@@ -176,6 +192,9 @@ class ModelPickTest {
         val own = p.copy(models = listOf("a", "c"), skipped = listOf("b"), pick = "own")
         own.withList(list("a", "b", "c", "d")).let { assertEquals(listOf("a", "c"), it.models); assertEquals(listOf("b", "d"), it.skipped) }
         own.withList(list("x", "y")).let { assertEquals("the old default is kept", listOf("x", "y").toSet() + "a", it.models.toSet()) }
+        val some = p.copy(models = listOf("b"), skipped = listOf("a", "c"), pick = "free-own", defaultModel = "b")
+        some.withList(list("a", "b", "c", "e", free = setOf("a", "b", "e"))).let { assertEquals("new free ones wait to be ticked", listOf("b"), it.models) }
+        some.withList(list("a", "b", "c", free = setOf("a"))).let { assertEquals("the ticked one costs money now: a free one takes over, never a paid one", listOf("a"), it.models) }
         f.withList(list("a", "b", "c", priced = false)).let { assertEquals("prices are gone: keep what was chosen", listOf("b"), it.models) }
     }
 }

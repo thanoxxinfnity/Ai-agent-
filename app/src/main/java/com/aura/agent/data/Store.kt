@@ -40,7 +40,8 @@ data class Provider(
     val blocked: Map<String, String> = emptyMap(),
     /** models the provider has that the user did not choose: only the provider's own screen shows them */
     val skipped: List<String> = emptyList(),
-    /** how the models were chosen: "all", "free", "paid" (a refreshed list is chosen the same way again) or "own" = one by one */
+    /** how the models were chosen: "all", "free", "paid" (a refreshed list is chosen the same way again), or one by one:
+     *  "free-own" and "paid-own" = some of the free or paid ones, "own" = some of all */
     val pick: String = "all",
 )
 
@@ -54,9 +55,28 @@ object ModelPick {
         else -> null
     }?.takeIf { it.isEmpty() || it.size < usable.size }
 
+    /** the group a choice was made in: "free", "paid" or "all" */
+    fun group(pick: String): String = pick.removeSuffix("-own").takeIf { it == "free" || it == "paid" } ?: "all"
+
+    fun inGroup(m: String, free: Collection<String>, group: String): Boolean = when (group) { "free" -> m in free; "paid" -> m !in free; else -> true }
+
+    /** how the models are chosen after one circle was tapped in [group]: the whole group again, some of it, or something outside it too */
+    fun kind(usable: List<String>, free: Collection<String>, group: String, off: Set<String>): String {
+        val g = if (usable.any { it !in off && !inGroup(it, free, group) }) "all" else group
+        val whole = usable.none { it in off && inGroup(it, free, g) }
+        return if (g == "all") { if (whole) "all" else "own" } else if (whole) g else "$g-own"
+    }
+
     /** the same choice for a freshly read model list; models that are new stay off when the user chose one by one */
     fun again(list: List<String>, blocked: Map<String, String>, free: Collection<String>, priced: Boolean, pick: String, chosen: Collection<String>): Set<String> {
         val usable = list.filter { (blocked[it] ?: com.aura.agent.net.ModelGuard.heuristic(it)) == null }
+        val g = group(pick)
+        // some of the free (or paid) ones: a model that changed sides goes, and when none is left the whole group is used, never the other side
+        if (pick != g && g != "all" && priced) {
+            val keep = usable.filter { it in chosen && inGroup(it, free, g) }
+            if (keep.isNotEmpty()) return usable.filterNot { it in keep }.toSet()
+            off(usable, free, true, g)?.let { return it }
+        }
         return off(usable, free, priced, pick) ?: usable.filterNot { it in chosen }.toSet().takeIf { it.size < usable.size } ?: emptySet()
     }
 }

@@ -490,7 +490,7 @@ fun SettingsScreen(vm: MainVM) {
                                 Column(Modifier.weight(1f)) {
                                     Text(p.name, color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                                     Text(
-                                        "${p.models.size} models${when (p.pick) { "free" -> " (free only)"; "paid" -> " (paid only)"; else -> "" }}  -  ${when (p.wire) { "responses" -> "Responses API"; "anthropic" -> "Anthropic Messages"; "gemini" -> "Google AI API"; "auto" -> "Auto format"; else -> "Chat API" }}",
+                                        "${p.models.size} models${when (com.aura.agent.data.ModelPick.group(p.pick)) { "free" -> " (free only)"; "paid" -> " (paid only)"; else -> "" }}  -  ${when (p.wire) { "responses" -> "Responses API"; "anthropic" -> "Anthropic Messages"; "gemini" -> "Google AI API"; "auto" -> "Auto format"; else -> "Chat API" }}",
                                         color = A.dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     )
                                 }
@@ -743,12 +743,16 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
     fun usable(m: String) = (blockedMap[m] ?: com.aura.agent.net.ModelGuard.heuristic(m)) == null
     /** takes over which models are off; the default is always one that is on */
     fun choose(now: Set<String>, how: String) {
-        off = now; pick = how; pickNote = ""; if (how != "own") showOff = false
+        off = now; pick = how; pickNote = ""
         if (defaultModel.isBlank() || defaultModel in now) defaultModel = models.firstOrNull { it !in now && usable(it) }.orEmpty()
     }
+    val group = com.aura.agent.data.ModelPick.group(pick)
+    fun inGroup(m: String) = com.aura.agent.data.ModelPick.inGroup(m, freeList, group)
+    /** one or more circles tapped: the list stays on the free (or paid) models the user is choosing from */
+    fun tick(now: Set<String>) = choose(now, com.aura.agent.data.ModelPick.kind(models.filter { usable(it) }, freeList, group, now))
     val badHeader = remember(headers) { com.aura.agent.net.Llm.headerProblem(headers) }
 
-    val filtered = remember(models, query, pick, off, showOff, blockedMap) { models.filter { (query.isBlank() || it.contains(query, true)) && (blockedMap[it] ?: com.aura.agent.net.ModelGuard.heuristic(it)) == null && (showOff || it !in off || (pick != "free" && pick != "paid")) } }
+    val filtered = remember(models, query, group, freeList, showOff, blockedMap) { models.filter { (query.isBlank() || it.contains(query, true)) && (blockedMap[it] ?: com.aura.agent.net.ModelGuard.heuristic(it)) == null && (showOff || inGroup(it)) } }
 
     Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding().imePadding()) {
         TopBar(if (existing == null) "New provider" else "Edit provider", { vm.go(Route.Settings) }) {
@@ -805,8 +809,8 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                 Column {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("Models", color = A.text, fontFamily = HeadFont, fontSize = 20.sp, modifier = Modifier.weight(1f))
-                        val can = models.count { usable(it) }
-                        if (can > 0) Text("${models.count { usable(it) && it !in off }} of $can chosen", color = A.dim, fontSize = 14.sp, modifier = Modifier.testTag("chosen-count"))
+                        val can = models.count { usable(it) && inGroup(it) }
+                        if (can > 0) Text("${models.count { usable(it) && it !in off }} of $can ${if (group == "all") "" else "$group "}chosen", color = A.dim, fontSize = 14.sp, modifier = Modifier.testTag("chosen-count"))
                     }
                     Spacer(Modifier.height(10.dp))
                     PillButton(if (models.isEmpty()) "Fetch models" else "Refresh models", {
@@ -850,20 +854,28 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                     Text("Models to use", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
                     Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         listOf("all" to "Choose all", "free" to "Choose free", "paid" to "Choose paid").forEach { (k, label) ->
-                            val on = pick == k
+                            val on = group == k
                             Text(label, color = if (on) A.onAccent else A.text, fontSize = 13.sp, fontWeight = FontWeight.Medium, maxLines = 1,
                                 modifier = Modifier.testTag("choose-$k").clip(PillShape).background(if (on) A.accent else A.bubble).clickable {
                                     val now = com.aura.agent.data.ModelPick.off(models.filter { usable(it) }, freeList, priced, k)
-                                    if (now != null) choose(now, k)
+                                    if (now != null) { choose(now, k); showOff = false }
                                     else pickNote = if (!priced) "This provider does not say which models are free or paid. Tap the circles to choose them yourself." else "This provider has no $k models."
                                 }.padding(horizontal = 16.dp, vertical = 9.dp))
                         }
                     }
-                    Text(pickNote.ifBlank { "Only chosen models appear in Aura. Tap a circle to add or remove one, tap a name to make it the default." }, color = if (pickNote.isBlank()) A.dim else A.accent, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp).testTag("choose-note"))
+                    Text(pickNote.ifBlank { "Only ticked models appear in Aura. Tap a circle to tick or untick ${if (group == "all") "a" else "a $group"} model, tap a name to make it the default." }, color = if (pickNote.isBlank()) A.dim else A.accent, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp).testTag("choose-note"))
                 }
-                val rest = models.count { it in off && usable(it) }
-                if (rest > 0 && (pick == "free" || pick == "paid")) Text(
-                    if (showOff) "Hide the models that are not chosen" else "Show $rest more that ${if (rest == 1) "is" else "are"} not chosen", color = A.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                val mine = models.filter { usable(it) && inGroup(it) }
+                if (mine.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    // the default stays ticked, so there is always a model to talk to
+                    val keep = defaultModel.takeIf { it in mine } ?: mine.first()
+                    listOf(Triple("tick-all", "Tick all", { tick(off - mine.toSet()) }), Triple("untick-all", "Untick all", { tick(models.filter { usable(it) && it != keep }.toSet()); pickNote = "$keep stays ticked: Aura needs at least one model. Now tick the ones you want." })).forEach { (tag, label, go) ->
+                        Text(label, color = A.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.testTag(tag).clip(PillShape).clickable { go() }.padding(horizontal = 4.dp, vertical = 10.dp))
+                    }
+                }
+                val rest = models.count { usable(it) && !inGroup(it) }
+                if (rest > 0) Text(
+                    if (showOff) "Hide the ${if (group == "free") "paid" else "free"} models" else "Show the $rest ${if (group == "free") "paid" else "free"} ${if (rest == 1) "model" else "models"} too", color = A.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium,
                     modifier = Modifier.testTag("show-off").clip(PillShape).clickable { showOff = !showOff }.padding(horizontal = 4.dp, vertical = 10.dp))
                 if (!priced && models.isNotEmpty()) Text(stringResource(R.string.price_unknown), color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 4.dp)) }
             items(filtered.take(300), key = { it }) { m ->
@@ -871,13 +883,13 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                 val why = blockedMap[m] ?: com.aura.agent.net.ModelGuard.heuristic(m)
                 Row(
                     Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (sel) A.bubble else Color.Transparent)
-                        .clickable(enabled = why == null) { defaultModel = m; if (m in off) { off = off - m; pick = "own" } }.padding(end = 12.dp),
+                        .clickable(enabled = why == null) { defaultModel = m; if (m in off) tick(off - m) }.padding(end = 12.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     val on = m !in off
                     Box(Modifier.size(48.dp).testTag("use-$m").clip(androidx.compose.foundation.shape.CircleShape).toggleable(on, role = androidx.compose.ui.semantics.Role.Checkbox) {
-                        if (!on) choose(off - m, "own")
-                        else if (models.count { x -> usable(x) && x !in off } > 1) choose(off + m, "own")
+                        if (!on) tick(off - m)
+                        else if (models.count { x -> usable(x) && x !in off } > 1) tick(off + m)
                         else pickNote = "At least one model stays chosen."
                     }.semantics { contentDescription = "Use $m" }, contentAlignment = Alignment.Center) {
                         Box(Modifier.size(22.dp).clip(androidx.compose.foundation.shape.CircleShape).background(if (on) A.accent else Color.Transparent).border(1.5.dp, if (on) A.accent else A.dim, androidx.compose.foundation.shape.CircleShape), contentAlignment = Alignment.Center) {
