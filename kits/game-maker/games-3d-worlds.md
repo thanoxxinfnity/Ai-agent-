@@ -85,6 +85,7 @@ func save() -> void: if not testing(): G.write("blocks", {seed = seed_, edits = 
 func _exit_tree() -> void:
 	for j in jobs.values():
 		WorkerThreadPool.wait_for_task_completion(j)
+	jobs.clear()
 	save()
 func height(x: int, z: int) -> int: return clampi(int(18.0 + hills.get_noise_2d(x, z) * 16.0), 3, 40)
 func tree_at(x: int, z: int) -> bool: return posmod(hash(Vector3i(x, z, seed_)), 90) == 0 and height(x, z) > 15

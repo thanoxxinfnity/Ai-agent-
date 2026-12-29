@@ -3,14 +3,14 @@
 #
 #   aura-game new <project> <kind> ["Title"]     kinds: city racing platformer shooter adventure
 #   aura-game look <project> [seconds] [hold=forward,left] [level=2]     a picture of the game while it is played
-#   aura-game test <project>                     a test player presses every button and plays three levels; says what is broken
+#   aura-game test <project>                     a test player presses every button and plays the game; says what is broken (any Godot game)
 #   aura-game packs                              the model packs
 #   aura-game models <pack> [word]               the models in a pack
 #   aura-game add <project> <pack> <model>...    copies models into the project (res://models/<pack>/) and prints their sizes and animations
 #
 # Starter games and models come from public repositories, each tied to one commit: Kenney's starter kits (code MIT, models and sounds
 # CC0) and the KayKit packs by Kay Lousberg (CC0). They are kept in ~/aura-studio/kits. The last line is AURA_GAME_OK or AURA_GAME_FAILED.
-AURA_GAME_VERSION=1
+AURA_GAME_VERSION=2
 set -u
 S="$HOME/aura-studio"; KITS="$S/kits"; export PATH="$S/bin:$PATH"
 say() { echo "[game] $*"; }
@@ -927,9 +927,139 @@ PY
 }
 
 # plays the game as a tester would; every "TEST bad" and every error the game prints is a bug
+player() { cat <<'GD'
+extends SceneTree
+## A player for any Godot game: it presses every button it finds, holds the game's own actions, drags and taps for a minute of
+## game time, goes back and forth between the screens, and leaves the errors to the log. Lines: "TEST ok|bad|note ...".
+var f := 0
+var seen := {}
+var pressed := 0
+var held := ""
+var acts: Array[String] = []
+var finger := Vector2.INF
+var button: Control
+var low := 0
+var rng := RandomNumberGenerator.new()
+const LEAVE := ["quit", "exit", "leave game", "delete", "reset", "buy", "rate", "share"]
+
+func _initialize():
+	rng.seed = 7
+	auto_accept_quit = false
+	var main := str(ProjectSettings.get_setting("application/run/main_scene", ""))
+	if main == "" or change_scene_to_file(main) != OK: print("TEST bad the first scene cannot be opened: ", main); quit(); return
+	for a in InputMap.get_actions():
+		var n := str(a)
+		if not n.begins_with("ui_") or n in ["ui_left", "ui_right", "ui_up", "ui_down", "ui_accept"]: acts.append(n)
+
+func touch(p: Vector2, down: bool):
+	var q := root.get_screen_transform() * p
+	var e := InputEventScreenTouch.new(); e.pressed = down; e.position = q; Input.parse_input_event(e)
+	if Input.emulate_mouse_from_touch: return   # Godot makes the mouse press itself
+	var m := InputEventMouseButton.new(); m.button_index = MOUSE_BUTTON_LEFT; m.pressed = down; m.position = q; m.global_position = q
+	m.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0; Input.parse_input_event(m)
+
+func drag(p: Vector2, by: Vector2):
+	var q := root.get_screen_transform() * p
+	var e := InputEventScreenDrag.new(); e.position = q; e.relative = by; Input.parse_input_event(e)
+	if Input.emulate_mouse_from_touch: return
+	var m := InputEventMouseMotion.new(); m.position = q; m.global_position = q; m.relative = by; m.button_mask = MOUSE_BUTTON_MASK_LEFT; Input.parse_input_event(m)
+
+func key(code: Key, down: bool):
+	var e := InputEventKey.new(); e.keycode = code; e.physical_keycode = code; e.pressed = down; Input.parse_input_event(e)
+
+func named(b: Control) -> String:
+	var t: String = b.text if "text" in b else ""
+	return (t if t.strip_edges() != "" else str(b.name)).strip_edges().left(40)
+
+func buttons(n: Node, out: Array):
+	if n is BaseButton and n.is_visible_in_tree() and not n.disabled and n.mouse_filter != Control.MOUSE_FILTER_IGNORE: out.append(n)
+	for c in n.get_children(true): buttons(c, out)
+
+func _process(_d) -> bool:
+	f += 1
+	if f == 2 and DisplayServer.get_name() == "headless":   # it has no window: give it the size the game was made for
+		root.size = Vector2i(ProjectSettings.get_setting("display/window/size/viewport_width", 1152), ProjectSettings.get_setting("display/window/size/viewport_height", 648))
+	if f == 30:
+		if current_scene == null: print("TEST bad there is no scene on the screen after the start"); quit(); return false
+		low = int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+	if f < 30: return false
+	var all := root.get_visible_rect().size
+	match f % 40:
+		0:
+			var list := []; buttons(root, list)
+			list = list.filter(func(b): return not LEAVE.any(func(w): return named(b).to_lower().contains(w)))
+			for b in list:
+				var c: Vector2 = b.get_global_rect().get_center()
+				var id := named(b)
+				if not seen.has(id):
+					seen[id] = 0
+					if not Rect2(Vector2.ZERO, all).has_point(c) and b.get_canvas_layer_node() == null and not inside_scroll(b): print("TEST note the button \"%s\" is outside the screen" % id)
+			list.sort_custom(func(a, b): return seen[named(a)] < seen[named(b)])
+			button = list[0] if list.size() and (seen[named(list[0])] == 0 or rng.randf() < 0.35) else null
+			if button:
+				seen[named(button)] += 1; pressed += 1; finger = button.get_global_transform_with_canvas() * (button.size / 2)
+			else: finger = Vector2(rng.randf_range(0.05, 0.95), rng.randf_range(0.1, 0.95)) * all
+			touch(finger, true)
+		4: if button: touch(finger, false); finger = Vector2.INF
+		8, 14, 20, 26:
+			if finger != Vector2.INF:
+				var by := Vector2(rng.randf_range(-60, 60), rng.randf_range(-60, 60)); finger += by; drag(finger, by)
+			if f % 40 == 8 and acts.size():
+				held = acts[rng.randi() % acts.size()]; Input.action_press(held)
+				var e := InputEventAction.new(); e.action = held; e.pressed = true; Input.parse_input_event(e)
+			if f % 40 == 14: key([KEY_W, KEY_A, KEY_S, KEY_D, KEY_SPACE, KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_ENTER][(f / 40) % 10], true)
+		34:
+			if finger != Vector2.INF: touch(finger, false); finger = Vector2.INF
+			key([KEY_W, KEY_A, KEY_S, KEY_D, KEY_SPACE, KEY_LEFT, KEY_RIGHT, KEY_UP, KEY_DOWN, KEY_ENTER][(f / 40) % 10], false)
+			if held != "":
+				Input.action_release(held); var e := InputEventAction.new(); e.action = held; e.pressed = false; Input.parse_input_event(e); held = ""
+	if f == 1800:   # the phone rings: the app goes to the background and comes back
+		root.propagate_notification(Node.NOTIFICATION_APPLICATION_PAUSED); root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
+	if f == 1830:
+		root.propagate_notification(Node.NOTIFICATION_APPLICATION_RESUMED); root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	if f >= 3600:
+		var n := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
+		if n > low * 6 + 4000: print("TEST bad things pile up while playing: %d nodes at the start, %d after a minute" % [low, n])
+		if current_scene == null: print("TEST bad the screen is empty after a minute")
+		print("TEST ok played a minute of game time, %d presses on %d buttons: %s" % [pressed, seen.size(), ", ".join(seen.keys()).left(200)]); quit()
+	return false
+
+func inside_scroll(n: Node) -> bool:
+	while n: if n is ScrollContainer: return true
+	else: n = n.get_parent()
+	return false
+GD
+}
+
+# any Godot game that did not start from aura-game: AURA_ANY_GAME
+play_any() {
+  local name="$1" p="$2" l="$S/work/test-$1.log" t code bugs
+  mkdir -p "$S/work"; player >"$S/work/play.gd"
+  timeout 900 godot --headless --path "$p" --import >/dev/null 2>&1
+  say "the test player presses every button and plays for a minute of game time..."
+  t="$(mktemp -d)"   # its own save files, so the test never touches the user's
+  XDG_DATA_HOME="$t" timeout "${AURA_TEST_SECONDS:-240}" godot --headless --path "$p" --fixed-fps 60 -s "$S/work/play.gd" >"$l" 2>&1; code=$?
+  rm -rf "$t"
+  grep '^TEST ' "$l" | sort -u
+  # a line like "ERROR: ..." counts when the game's own script caused it
+  bugs="$(awk '/^TEST bad|SCRIPT ERROR|Parse Error|Compile Error|Failed to load script/ { print; next } /^ERROR: / { e = $0; next } e != "" && /res:\/\// { print e; e = "" }' "$l" | sort | uniq -c | sort -rn | head -12)"
+  case "$code" in
+    124) bugs="$bugs
+the game froze or is far too slow: a minute of game time was not over after ${AURA_TEST_SECONDS:-240} seconds";;
+    13[0-9]) bugs="$bugs
+the game crashed (exit $code)";;
+  esac
+  if [ -n "$bugs" ]; then
+    echo "$bugs"; grep -A6 -E 'SCRIPT ERROR|^ERROR: ' "$l" | grep -oE 'res://[^ )]+' | sort | uniq -c | sort -rn | head -8
+    fail "the test player found bugs (above, with how often and where). Repair the cause and run: aura-game test $name"
+  fi
+  grep -q '^TEST ok' "$l" || say "note: the game ended by itself before the minute was over"
+  echo "AURA_GAME_OK the test player found no bug"
+}
+
 tests() {
   local name="$1" p="$2" l="$S/work/test-$1.log" bugs
-  [ -f "$p/game/shell.gd" ] || fail "this project has no game/shell.gd, so the test player cannot play it. Test it by hand."
+  [ -f "$p/game/shell.gd" ] || { play_any "$name" "$p"; return; }
   if [ ! -f "$p/game/test.gd" ] || ! grep -q 'game/test.gd' "$p/game/shell.gd"; then fail "game/test.gd or its line in game/shell.gd is gone: put them back"; fi
   [ -d "$p/.godot" ] || timeout 900 godot --headless --path "$p" --import >/dev/null 2>&1
   say "the test player plays three levels and presses every button..."

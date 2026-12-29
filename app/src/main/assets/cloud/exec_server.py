@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "47"
+VERSION = "48"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -5109,6 +5109,439 @@ SENT_DIR = os.path.join(HOME, ".aura-sent")
 SEND_MAX = 100 * 1024 * 1024
 
 
+# ---------- tested before it is handed over ----------
+# A page, web game or app made of one HTML file is opened here in a hidden browser, upright and sideways, before the user gets it.
+# A test player presses every button, taps, swipes and types for some seconds. Bugs go back to the AI in one list, so they are
+# repaired together, and the file is handed over once it is clean (or, after WEB_REFUSALS tries, with an honest note). It costs the
+# user no model call. Where no browser is installed the file is given with a note that it was not tried.
+WEB_SECONDS = float(os.environ.get("AURA_WEB_SECONDS") or 12)
+WEB_REFUSALS = 2
+WEB_LOCK = threading.Lock()
+WEB_PLAYER = r"""/* Aura's test player for web pages and games. It is put in front of the page's own scripts, watches for errors, presses every
+   button, taps, swipes and types like a user on a phone, and reports to this machine only. It never sends anything to other sites. */
+(function () {
+  if (window.__aura) return;
+  var W = window, D = document, bugs = {}, notes = {}, pressed = {}, presses = 0, frames = 0, clicky = new WeakSet(), global = false, last = 'the start';
+  W.__aura = 1;
+  function where(s) { var m = /([^\/\s()?]+\.(?:js|mjs|html?))[^:\s]*:(\d+)/.exec(String(s || '').split('\n').filter(function (l) { return l.indexOf('__aura') < 0 }).join('\n')); return m ? ' (' + m[1] + ':' + m[2] + ')' : '' }
+  function put(o, t) { t = String(t).replace(/https?:\/\/127\.0\.0\.1:\d+/g, '').replace(/\s+/g, ' ').slice(0, 260); if (Object.keys(o).length < 25 || o[t]) o[t] = { n: ((o[t] || {}).n || 0) + 1, after: (o[t] || {}).after || last } }
+  function bug(t) { put(bugs, t) } function note(t) { put(notes, t) }
+  var QUIET = /play\(\) (request|failed)|user (gesture|activation)|NotAllowedError|requestFullscreen|Fullscreen|orientation|AbortError|ResizeObserver loop|pointer ?lock|aura-stop|vibrate/i;
+  W.addEventListener('error', function (e) {
+    if (e.target && e.target !== W && e.target.tagName) { var u = e.target.src || e.target.href || ''; if (u) (u.indexOf(location.origin) === 0 ? bug : note)(e.target.tagName.toLowerCase() + ' cannot be loaded: ' + u.slice(0, 160)); return }
+    var t = e.message || String(e.error); if (!QUIET.test(t)) bug(t + (e.lineno ? ' (' + String(e.filename).split('/').pop().split('?')[0] + ':' + e.lineno + ')' : where(e.error && e.error.stack)))
+  }, true);
+  W.addEventListener('unhandledrejection', function (e) { var r = e.reason, t = r && r.message ? (r.name || 'Error') + ': ' + r.message : String(r); if (!QUIET.test(t)) (/Failed to fetch|NetworkError|Load failed/i.test(t) ? note : bug)('Unhandled promise error: ' + t + where(r && r.stack)) });
+  var ce = console.error; console.error = function () { var t = [].map.call(arguments, function (x) { return x && x.message ? x.message : typeof x === 'object' ? (function () { try { return JSON.stringify(x) } catch (_) { return String(x) } })() : String(x) }).join(' '); if (!QUIET.test(t)) bug('console.error: ' + t); return ce.apply(console, arguments) };
+  // nothing the test presses may leave this machine or stop the test
+  W.alert = function () { }; W.confirm = function () { return true }; W.prompt = function (a, b) { return b || 'test' }; W.open = function () { return null }; W.print = function () { };
+  function away(u) { try { return new URL(u, location.href).origin !== location.origin } catch (_) { return false } }
+  var of = W.fetch; if (of) W.fetch = function (i, o) { var u = i && i.url || i, m = String(o && o.method || i && i.method || 'GET').toUpperCase(); if (away(u) && m !== 'GET' && m !== 'HEAD') { note('the test did not send a ' + m + ' to ' + new URL(u, location.href).host); return Promise.resolve(new Response('{}', { status: 200, headers: { 'Content-Type': 'application/json' } })) } return of.apply(W, arguments).then(function (r) { if (!r.ok && !away(u)) bug('fetch ' + r.status + ': ' + String(r.url || u)); return r }) };
+  var xo = XMLHttpRequest.prototype.open; XMLHttpRequest.prototype.open = function (m, u) { if (away(u) && !/^(GET|HEAD)$/i.test(m)) { note('the test did not send a ' + m + ' to ' + new URL(u, location.href).host); arguments[0] = 'GET'; arguments[1] = 'data:application/json,{}' } return xo.apply(this, arguments) };
+  if (navigator.sendBeacon) navigator.sendBeacon = function () { return true };
+  D.addEventListener('click', function (e) { var a = e.target.closest && e.target.closest('a[href]'); if (a && (away(a.href) || /^(mailto|tel|sms|intent|whatsapp):/i.test(a.getAttribute('href')) || a.hasAttribute('download'))) e.preventDefault() }, true);
+  D.addEventListener('submit', function (e) { setTimeout(function () { }, 0); if (!e.defaultPrevented) { var f = e.target; if (away(f.action)) e.preventDefault() } });
+  var fs = HTMLFormElement.prototype.submit; HTMLFormElement.prototype.submit = function () { if (!away(this.action)) return fs.call(this) };
+  // who listens to clicks: a button nobody listens to does nothing
+  var add = EventTarget.prototype.addEventListener; EventTarget.prototype.addEventListener = function (t, f) { if (f && /^(click|mousedown|mouseup|touchstart|touchend|pointerdown|pointerup|submit)$/.test(t)) { var me = this || W; if (me === W || me === D || me === D.body || me === D.documentElement) { if (!/__aura/.test(String(f))) global = true } else clicky.add(me) } return add.apply(this, arguments) };
+  // a picture of the canvas can be looked at
+  var gc = HTMLCanvasElement.prototype.getContext; HTMLCanvasElement.prototype.getContext = function (k, o) { if (/webgl/.test(k)) o = Object.assign({}, o, { preserveDrawingBuffer: true }); return gc.call(this, k, o) };
+  (function tick() { frames++; W.requestAnimationFrame(tick) })();
+
+  function seen(el) { var r = el.getBoundingClientRect(), c = getComputedStyle(el); return r.width > 4 && r.height > 4 && c.visibility !== 'hidden' && c.display !== 'none' && +c.opacity > 0.05 && c.pointerEvents !== 'none' && !el.disabled }
+  function name(el) { return (el.innerText || el.value || el.getAttribute('aria-label') || el.title || el.id || el.className || el.tagName).toString().trim().replace(/\s+/g, ' ').slice(0, 40) }
+  function things() { return [].filter.call(D.querySelectorAll('button,a[href],[onclick],[role=button],[role=tab],[role=switch],input,select,textarea,summary,label'), seen) }
+  function alive(el) {
+    if (el.tagName !== 'BUTTON' && el.getAttribute('role') !== 'button') return true;
+    if (global || (el.type === 'submit' && el.form)) return true;
+    for (var p = el; p; p = p.parentElement) if (clicky.has(p) || p.onclick || p.onpointerdown || p.ontouchstart || p.onmousedown || p.ontouchend || p.onpointerup || p.tagName === 'A' || p.tagName === 'SUMMARY' || p.tagName === 'LABEL' || p.hasAttribute('popovertarget') || p.hasAttribute('commandfor')) return true;
+    return !!(D.onclick || W.onclick || D.body.onclick || D.onpointerdown || W.onpointerdown || D.ontouchstart || W.ontouchstart || D.onmousedown || W.onmousedown)
+  }
+  function ev(el, t, C, x, y, more) { try { el.dispatchEvent(new C(t, Object.assign({ bubbles: true, cancelable: true, composed: true, view: W, clientX: x, clientY: y, screenX: x, screenY: y, button: 0, buttons: /up|end|click/.test(t) ? 0 : 1, pointerId: 1, isPrimary: true, pointerType: 'touch' }, more || {}))) } catch (_) { } }
+  function finger(el, t, x, y) { if (!W.TouchEvent || !W.Touch) return; try { var p = new Touch({ identifier: 1, target: el, clientX: x, clientY: y, pageX: x + W.scrollX, pageY: y + W.scrollY }), on = t === 'touchend' ? [] : [p]; el.dispatchEvent(new TouchEvent(t, { bubbles: true, cancelable: true, composed: true, touches: on, targetTouches: on, changedTouches: [p] })) } catch (_) { } }
+  function down(el, x, y) { ev(el, 'pointerdown', PointerEvent, x, y); finger(el, 'touchstart', x, y); ev(el, 'mousedown', MouseEvent, x, y) }
+  function move(el, x, y) { ev(el, 'pointermove', PointerEvent, x, y); finger(el, 'touchmove', x, y); ev(el, 'mousemove', MouseEvent, x, y) }
+  function up(el, x, y) { ev(el, 'pointerup', PointerEvent, x, y); finger(el, 'touchend', x, y); ev(el, 'mouseup', MouseEvent, x, y) }
+  function key(k, t) { var code = k === ' ' ? 'Space' : k.length === 1 ? 'Key' + k.toUpperCase() : k, n = { ' ': 32, Enter: 13, Escape: 27, ArrowLeft: 37, ArrowUp: 38, ArrowRight: 39, ArrowDown: 40 }[k] || k.toUpperCase().charCodeAt(0), e = new KeyboardEvent(t, { key: k, code: code, bubbles: true, cancelable: true }); try { Object.defineProperty(e, 'keyCode', { value: n }); Object.defineProperty(e, 'which', { value: n }) } catch (_) { } (D.activeElement || D.body || D).dispatchEvent(e) }
+  var seed = 7; function rnd() { seed = (seed * 16807) % 2147483647; return seed / 2147483647 }
+  var KEYS = ['ArrowRight', ' ', 'ArrowLeft', 'ArrowUp', 'w', 'a', 's', 'd', 'Enter', 'ArrowDown'], LEAVE = /log ?out|sign ?out|delete|remove|reset|clear all|erase|buy|pay|quit|exit/i;
+  function fill(el) {
+    var t = (el.type || '').toLowerCase(), v = { email: 'test@example.com', number: '5', range: el.max || '5', tel: '5550100', url: 'https://example.com', date: '2026-01-15', time: '10:30', month: '2026-01', color: '#336699' }[t] || 'Test 123';
+    if (t === 'checkbox' || t === 'radio') { el.click(); return } if (/^(file|hidden|submit|button|reset|image)$/.test(t)) { if (t !== 'file' && t !== 'reset') el.click(); return }
+    if (el.tagName === 'SELECT') { if (el.options.length > 1) el.selectedIndex = (el.selectedIndex + 1) % el.options.length } else { var d = Object.getOwnPropertyDescriptor(el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype, 'value'); el.focus(); d.set.call(el, v) }
+    el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true }))
+  }
+  function blank() {   // is there anything on the screen?
+    if ((D.body ? D.body.innerText : '').trim().length > 1) return false;
+    var big = [].filter.call(D.querySelectorAll('canvas'), seen); if (!big.length) return !D.querySelector('img,svg,video,button,input,iframe,[style*=background]');
+    return big.every(function (c) { try { var s = D.createElement('canvas'); s.width = s.height = 24; var x = gc.call(s, '2d'); x.drawImage(c, 0, 0, 24, 24); var p = x.getImageData(0, 0, 24, 24).data, k = {}; for (var i = 0; i < p.length; i += 4) k[(p[i] >> 3) + ',' + (p[i + 1] >> 3) + ',' + (p[i + 2] >> 3) + ',' + (p[i + 3] >> 5)] = 1; return Object.keys(k).length < 2 } catch (_) { return false } })
+  }
+  function step(i) {
+    var w = innerWidth, h = innerHeight, list = things(), fresh = list.filter(function (e) { return !pressed[e.tagName + name(e)] && !LEAVE.test(name(e)) });
+    list.forEach(function (e) { if (!alive(e)) bug('the button "' + name(e) + '" does nothing: no code listens to it') });
+    dead = !fresh.length && !D.querySelector('canvas') ? dead + 1 : 0;
+    var el = fresh[0] || (rnd() < 0.3 ? list.filter(function (e) { return !LEAVE.test(name(e)) })[Math.floor(rnd() * list.length)] : null);
+    if (el) {
+      var id = el.tagName + name(el); pressed[id] = name(el); presses++; last = 'pressing "' + name(el) + '"'; try { el.scrollIntoView({ block: 'center', behavior: 'instant' }) } catch (_) { }
+      if (/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) { fill(el); return }
+      var r = el.getBoundingClientRect(), x = r.left + r.width / 2, y = r.top + r.height / 2; down(el, x, y); setTimeout(function () { up(el, x, y); if (el.isConnected) { if (el.click) el.click(); else ev(el, 'click', MouseEvent, x, y) } }, 40); return
+    }
+    var k = KEYS[i % KEYS.length], px = w * (0.05 + 0.9 * rnd()), py = h * (0.15 + 0.8 * rnd()), t = D.elementFromPoint(px, py) || D.body; if (!t || (t.closest && t.closest('a[href]')) || LEAVE.test(name(t).slice(0, 12))) t = D.querySelector('canvas') || D.body;
+    presses++; last = 'tapping, swiping and the key ' + (k === ' ' ? 'Space' : k); key(k, 'keydown'); down(t, px, py); var dx = (rnd() - 0.5) * 160, dy = (rnd() - 0.5) * 160;
+    setTimeout(function () { move(t, px + dx / 2, py + dy / 2) }, 30); setTimeout(function () { move(t, px + dx, py + dy) }, 60); setTimeout(function () { up(t, px + dx, py + dy); if (Math.abs(dx) + Math.abs(dy) < 60) ev(t, 'click', MouseEvent, px, py); key(k, 'keyup') }, 95)
+  }
+  var ID = Math.random().toString(36).slice(2), OF = W.fetch, T = 0, dead = 0;
+  function tell() { try { OF.call(W, '/__aura/report', { method: 'POST', keepalive: true, body: JSON.stringify({ id: ID, w: innerWidth, bugs: bugs, notes: notes, presses: presses, pressed: Object.keys(pressed).map(function (k) { return pressed[k] }), frames: frames, last: last, idle: dead, steps: T }) }).catch(function () { }) } catch (_) { } }
+  function go() {
+    if (W.__auraGo) return; W.__auraGo = 1;
+    setTimeout(function () {
+      if (blank()) setTimeout(function () { if (blank()) { bug('the screen is empty: no text, no picture and nothing drawn'); tell() } }, 2500);
+      var over = D.documentElement.scrollWidth - innerWidth; if (over > 12 && getComputedStyle(D.body).overflowX !== 'hidden' && getComputedStyle(D.documentElement).overflowX !== 'hidden') bug('the page is ' + over + ' px wider than a screen of ' + innerWidth + ' px: it slides sideways on a phone');
+      if (innerWidth < 500 && !D.querySelector('meta[name=viewport]')) bug('there is no <meta name="viewport">: on a phone the page is tiny');
+      (function loop() { try { step(T++) } catch (e) { note('test player: ' + e.message) } if (T === 50) D.dispatchEvent(new Event('visibilitychange')); tell(); setTimeout(loop, 130) })()
+    }, 700)
+  }
+  tell();
+  if (D.readyState === 'complete') go(); else { W.addEventListener('load', go); setTimeout(go, 6000) }
+})();
+"""
+_WEB_FRAMES = ("<!doctype html><title>test</title><body style='margin:0;background:#888'>"
+               "<iframe src='%s' width=390 height=780 style='border:0' allow='autoplay;fullscreen'></iframe>"
+               "<iframe src='%s' width=780 height=390 style='border:0;vertical-align:top' allow='autoplay;fullscreen'></iframe>")
+
+
+def _web_try(path, alone=True):
+    """plays the page. Returns {"bugs": [...], "notes": [...], "presses": n, "buttons": [...]}, or None when it could not be tried here"""
+    import tempfile
+    from http.server import SimpleHTTPRequestHandler
+    try:
+        exe = None if os.environ.get("AURA_WEB_TEST") == "0" else _browser_exe()
+    except Exception:
+        exe = None
+    if not exe:
+        return None
+    root, page = os.path.dirname(os.path.realpath(path)), os.path.basename(path)
+    seen, missing, beside, state = {}, set(), set(), {"first": 0.0, "last": 0.0}
+    tag = b'<script src="/__aura/player.js"></script>'
+    start = "/" + urllib.parse.quote(page)
+
+    class Web(SimpleHTTPRequestHandler):
+        protocol_version = "HTTP/1.1"
+
+        def log_message(self, *x):
+            pass
+
+        def give(self, body, mime, code=200):
+            self.send_response(code)
+            self.send_header("Content-Type", mime)
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(body)
+
+        def do_POST(self):
+            body = self.rfile.read(min(int(self.headers.get("Content-Length") or 0), 4 << 20))
+            if self.path != "/__aura/report":
+                return self.give(b"{}", "application/json", 404)
+            try:
+                d = json.loads(body.decode("utf-8", "replace"))
+                seen[str(d.get("id"))] = d
+                state["last"] = time.time()
+                state["first"] = state["first"] or state["last"]
+            except Exception:
+                pass
+            self.give(b"{}", "application/json")
+
+        def do_GET(self):
+            p = urllib.parse.unquote(self.path.split("?")[0].split("#")[0])
+            if p == "/__aura/player.js":
+                return self.give(WEB_PLAYER.encode(), "text/javascript; charset=utf-8")
+            if p == "/__aura/frames":
+                return self.give((_WEB_FRAMES % (start, start)).encode(), "text/html; charset=utf-8")
+            full = os.path.realpath(os.path.join(root, p.lstrip("/")))
+            if os.path.isdir(full):
+                full = os.path.join(full, "index.html")
+            if not full.startswith(root.rstrip("/") + "/") or not os.path.isfile(full):
+                if p != "/favicon.ico":
+                    missing.add(p)
+                return self.give(b"not found", "text/plain", 404)
+            if p != "/" + page and p != "/favicon.ico":
+                beside.add(p.lstrip("/"))
+            with open(full, "rb") as f:
+                body = f.read()
+            mime = self.guess_type(full)
+            if full.lower().endswith((".html", ".htm")):
+                m = re.search(rb"<head[^>]*>|<html[^>]*>|<!doctype[^>]*>", body, re.I)
+                at = m.end() if m else 0
+                body, mime = body[:at] + tag + body[at:], "text/html; charset=utf-8"
+            self.give(body, mime)
+
+        do_HEAD = do_GET
+
+    d = tempfile.mkdtemp(prefix="aura-web-")
+    srv = ThreadingHTTPServer(("127.0.0.1", 0), Web)
+    srv.daemon_threads = True
+    srv.handle_error = lambda *x: None   # the browser closing a connection is no news
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    p, hung = None, False
+    try:
+        port = _proxy_start()
+        cmd = [exe, "--headless=new", "--no-sandbox", "--mute-audio", "--hide-scrollbars", "--no-first-run", "--window-size=1200,820",
+               "--autoplay-policy=no-user-gesture-required", "--use-angle=swiftshader", "--enable-unsafe-swiftshader", "--disable-extensions",
+               "--disable-background-timer-throttling", "--disable-renderer-backgrounding", "--user-data-dir=" + os.path.join(d, "u")] + BROWSER_ARGS
+        if port:
+            cmd.append("--proxy-server=http://127.0.0.1:%d" % port)
+        p = subprocess.Popen(cmd + ["http://127.0.0.1:%d/__aura/frames" % srv.server_address[1]], stdin=subprocess.DEVNULL,
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True, cwd=d)
+        end = time.time() + 30   # a slow machine needs a while to open the browser
+        while time.time() < end and p.poll() is None:
+            time.sleep(0.1)
+            now = time.time()
+            if not state["first"]:
+                continue
+            if now - state["first"] > WEB_SECONDS and now - state["last"] < 3:
+                break
+            if now - state["last"] > 8:
+                hung = True
+                break
+            end = max(end, state["first"] + WEB_SECONDS + 9)
+            live = [x for x in seen.values() if x.get("steps")]
+            if len(live) >= 2 and all(x.get("idle", 0) > 14 for x in live):   # a page without a game, and every button was pressed
+                break
+    except Exception as e:
+        sys.stderr.write("aura: the page could not be tried: %s\n" % e)
+        return None
+    finally:
+        if p is not None and p.poll() is None:
+            try:
+                os.killpg(p.pid, signal.SIGKILL)
+            except OSError:
+                pass
+            p.wait()
+        srv.shutdown()
+        srv.server_close()
+        shutil.rmtree(d, ignore_errors=True)
+    if not seen:
+        return None
+    bugs, notes = {}, {}
+    for x in seen.values():
+        for src, dst in ((x.get("bugs"), bugs), (x.get("notes"), notes)):
+            for k, v in (src or {}).items():
+                e = dst.setdefault(k, {"n": 0, "after": v.get("after"), "w": set()})
+                e["n"] += v.get("n", 1)
+                e["w"].add("sideways" if x.get("w", 0) > 500 else "upright")
+    # a library from another site: a wrong address is a bug, but when this machine cannot reach it nothing can be said about the page
+    unsure = False
+    for k in list(notes):
+        m = re.match(r"(?:script|link) cannot be loaded: (https?://\S+)", k)
+        if m:
+            if _web_gone(m.group(1)):
+                bugs[k + " (there is no such file at this address)"] = notes.pop(k)
+            else:
+                unsure = True
+    state_of = ("the button ", "the screen is", "the page is", "there is no <meta")   # true of the page as it is, not after one action
+    out = ["%s%s%s" % (k, "" if k.startswith(state_of) else "%s, after %s" % (" (%d times)" % e["n"] if e["n"] > 1 else "", e["after"]),
+                       ", only %s" % list(e["w"])[0] if len(e["w"]) == 1 and len(seen) > 1 else "")
+           for k, e in sorted(bugs.items(), key=lambda y: -y[1]["n"])]
+    told = " ".join(out)
+    out += ["it asks for %s, and there is no such file" % m for m in sorted(missing) if m not in told][:8]
+    if hung:
+        w = max(seen.values(), key=lambda y: y.get("steps", 0))
+        out.insert(0, "the page froze (an endless loop?), right after %s" % w.get("last"))
+    if alone and beside:
+        out.append("it needs %s from its folder, but the user gets this one file: put everything into the one HTML file (or hand over a zip)" % ", ".join(sorted(beside)[:6]))
+    return {"bugs": out[:15], "notes": sorted(notes)[:6], "presses": sum(x.get("presses", 0) for x in seen.values()), "unsure": unsure and not hung,
+            "buttons": sorted({b for x in seen.values() for b in (x.get("pressed") or [])})}
+
+
+def _web_gone(url):
+    try:
+        req = urllib.request.Request(url, method="HEAD", headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=8):
+            return False
+    except urllib.error.HTTPError as e:
+        return e.code in (404, 410)
+    except Exception:
+        return False
+
+
+def _web_page_of(path, into):
+    """the page to try: the file itself, or the index.html of a zip (unpacked into the folder `into`). None for anything else"""
+    low = path.lower()
+    if low.endswith((".html", ".htm")):
+        return path
+    if not low.endswith(".zip"):
+        return None
+    import zipfile
+    try:
+        with zipfile.ZipFile(path) as z:
+            infos = z.infolist()
+            pages = sorted((i.filename for i in infos if os.path.basename(i.filename).lower() == "index.html"), key=lambda n: (n.count("/"), n))
+            names = {i.filename for i in infos}
+            # a project that has to be built first is not a page yet
+            if not pages or pages[0].count("/") > 2 or len(infos) > 3000 or sum(i.file_size for i in infos) > 200 << 20 or \
+                    os.path.join(os.path.dirname(pages[0]), "package.json") in names:
+                return None
+            z.extractall(into)   # zipfile keeps every name inside the folder
+            return os.path.join(into, pages[0])
+    except Exception:
+        return None
+
+
+def _web_gate(task, path, what=None):
+    """None: hand it over (task["web_note"] then says how the test went), else the bug list that goes back to the AI"""
+    import tempfile
+    root = _root(task)
+    root["web_note"] = ""
+    d = tempfile.mkdtemp(prefix="aura-zip-")
+    try:
+        page = _web_page_of(path, d)
+        if not page:
+            return None
+        with open(path, "rb") as f:
+            key = hashlib.sha1(f.read()).hexdigest()
+        name = what or os.path.basename(path)
+        done = root.setdefault("web_done", {})
+        r = done.get(key)
+        if r is None:
+            live, root["live"] = root.get("live"), "Testing %s before you get it" % name[:40]
+            with WEB_LOCK:   # one browser test at a time
+                r = _web_try(page, alone=page == path)
+            root["live"] = live or "Thinking"
+            r = done[key] = r or {}
+    except Exception as e:
+        sys.stderr.write("aura: the test before handing over failed: %s\n" % e)
+        return None
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
+    if not r:
+        root["web_note"] = " It was not tried in a browser (none works on this machine): say so if you did not test it yourself."
+        return None
+    if r["unsure"] and r["bugs"]:
+        root["web_note"] = (" The test could not load a library from the internet here, so it says little. It saw: %s. Look whether that is a real bug, "
+                            "and tell the user it was not fully tested." % "; ".join(r["bugs"][:4]))
+        if root.get("wg") is not None:
+            root["wg"].told()
+        return None
+    if not r["bugs"]:
+        root["web_note"] = " Aura's test player opened it upright and sideways, tapped and pressed %d times (%d buttons) and found no error. It cannot judge the rules or the looks." % (r["presses"], len(r["buttons"]))
+        wg = root.get("wg")
+        if wg is not None:
+            wg.passed("web")
+        return None
+    tries = root.setdefault("web_tries", {})
+    tries[name] = tries.get(name, 0) + 1
+    bugs = "\n".join("- " + b for b in r["bugs"])
+    if tries[name] > WEB_REFUSALS:
+        root["web_note"] = " It still has these bugs, and you must tell the user so in plain words:\n" + bugs
+        if root.get("wg") is not None:
+            root["wg"].told()
+        return None
+    return ("NOT handed over yet: Aura's test player opened %s in a browser, upright (390 px) and sideways, pressed the buttons, tapped, swiped and "
+            "typed, and found:\n%s\n%sFind the cause of every one, repair them all together in one go, then hand it over again: it is tested again by itself."
+            % (name, bugs, ("(Not a bug, only for you to know: %s)\n" % "; ".join(r["notes"][:3])) if r["notes"] else ""))
+
+
+_ART_HTML = re.compile(r"<artifact\b([^>]*)>(.*?)</artifact>", re.S | re.I)
+
+
+def _web_artifact(task, text):
+    """a page written into the answer itself is tried too. The bug list, or None"""
+    import tempfile
+    for m in list(_ART_HTML.finditer(text or ""))[:3]:
+        body = m.group(2).strip()
+        if not re.search(r"""(type|language)\s*=\s*["']html["']""", m.group(1), re.I) or not re.search(r"<script|onclick", body, re.I):
+            continue
+        body = re.sub(r"^```\w*\n|\n```$", "", body)
+        t = re.search(r"""title\s*=\s*["']([^"']+)""", m.group(1))
+        d = tempfile.mkdtemp(prefix="aura-art-")
+        try:
+            f = os.path.join(d, "index.html")
+            with open(f, "w") as h:
+                h.write(body)
+            bad = _web_gate(task, f, t.group(1)[:60] if t else "the page")
+        finally:
+            shutil.rmtree(d, ignore_errors=True)
+        if bad:
+            return "[Aura test] Your answer was not shown to the user. " + bad
+    return None
+
+
+# ---- the light guard of every ordinary task (CoreCode and Core Killer have their own, stricter one): changed code is not called done
+# before something real was run after the last change. It never blocks a tool; it only asks, twice at most.
+_WG_CODE = re.compile(r"[^\s'\"`;|&<>()=]+\.(?:kts?|java|py|js|mjs|cjs|ts|tsx|jsx|go|rs|c|cc|cpp|h|hpp|gd|gdshader|tscn|cs|swift|dart|rb|php|html?|css|vue|svelte|sh)\b")
+_WG_TEST = re.compile(r"\baura-(apk|game\s+(test|new))\b|\bplaywright\b|\b(node|bun|deno)\s+(--test|run|test)\b", re.I)
+_WG_RUN = re.compile(r"(^|[\s;&|(/])((python3?|node|bun|deno|ruby|php|bash|sh|go\s+run|cargo\s+run|dart|godot|java|kotlin|npx|npm)\s|\./\w)", re.I)
+_WG_FAILED = re.compile(r"AURA_(GAME|APK)_FAILED|BUILD FAILED|SCRIPT ERROR|npm ERR!|error TS\d|Traceback \(most recent|\b[1-9]\d* (failed|errors?)\b|command not found")
+
+
+class WorkGuard(object):
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.files, self.n, self.ok, self.nudges, self.asked, self.failed = [], 0, True, 0, -1, False
+
+    def change(self, path):
+        with self.lock:
+            b = os.path.basename(path)
+            if b not in self.files:
+                self.files.append(b)
+            self.n += 1
+            self.ok = False
+
+    def passed(self, how="run"):
+        with self.lock:
+            # a page that works says nothing about the rest of a project
+            if how != "web" or all(re.search(r"\.(html?|css|m?js|svg)$", f, re.I) for f in self.files):
+                self.ok, self.failed = True, False
+
+    def told(self):
+        """the file went out with an honest note about its state: asking for a test on top would only cost another call"""
+        with self.lock:
+            self.asked = self.n
+
+    def saw(self, name, a, out, err):
+        """called after every tool call"""
+        if name in ("write_file", "edit_file"):
+            if not err and _WG_CODE.fullmatch(os.path.basename(str(a.get("path") or "")).replace(" ", "_")):
+                self.change(str(a["path"]))
+            return
+        if name in ("bash", "studio_shell", "studio_godot"):
+            cmd = str(a.get("command") or (("godot --headless " + str(a.get("args"))) if a.get("args") else ""))
+            if _core_mutates(cmd) and not err:
+                for f in _WG_CODE.findall(cmd)[:6]:
+                    if re.search(r"(>\s*|\btee\s+(-a\s+)?|-i\b[^|;&]*\s|\b(mv|cp|patch)\b[^|;&]*\s)['\"]?" + re.escape(f), cmd):
+                        self.change(f)
+            runs = _WG_RUN.search(cmd) and any(f in cmd for f in self.files)
+            if _CORE_CHECK.search(cmd) or _WG_TEST.search(cmd) or runs:
+                if err or _WG_FAILED.search(out or ""):
+                    with self.lock:
+                        self.failed = not self.ok
+                else:
+                    self.passed()
+            return
+        if name.startswith("browser_") and name not in ("browser_open", "browser_handoff", "browser_close") and not err:
+            self.passed("web")
+
+    def due(self):
+        with self.lock:
+            return not self.ok and self.nudges < 2 and self.asked != self.n
+
+    def note(self):
+        if not self.due():
+            return None
+        with self.lock:
+            self.nudges += 1
+            self.asked = self.n
+            return ("[Aura test] You changed %s%s, and %s after your last change. The user must not be the one who finds the bugs. Test it now, all in "
+                    "one go: run the project's build and its tests (none: run the program itself with real and with wrong input; a page or web game: "
+                    "hand it over with send_file, which plays it first; a Godot game: aura-game test <project>, then aura-apk). Collect every "
+                    "error, repair them together, and check once more. Your last answer was not shown, so write it again at the end, and say in one line "
+                    "what you tested. If it truly cannot be tested here, say plainly that it is not tested."
+                    % (", ".join(self.files[:6]), " and more" if len(self.files) > 6 else "",
+                       "the last test failed" if self.failed else "nothing was run"))
+
+
 def _send_file(task, a):
     """The file goes where the user keeps files (Settings > Files Aura sends): uploaded from here to their GitHub, Google Drive, storage
     or a free file host, so the phone keeps only a link; or, the default, a copy is kept apart (so a later build or clean-up cannot
@@ -5120,6 +5553,9 @@ def _send_file(task, a):
         path = os.path.join(AGENT_WORK, path)
     if not os.path.isfile(path):
         return "ERROR: no such file: " + path, True
+    bad = _web_gate(task, path, os.path.basename(str(a.get("name") or "").strip()) or None)
+    if bad:
+        return bad, True
     size = os.path.getsize(path)
     st = task.get("store") or {}
     kind = st.get("kind") if st.get("kind") in STORE_MAX else ""
@@ -5156,8 +5592,8 @@ def _send_file(task, a):
     if up:
         sent.update(up)
         task["sent_file"] = sent
-        return "Sent %s (%s) to the user's chat: it is kept in %s and shows as a card they can open or download. Link: %s" % (
-            name, _human(size), up["label"], up["url"]), False
+        return "Sent %s (%s) to the user's chat: it is kept in %s and shows as a card they can open or download. Link: %s%s" % (
+            name, _human(size), up["label"], up["url"], _root(task).get("web_note") or ""), False
     if fail:
         sent["store_failed"] = kind   # the app can still put it there from the phone (the free host)
         sent["reason"] = fail
@@ -5167,7 +5603,7 @@ def _send_file(task, a):
         note = " (This machine cannot reach the free file hosts, so the app uploads it from the phone and keeps only the link.)"
     elif fail:
         note = " (It could not be kept in %s: %s. It went to the phone instead.)" % (STORE_NAMES[kind], fail)
-    return "Sent %s (%s) to the user's chat: it shows as a card they can download, share or open.%s" % (name, _human(size), note), False
+    return "Sent %s (%s) to the user's chat: it shows as a card they can download, share or open.%s%s" % (name, _human(size), note, _root(task).get("web_note") or ""), False
 
 
 # ---- where the user keeps files (Settings > Files Aura sends); uploads go straight from this machine
@@ -6887,8 +7323,31 @@ def _agent_tool(name, args_json, task):
             pass   # the card is a help for the user, never a reason for a step to fail
     cc = task.get("cc")
     if cc is None:
-        return _agent_tool_raw(name, args_json, task)
+        out, err = _agent_tool_raw(name, args_json, task)
+        wg = _root(task).get("wg")
+        if wg is not None:
+            try:
+                a = json.loads(args_json or "{}")
+                wg.saw(name, a if isinstance(a, dict) else {}, out, err)
+            except Exception:
+                pass   # the guard only asks for a test: it never breaks a step
+        return out, err
     return cc.run(name, args_json, task, _agent_tool_raw)
+
+
+def _tried_apk(task, a):
+    """make_game_apk packs a page on the phone: the page is tried here first"""
+    import tempfile
+    d = tempfile.mkdtemp(prefix="aura-apk-")
+    try:
+        path = os.path.expanduser(str(a.get("cloud_path") or ""))
+        if a.get("content"):
+            path = os.path.join(d, "index.html")
+            with open(path, "w") as f:
+                f.write(str(a["content"]))
+        return _web_gate(task, path, str(a.get("name") or "the game")) if path and os.path.isfile(path) else None
+    finally:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 def _agent_tool_raw(name, args_json, task):
@@ -6903,7 +7362,11 @@ def _agent_tool_raw(name, args_json, task):
         if name == "generate_image":
             return _gen_image(task, a)
         if name in _phone_tool_names(task):
-            return _phone_tool(task, name, a)
+            bad = _tried_apk(task, a) if name == "make_game_apk" else None
+            if bad:
+                return bad, True
+            text, err = _phone_tool(task, name, a)
+            return text + ("" if err or name != "make_game_apk" else str(_root(task).get("web_note") or "")), err
         web = _browser_tool(name, a, task)
         if web is not None:
             return web
@@ -7277,6 +7740,11 @@ def _agent_run(tid):
                 reasoning = m.get("reasoning_content") or ""
                 # CoreCode: an answer that calls unchecked changes done is not shown; the AI is sent to check first
                 premature = not calls and not cut and not quiet and task.get("cc") is not None and task["cc"].end_due() and not task.get("inbox")
+                # the same for every other task, and a page written into the answer is tried before the user sees it
+                wg, test_note = task.get("wg"), None
+                if not calls and not cut and not quiet and not premature and not task.get("inbox") and task.get("test_notes", 0) < 4:
+                    test_note = (wg.note() if wg is not None else None) or _web_artifact(task, _split_think(text)[0])
+                    premature = bool(test_note)
                 # it stopped its work to let the user pick what it can pick itself: it takes its own best option and finishes the job
                 menu = None
                 if not calls and not cut and not quiet and not premature and tools_used and task.get("picks", 0) < 2 and not task.get("inbox"):
@@ -7308,6 +7776,11 @@ def _agent_run(tid):
                     if _drain_inbox(task, msgs):   # the user said something while the answer was being written: answer that too
                         continue
                     if _drain_watches(task, msgs):   # a watch saw something meanwhile
+                        continue
+                    if test_note:
+                        task["test_notes"] = task.get("test_notes", 0) + 1
+                        msgs.append({"role": "user", "content": test_note})
+                        task["next_live"] = "Testing its work"
                         continue
                     if not quiet and task.pop("heard", False) and task.get("go_ons", 0) < 4:
                         # it answered the user's message but stopped there: the work it was doing is not dropped
@@ -7487,6 +7960,8 @@ def _agent_start(data):
             AGENTS[tid]["cc"] = CoreGuard(tid, strike=2, name="Core Killer")
         elif AGENTS[tid]["forge"]:
             AGENTS[tid]["cc"] = CoreGuard(tid)
+        else:
+            AGENTS[tid]["wg"] = WorkGuard()
     threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()
     return tid
 

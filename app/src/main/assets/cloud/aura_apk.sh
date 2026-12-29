@@ -14,7 +14,7 @@
 # published game must be signed with the same key), unless the project's preset names a keystore of its own.
 # AURA_APK_CHECK=0 skips both game checks, AURA_APK_DRAFT=1 only the look at it (a rough draft the user asked for).
 # AURA_APK_SCENE=res://level.tscn looks at that scene instead of the first one (when the first one is a plain menu).
-AURA_APK_VERSION=3
+AURA_APK_VERSION=4
 set -u
 S="$HOME/aura-studio"; SDK="$S/android-sdk"
 export JAVA_HOME="$S/jdk17"
@@ -137,13 +137,13 @@ if [ "${AURA_APK_CHECK:-1}" != 0 ]; then
   fi
 fi
 
-# a game started with aura-game has a test player: no APK of a game with bugs
-if [ "${AURA_APK_CHECK:-1}" != 0 ] && [ -f "$P/game/test.gd" ] && command -v aura-game >/dev/null 2>&1; then
+# the test player of aura-game plays every game: no APK of a game with bugs
+if [ "${AURA_APK_CHECK:-1}" != 0 ] && command -v aura-game >/dev/null 2>&1 && { [ -f "$P/game/test.gd" ] || grep -q AURA_ANY_GAME "$(command -v aura-game)"; }; then
   if ! aura-game test "$P" >"$LOG.test" 2>&1; then
     grep -vE '^TEST ok|^AURA_GAME' "$LOG.test" | tail -24
     fail "the test player found bugs in the game (above). Repair them, run aura-game test $NAME until it finds none, then aura-apk again."
   fi
-  say "the test player pressed every button and played three levels: no bug found"
+  say "the test player pressed the buttons and played the game: no bug found"
 fi
 
 if [ "${AURA_APK_CHECK:-1}" != 0 ] && [ "${AURA_APK_DRAFT:-0}" != 1 ]; then
@@ -161,6 +161,9 @@ if [ "${AURA_APK_CHECK:-1}" != 0 ] && [ "${AURA_APK_DRAFT:-0}" != 1 ]; then
     timeout 240 xvfb-run -a -s "-screen 0 2400x2400x24" godot --path "$P" --rendering-driver opengl3 --audio-driver Dummy \
       --write-movie "$SHOTS/look.png" --fixed-fps 10 --quit-after 50 ${AURA_APK_SCENE:-} >"$LOG.look" 2>&1
     mid="$(ls "$SHOTS"/look*.png 2>/dev/null | sed -n 25p)"; last="$(ls "$SHOTS"/look*.png 2>/dev/null | tail -1)"
+    if grep -qE 'SCRIPT ERROR|SHADER ERROR' "$LOG.look"; then
+      grep -E 'SCRIPT ERROR|SHADER ERROR' -A2 "$LOG.look" | head -12; fail "the game printed errors while it was drawn (above): repair them first"
+    fi
     if [ -n "$last" ]; then
       seen="$(timeout 60 python3 -I - ${mid:+"$mid"} "$last" 2>/dev/null <<'PY'
 import sys, zlib, struct

@@ -88,4 +88,20 @@ class AuraGameScriptTest {
         assertTrue(game().contains("aura-game new <project> <kind>"))
         assertFalse(File(s, "projects/x").exists())
     }
+
+    /** a Godot project that did not start from aura-game is played too, by the general player */
+    @Test fun any_other_godot_game_is_played_as_well() {
+        val p = File(s, "projects/own"); put(File(p, "project.godot"), "config_version=5\n"); put(File(p, "main.gd"), "extends Node\n")
+        val g = File(s, "bin/godot")
+        fun godot(body: String) = g.writeText("#!/usr/bin/env bash\ncase \"$*\" in *play.gd*) $body;; esac\n")
+        godot("echo 'TEST ok played a minute of game time'; echo 'ERROR: 2 RID allocations'; echo '   at: core.cpp:1'")
+        game("test", "own").let { assertTrue(it, it.trim().endsWith("AURA_GAME_OK the test player found no bug")) }
+        assertTrue(File(s, "work/play.gd").readText().let { it.startsWith("extends SceneTree") && "InputEventScreenTouch" in it })
+        godot("echo 'SCRIPT ERROR: Nonexistent function buy'; echo '   at: x (res://main.gd:4)'; echo 'TEST ok played a minute of game time'")
+        game("test", "own").let { assertTrue(it, "Nonexistent function buy" in it && "res://main.gd:4" in it && "AURA_GAME_FAILED" in it) }
+        godot("echo 'ERROR: Invalid Task ID'; echo '   at: pool.cpp:4'; echo '  [0] show (res://main.gd:9)'; echo 'TEST ok played a minute of game time'")
+        game("test", "own").let { assertTrue(it, "Invalid Task ID" in it && "AURA_GAME_FAILED" in it) }
+        godot("exit 139")
+        game("test", "own").let { assertTrue(it, "the game crashed (exit 139)" in it && "AURA_GAME_FAILED" in it) }
+    }
 }
