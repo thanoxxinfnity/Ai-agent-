@@ -38,6 +38,16 @@ class SkillLibraryTest {
         for ((q, want) in listOf("blender car vehicle model" to "blender-vehicle-artist", "3d head from face video" to "face-3d", "make a 3d avatar of my face" to "face-3d", "blender character rig bones" to "blender-character-rigging", "threejs game effects explosions" to "threejs-aaa-vfx-builder", "godot 3 api errors in godot 4" to "godot-4-api-pitfalls"))
             assertTrue("$q -> ${SkillLibrary.find(all, q).map { it.name }}", SkillLibrary.find(all, q, 5).any { it.name == want })
         val section = guide("game-dev").substringAfter("## 3.").substringBefore("## 5."); assertEquals(emptyList<String>(), Regex("`([^`]+)`").findAll(section).map { it.groupValues[1] }.filter { it !in names }.toList())
+        // game-maker: the page is bundled, its parts are library rows of this repository's own kit, and the page names every part and only parts that exist
+        val maker = guide("game-maker"); val parts = all.filter { it.repo == "thanoxxinfnity/Ai-agent-" }
+        assertEquals(File("../kits/game-maker").listFiles()!!.filter { it.name.endsWith(".md") }.map { "game-maker-" + it.name.removeSuffix(".md") }.sorted(), parts.map { it.name }.sorted())
+        for (p in parts) {
+            assertTrue(p.name, p.name in maker || (p.name.startsWith("game-maker-open-world-") && "`-${p.name.last()}`" in maker))
+            assertTrue(p.name, java.security.MessageDigest.getInstance("SHA-256").digest(File("../" + p.path).readBytes()).joinToString("") { "%02x".format(it) }.startsWith(p.hash))
+            assertTrue("one commit for the page and the parts", "/${p.sha}/kits/game-maker" in maker)
+        }
+        assertEquals(emptyList<String>(), Regex("`(game-maker-[a-z0-9-]+)`").findAll(maker).map { it.groupValues[1] }.filter { n -> parts.none { it.name == n } }.toList())
+        assertTrue("game-maker" in guide("game-dev") && "skill game-maker" in app.runner.windowPrompt())
         for (w in listOf("ui-ux-pro-max", "extract-design", "react-bits", "3d-world-building", "impeccable")) assertTrue(w, w in names && "`$w`" in guide("pro-website"))
         assertTrue(app.store.enabledSkills().map { it.name }.containsAll(listOf("game-dev", "pro-website", "realistic-graphics", "game-sound")))
         // every game gets the order of work, the twelve effects and sound without being asked: told to each model, and spelled out in the guides
