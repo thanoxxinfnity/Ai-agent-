@@ -20,8 +20,8 @@ object FreeCatalog {
 
     fun entry(id: String) = all.firstOrNull { it.id == id }
 
-    /** The provider the user has connected for this entry, if any. */
-    fun connected(e: Entry, providers: List<Provider>) = providers.firstOrNull { it.baseUrl.trimEnd('/') == e.baseUrl }
+    /** The provider the user has connected for this entry, if any. One with a key is the user's own at the same address, and stays as they set it. */
+    fun connected(e: Entry, providers: List<Provider>) = providers.firstOrNull { it.baseUrl.trimEnd('/') == e.baseUrl && it.apiKey.isBlank() }
 
     /** Model ids to offer. Kilo lists hundreds of paid models too: only the ones its own list marks as free are kept. */
     suspend fun models(e: Entry): ModelList = withContext(Dispatchers.IO) {

@@ -490,7 +490,7 @@ fun SettingsScreen(vm: MainVM) {
                                 Column(Modifier.weight(1f)) {
                                     Text(p.name, color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
                                     Text(
-                                        "${p.models.size} models  -  ${when (p.wire) { "responses" -> "Responses API"; "anthropic" -> "Anthropic Messages"; "gemini" -> "Google AI API"; "auto" -> "Auto format"; else -> "Chat API" }}",
+                                        "${p.models.size} models${when (p.pick) { "free" -> " (free only)"; "paid" -> " (paid only)"; else -> "" }}  -  ${when (p.wire) { "responses" -> "Responses API"; "anthropic" -> "Anthropic Messages"; "gemini" -> "Google AI API"; "auto" -> "Auto format"; else -> "Chat API" }}",
                                         color = A.dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                                     )
                                 }
@@ -729,7 +729,8 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
     var priceMap by remember(route) { mutableStateOf(existing?.prices ?: emptyMap()) }
     var fallbackId by remember(route) { mutableStateOf(existing?.fallbackId ?: "") }
     var limitedNote by remember(route) { mutableStateOf(false) }
-    val priceFilter by vm.extras.priceFilter.collectAsState()
+    // a provider set to free or paid lists just those; the rest is one tap away. This belongs to this provider alone
+    var showOff by remember(route) { mutableStateOf(false) }
 
     fun build() = Provider(
         id = existing?.id ?: Ids.id(), name = name.trim(), baseUrl = baseUrl.trim().trimEnd('/'), apiKey = apiKey.trim(), wire = wire,
@@ -742,12 +743,12 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
     fun usable(m: String) = (blockedMap[m] ?: com.aura.agent.net.ModelGuard.heuristic(m)) == null
     /** takes over which models are off; the default is always one that is on */
     fun choose(now: Set<String>, how: String) {
-        off = now; pick = how; pickNote = ""
+        off = now; pick = how; pickNote = ""; if (how != "own") showOff = false
         if (defaultModel.isBlank() || defaultModel in now) defaultModel = models.firstOrNull { it !in now && usable(it) }.orEmpty()
     }
     val badHeader = remember(headers) { com.aura.agent.net.Llm.headerProblem(headers) }
 
-    val filtered = remember(models, query, priceFilter, freeList, blockedMap) { models.filter { (query.isBlank() || it.contains(query, true)) && (blockedMap[it] ?: com.aura.agent.net.ModelGuard.heuristic(it)) == null && when (priceFilter) { "free" -> it in freeList; "paid" -> it !in freeList; else -> true } } }
+    val filtered = remember(models, query, pick, off, showOff, blockedMap) { models.filter { (query.isBlank() || it.contains(query, true)) && (blockedMap[it] ?: com.aura.agent.net.ModelGuard.heuristic(it)) == null && (showOff || it !in off || (pick != "free" && pick != "paid")) } }
 
     Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding().imePadding()) {
         TopBar(if (existing == null) "New provider" else "Edit provider", { vm.go(Route.Settings) }) {
@@ -860,8 +861,11 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                     }
                     Text(pickNote.ifBlank { "Only chosen models appear in Aura. Tap a circle to add or remove one, tap a name to make it the default." }, color = if (pickNote.isBlank()) A.dim else A.accent, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp).testTag("choose-note"))
                 }
-                if (models.isNotEmpty()) Text("Show", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 2.dp))
-                PriceFilterRow(priceFilter, { vm.extras.setPriceFilter(it) }, Modifier.padding(top = 6.dp)); if (!priced && models.isNotEmpty()) Text(stringResource(R.string.price_unknown), color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 4.dp)) }
+                val rest = models.count { it in off && usable(it) }
+                if (rest > 0 && (pick == "free" || pick == "paid")) Text(
+                    if (showOff) "Hide the models that are not chosen" else "Show $rest more that ${if (rest == 1) "is" else "are"} not chosen", color = A.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium,
+                    modifier = Modifier.testTag("show-off").clip(PillShape).clickable { showOff = !showOff }.padding(horizontal = 4.dp, vertical = 10.dp))
+                if (!priced && models.isNotEmpty()) Text(stringResource(R.string.price_unknown), color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 4.dp)) }
             items(filtered.take(300), key = { it }) { m ->
                 val sel = m == defaultModel
                 val why = blockedMap[m] ?: com.aura.agent.net.ModelGuard.heuristic(m)

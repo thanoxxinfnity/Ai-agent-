@@ -706,10 +706,10 @@ class Extras(ctx: Context) {
     fun updateFileStore(f: (FileStoreConfig) -> FileStoreConfig) = setFileStore(f(_fileStore.value))
 
     // ---- model price filter ----
-    private val _priceFilter = MutableStateFlow(prefs.getString("priceFilter", "all").let { if (it == "free" || it == "paid") it!! else "all" })
-    /** which models the pickers show: "all", "free" or "paid" */
+    private val _priceFilter = MutableStateFlow(prefs.getString("pickerPrice", "all").let { if (it == "free" || it == "paid") it!! else "all" })
+    /** which models the chat's model list shows: "all", "free" or "paid". Which ones a provider uses at all is its own choice (Provider.pick) */
     val priceFilter: StateFlow<String> = _priceFilter.asStateFlow()
-    fun setPriceFilter(v: String) { val c = if (v == "free" || v == "paid") v else "all"; _priceFilter.value = c; prefs.edit().putString("priceFilter", c).apply() }
+    fun setPriceFilter(v: String) { val c = if (v == "free" || v == "paid") v else "all"; _priceFilter.value = c; prefs.edit().putString("pickerPrice", c).apply() }
 
     // ---- GitHub pushes ----
     private val _askPush = MutableStateFlow(prefs.getBoolean("askBeforePush", true))

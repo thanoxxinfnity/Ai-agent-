@@ -681,7 +681,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
             "pollinations" -> Triple("Pollinations (no key)", "https://text.pollinations.ai/openai", "https://text.pollinations.ai/models")
             else -> error("unknown connector")
         }
-        val existing = store.providers.value.firstOrNull { it.baseUrl == base }
+        val existing = store.providers.value.firstOrNull { it.baseUrl == base && it.apiKey.isBlank() }
         val draft = existing ?: Provider(id = Ids.id(), name = name, baseUrl = base, modelsUrl = models)
         val full = Llm.listModelsFull(draft)
         val list = full.models

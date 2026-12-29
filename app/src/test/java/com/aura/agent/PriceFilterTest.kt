@@ -94,18 +94,33 @@ class ModelPickerPriceUiTest : UiBase() {
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
 class ProviderEditorPriceUiTest : UiBase() {
-    @Test fun the_provider_editor_also_has_the_filter_and_the_badge_for_custom_endpoints() {
+    private fun see(m: String): Boolean { rule.onNodeWithTag("editor-list").performScrollToNode(hasTestTag("use-$m")); rule.waitForIdle(); return text(m) }
+    private fun gone(t: String) = rule.onAllNodesWithText(t).fetchSemanticsNodes().isEmpty()
+
+    @Test fun free_in_one_provider_and_paid_in_another_stay_apart() {
         rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
-        val st = vm().store
-        st.upsertProvider(Provider("E", "Custom", "http://x/v1", "k", models = listOf("alpha-m", "beta-free-m"), defaultModel = "alpha-m", free = listOf("beta-free-m"), priced = true))
-        vm().extras.setPriceFilter("all")
-        rule.runOnUiThread { vm().go(Route.Provider("E")) }; rule.waitForIdle()
-        rule.onNodeWithTag("editor-list").performScrollToNode(hasTestTag("price-free")); rule.waitForIdle()
-        rule.onNodeWithTag("editor-list").performScrollToNode(hasText("beta-free-m")); rule.waitForIdle()
-        assertTrue(text("beta-free-m")); assertEquals(1, rule.onAllNodesWithTag("free-badge", useUnmergedTree = true).fetchSemanticsNodes().size)
-        rule.onNodeWithTag("price-free").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle()
-        assertTrue(text("beta-free-m")); assertTrue("paid model hidden", rule.onAllNodesWithText("alpha-m").fetchSemanticsNodes().isEmpty())
-        vm().extras.setPriceFilter("all")
+        val st = vm().store; st.providers.value.forEach { st.deleteProvider(it.id) }
+        // the same service twice: one meant for its free models, one for its paid ones
+        for (id in listOf("F", "D")) st.upsertProvider(Provider(id, "Prov $id", "http://x/v1", "k", models = listOf("alpha-m", "beta-m"), defaultModel = "alpha-m", free = listOf("beta-m"), priced = true))
+        fun open(id: String) { rule.runOnUiThread { vm().go(Route.Provider(id)) }; rule.waitForIdle() }
+        fun models(id: String) = st.providers.value.first { it.id == id }.models
+        open("F"); tap("choose-free"); assertTrue("only the free one is listed", see("beta-m") && gone("alpha-m")); tap("save-provider")
+        assertEquals(listOf("beta-m"), models("F")); assertEquals("the other one is untouched", listOf("alpha-m", "beta-m"), models("D"))
+        open("D"); rule.onNodeWithTag("editor-list").performScrollToNode(hasTestTag("use-beta-m")); assertTrue("the other one still lists everything", see("alpha-m") && see("beta-m"))
+        tap("choose-paid"); assertTrue(see("alpha-m") && gone("beta-m")); tap("save-provider")
+        assertEquals(listOf("alpha-m"), models("D")); assertEquals(listOf("beta-m"), models("F"))
+        open("F"); rule.onNodeWithTag("editor-list").performScrollToNode(hasTestTag("use-beta-m")); assertTrue(gone("alpha-m"))
+        assertEquals(1, rule.onAllNodesWithTag("free-badge", useUnmergedTree = true).fetchSemanticsNodes().size)
+        tap("show-off"); rule.onNodeWithTag("editor-list").performScrollToNode(hasTestTag("use-alpha-m")); assertTrue("the rest is one tap away", text("alpha-m"))
+        // a filter in the chat's model list is no choice for any provider
+        vm().extras.setPriceFilter("paid"); open("F"); rule.onNodeWithTag("editor-list").performScrollToNode(hasTestTag("use-beta-m")); vm().extras.setPriceFilter("all")
+        assertEquals(listOf("beta-m"), models("F"))
+    }
+
+    @Test fun a_free_connection_never_takes_over_a_provider_with_a_key() {
+        val e = com.aura.agent.net.FreeCatalog.entry("kilo")!!
+        val own = Provider("own", "Mine", e.baseUrl, "k", pick = "paid"); assertNull(com.aura.agent.net.FreeCatalog.connected(e, listOf(own)))
+        assertEquals("free", com.aura.agent.net.FreeCatalog.connected(e, listOf(own, own.copy(id = "free", apiKey = "")))!!.id)
     }
 
     private fun tap(tag: String) { rule.onNodeWithTag("editor-list").performScrollToNode(hasTestTag(tag)); rule.waitForIdle(); rule.onNodeWithTag(tag).performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle() }
@@ -137,7 +152,7 @@ class ProviderEditorPriceUiTest : UiBase() {
         rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
         vm().store.upsertProvider(Provider("U", "Unpriced", "http://x/v1", "k", models = listOf("m1", "m2"), defaultModel = "m1"))
         rule.runOnUiThread { vm().go(Route.Provider("U")) }; rule.waitForIdle()
-        rule.onNodeWithTag("editor-list").performScrollToNode(hasTestTag("price-all")); rule.waitForIdle()
+        rule.onNodeWithTag("editor-list").performScrollToNode(hasText("does not say which of its", substring = true)); rule.waitForIdle()
         assertTrue(text("does not say which of its models are free")); assertTrue(rule.onAllNodesWithTag("free-badge", useUnmergedTree = true).fetchSemanticsNodes().isEmpty())
     }
 }
