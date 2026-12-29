@@ -430,6 +430,37 @@ class ScrollUiTest : UiBase() {
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
+class ScrollSlideUiTest : UiBase() {
+    /** the line "Thinking" comes in below just after sending; the answer that follows must not leave the reader one item up */
+    @Test fun an_answer_after_the_thinking_line_is_not_left_below_the_edge() {
+        rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
+        val app = rule.activity.application as App; val dao = app.db.dao()
+        app.store.providers.value.forEach { app.store.deleteProvider(it.id) }
+        fun put(id: String, role: String) = runBlocking { dao.upsertMessage(MessageEntity(id, "slide", role, "text $id", Ids.now())) }
+        runBlocking { dao.upsertChat(ChatEntity("slide", "Slide", Ids.now(), Ids.now(), titled = true)) }
+        for (i in 1..40) { put("u$i", "user"); put("a$i", "assistant") }
+        rule.runOnUiThread { vm().openChat("slide") }
+        fun arrives(id: String) { val end = System.currentTimeMillis() + 5000; while (System.currentTimeMillis() < end) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); if (rule.mainClock.autoAdvance) rule.waitForIdle(); if (vm().messages.value.any { it.id == id }) return; Thread.sleep(10) }; throw AssertionError("$id never came") }
+        arrives("a40"); rule.waitForIdle()
+        val active = app.runner.active
+        fun frames(n: Int) = repeat(n) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); rule.mainClock.advanceTimeByFrame() }
+        val left = ArrayList<Int>()
+        for (frames in listOf(1, 6, 15, 25, 40, 60)) {
+            rule.onNodeWithTag("messages").performScrollToIndex(60); rule.waitForIdle()
+            rule.mainClock.autoAdvance = false
+            put("s$frames", "user"); arrives("s$frames"); frames(frames)
+            active.value = setOf("slide"); frames(10)                        // the line "Thinking" comes in below
+            put("t$frames", "assistant"); arrives("t$frames"); frames(10)
+            active.value = emptySet(); frames(60)
+            rule.mainClock.autoAdvance = true; rule.waitForIdle()
+            if (rule.onAllNodesWithTag("scroll-down").fetchSemanticsNodes().isNotEmpty()) left += frames
+        }
+        assertEquals("frames after which an answer was left below the edge", emptyList<Int>(), left)
+    }
+}
+
+@RunWith(AndroidJUnit4::class)
+@Config(sdk = [34])
 class VercelSettingsUiTest : UiBase() {
     @Test fun token_can_be_verified_and_removed() {
         val s = MockWebServer()

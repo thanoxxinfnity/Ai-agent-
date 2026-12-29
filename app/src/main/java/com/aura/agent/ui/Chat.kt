@@ -549,7 +549,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
     val atBottom by remember { derivedStateOf { state.firstVisibleItemIndex == 0 && state.firstVisibleItemScrollOffset < 120 } }
     // sending a message brings the list back to the newest message, then the user can scroll freely again
     val lastUserId = messages.lastOrNull { it.role == "user" }?.id
-    LaunchedEffect(lastUserId) { if (lastUserId != null) state.animateScrollToItem(0) }
+    LaunchedEffect(lastUserId) { if (lastUserId != null) { state.animateScrollToItem(0); state.scrollToItem(0) } }   // the second one: an answer may have come in below while the list was sliding
     // Cloud Agent Gateway: while this chat is open and a cloud answer is pending, ask for it every 2 seconds; nothing runs once the screen is left
     val cloudWaiting = messages.any { it.role == "switch" && (it.toolName == "gateway" || it.toolName == "window") }
     val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
@@ -558,10 +558,11 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
             while (true) { runCatching { vm.cloudPoll() }; kotlinx.coroutines.delay(2000) }
         }
     }
-    // a reader who is at the bottom stays at the bottom when a newer message (an answer, a tool step) arrives instead of being left one item up
+    // a reader who is at the bottom stays at the bottom when a newer message (an answer, a tool step) arrives instead of being left one item up;
+    // the line "Thinking" counts too, else the answer after it finds the reader no longer at the bottom
     val stuckToBottom = rememberUpdatedState(atBottom)
     val newestId = messages.lastOrNull()?.id
-    LaunchedEffect(newestId) { if (newestId != null && stuckToBottom.value) state.scrollToItem(0) }
+    LaunchedEffect(newestId, running) { if (newestId != null && stuckToBottom.value) state.scrollToItem(0) }
     val cps by vm.checkpointTurns.collectAsState()
     var confirmTurn by remember { mutableStateOf<String?>(null) }
     // the final answer of each turn that changed something gets a "Restore checkpoint" button
