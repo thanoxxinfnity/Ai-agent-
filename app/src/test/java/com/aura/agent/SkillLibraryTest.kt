@@ -55,7 +55,7 @@ class SkillLibraryTest {
         assertTrue(prompt, "load the skill game-dev before the first line of code" in prompt && "- realistic-graphics: " in prompt)
         assertTrue(guide("game-dev").let { "realistic-graphics" in it && "game-sound" in it && (1..8).all { n -> "\n$n. **" in it } })
         val look = guide("realistic-graphics"); assertEquals((1..12).toList(), Regex("(?m)^\\| (\\d+) \\|").findAll(look).map { it.groupValues[1].toInt() }.toList())
-        for (f in listOf("realkit.js", "real_look.gd")) { // the hash in the guide is that of the kit in this repository
+        for (f in listOf("realkit.js", "real_look.gd", "real_road.gd")) { // the hash in the guide is that of the kit in this repository
             val sum = java.security.MessageDigest.getInstance("SHA-256").digest(File("../kits/$f").readBytes()).joinToString("") { "%02x".format(it) }
             assertTrue(f, "$sum  $f" in look)
         }

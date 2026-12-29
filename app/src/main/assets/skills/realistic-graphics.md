@@ -70,6 +70,45 @@ fire.material_override = RealLook.glowing(Color(1, 0.4, 0.1))   # 11
 ### Other engines
 Unity (URP): Lit material with normal, mask and occlusion maps, soft shadows, a Volume with Tonemapping ACES, Bloom (threshold 1) and fog, a planar reflection camera, Shader Graph for Fresnel, caustics and light through cloth. Unreal: these are built in (Lumen or a planar reflection, Subsurface shading, Exponential Height Fog with volumetric fog, Fresnel node, filmic tone mapper); set them, do not rebuild them. Load `unity-csharp-scripting` or `unreal-blueprints` for how to work there.
 
+## 2b. Ten more for vehicles, roads, rain and mountains
+Use them whenever the scene has such things, without being asked. A truck on a wet mountain road at dusk uses all ten.
+
+| | Effect | What it does | What goes wrong |
+|---|---|---|---|
+| A | Displacement | real hills and stones in the mesh, they stand out against the sky | too few points: folded paper. Players collide with the same shape |
+| B | Clear coat | paint with a glossy layer on top, like new | the model needs rounded edges and a sky to mirror, a flat box shows little |
+| C | Contact shadow | a dark patch under tyres and body: nothing floats | hide it when the car jumps |
+| D | HDRI sky | the picture of the sky lights the whole scene | sun light and sky must have the same direction and colour |
+| E | Wet and dry road | puddles shine, dry places stay dull | wet everywhere looks like glass |
+| F | Mirror in the puddles | the truck and its lamps upside down in the road | draws the scene twice: one mirror per scene, and only on a flat road |
+| G | Tyre spray | drops fly up behind every tyre | only while it drives on a wet road, more with more speed |
+| H | Light beams in the haze | the headlights' beams can be seen | too strong hides the road |
+| I | Depth of field | the background goes soft, the car stays sharp | for menus, replays and photos; while driving very light or off |
+| J | Colour grading | cold night, warm lamps, like in a film | too much and black areas swallow the road |
+
+Godot 4 (checked with 4.8 in the Mobile and Compatibility renderers; I works in Mobile and Forward+ only). It needs `real_look.gd` beside it:
+
+```
+curl -fsSL https://raw.githubusercontent.com/thanoxxinfnity/Ai-agent-/d6a8a843d49f3d28239d707e1f10af7b1270d379/kits/real_road.gd -o real_road.gd
+echo "6df68b1cc067b852a76fbb38247a0ce4c55aebc7a434681cc91b069fb376f5d4  real_road.gd" | sha256sum -c
+```
+```gdscript
+var w := RealLook.world(self, Color(0.28, 0.27, 0.36))
+RealRoad.sky(w)                                          # D: dusk from code, or RealRoad.sky(w, "res://sky.hdr")
+RealRoad.grade(w)                                        # J
+var hill: Array = RealRoad.displaced(Vector2(160, 160), 160, 26.0, 0.018, 9.0)   # A: [mesh, collision shape], flat strip of 9 m to both sides of x = 0 for the road
+road.layers = 1 << 19                                    # the mirror must not see the road itself
+RealRoad.wet_road(self, Vector2(9, 160), 0.0, camera)    # E F: after world and sky; wet 0 to 1, rain 0 or 1
+body.material_override = RealRoad.paint(Color(0.55, 0.03, 0.03))   # B: only the painted parts of the model, not glass and tyres
+RealRoad.contact(truck, Vector2(3.4, 9.0))               # C
+var s := RealRoad.spray(truck, Vector3(1.05, 0.08, 1.9)) # G: one for each wheel; every frame: s.emitting = on_ground and speed > 4.0
+RealRoad.headlight(truck, Vector3(0.8, 0.95, -3.15))     # H: -z is forward
+RealRoad.focus(camera, 9.0)                              # I: the distance to the car
+```
+Free .hdr skies under CC0 exist on Poly Haven: take the 1K size and note the source. On a weak phone take away I, then F (keep the puddles shining), then half of G.
+
+three.js has most of it built in (names only, look up how to use them): `displacementMap`, `MeshPhysicalMaterial.clearcoat`, an HDR loader with `scene.environment`, `Points` for spray, `BokehPass`, `LUTPass`; for puddles use `K.water` in shapes cut to the puddles.
+
 ## 3. Phone budget
 - 60 pictures a second on an ordinary phone, 30 at the very least. Up to about 150 draw calls and 200,000 triangles in view; repeat rocks and grass with InstancedMesh or MultiMesh.
 - Textures 256 px on a phone, 512 on a computer; 1 shadow light, map 1024; mirror 256; pixel ratio at most 1.5.
