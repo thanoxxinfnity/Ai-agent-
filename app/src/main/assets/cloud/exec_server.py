@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "49"
+VERSION = "50"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1134,7 +1134,9 @@ def child_env(data):
 AGENTS = {}
 AGENTS_LOCK = threading.Lock()
 AGENT_TTL_SEC = 6 * 3600
-AGENT_MAX_STEPS = 60
+AGENT_MAX_STEPS = 200   # a long job is not cut off half way; a call that repeats itself is stopped much earlier (SAME_CALL_END)
+SAME_CALL_NOTE, SAME_CALL_END = 4, 10
+MAX_WAKES = 60
 # CoreCode (the app's strongest coding mode; called "forge" by phones from before): no step limit, the work decides how long it
 # takes, but hard brakes stop every loop (see CoreGuard); Stop still ends it at once
 FORGE_MAX_STEPS = 100000
@@ -4022,6 +4024,32 @@ def _llm_call(spec, system, messages, task=None, tools=True):
     raise RuntimeError("None of your %d models could answer. %s" % (len(failed), " | ".join(f[1] for f in failed)))
 
 
+_TOO_LONG = re.compile(r"context.{0,20}(length|window|limit|size)|(prompt|input|request|message).{0,30}too (long|large)|too many (input )?tokens|maximum.{0,40}tokens|tokens?.{0,40}(exceed|limit)|exceeds?.{0,40}tokens", re.S)
+
+
+def _shorten(messages, level):
+    """Cuts old tool results and old call arguments in place (the newest steps stay whole, more is cut at each level). False when nothing was left to cut."""
+    keep, size, cut = {1: (10, 1200), 2: (4, 400), 3: (2, 150)}[level] + (0,)
+    for m in messages[:-keep]:
+        c = m.get("content")
+        if m.get("role") == "tool" and isinstance(c, str) and len(c) > size + 60:
+            m["content"] = c[:size * 2 // 3] + "\n...[shortened, run it again if you need it]...\n" + c[-size // 3:]
+            cut += len(c) - len(m["content"])
+        for tc in m.get("tool_calls") or []:
+            fn = tc.get("function") or {}
+            a = fn.get("arguments")
+            if isinstance(a, str) and len(a) > size + 200:
+                try:
+                    d = json.loads(a)
+                    short = json.dumps({k: (v[:size // 2] + "...[shortened]" if isinstance(v, str) and len(v) > size // 2 + 20 else v) for k, v in d.items()})
+                except (ValueError, AttributeError):
+                    continue
+                if len(short) < len(a):
+                    fn["arguments"] = short
+                    cut += len(a) - len(short)
+    return cut > 0
+
+
 def _llm_once(spec, system, messages, task=None, tools=True, quick=False):
     """One model turn, streamed: the provider sends the answer in pieces as it writes, so a slow free model never hits a
     proxy's 100-second limit (Cloudflare 524). Busy or failing models fall back to the backup models of the same provider.
@@ -4046,8 +4074,10 @@ def _llm_once(spec, system, messages, task=None, tools=True, quick=False):
     hard = False   # the last failure was a refusal, not trouble that passes
     other = 0   # failures that are not "busy": these end the call after 14
     attempt = -1
+    shrunk = 0
     while True:
         attempt += 1
+        offline = False
         waiting = False   # this failure is the provider saying it is busy: wait for it much longer than for other failures
         try:
             payload = {k: v for k, v in body.items() if k not in dropped}
@@ -4055,6 +4085,8 @@ def _llm_once(spec, system, messages, task=None, tools=True, quick=False):
             out = _sse_to_message(_model_post(spec["url"], headers, payload, task))
             if which:   # the backup that answered stays first for the rest of this task
                 spec["model"], spec["fallbacks"] = models[which], [m for m in models if m != models[which]]
+            if task is not None:
+                _root(task)["answered"] = True
             out = _without_ads(out)
             return _use_text_calls(out, body["tools"]) if tools else out
         except ProviderHTTPError as e:
@@ -4069,6 +4101,14 @@ def _llm_once(spec, system, messages, task=None, tools=True, quick=False):
                 messages = _without_pictures(messages)
                 body["messages"] = ([{"role": "system", "content": system}] if system else []) + messages
                 continue
+            if e.code in (400, 413, 422) and shrunk < 3 and _TOO_LONG.search(b):   # a long job outgrew the model's window: old tool results get shorter
+                cut = False
+                while shrunk < 3 and not cut:
+                    shrunk += 1
+                    cut = _shorten(messages, shrunk)
+                if cut:
+                    body["messages"] = ([{"role": "system", "content": system}] if system else []) + messages
+                    continue
             refused = e.code in (400, 422) and ("unknown" in b or "unsupported" in b or "unrecognized" in b or "not support" in b or "not allowed" in b)
             # a server that refuses one optional field by name gets the same request without it
             if refused and "tools" not in dropped and "tools" in b:
@@ -4102,6 +4142,9 @@ def _llm_once(spec, system, messages, task=None, tools=True, quick=False):
         except Exception as e:
             hard = False
             last = "could not reach the provider from this machine: %s" % e
+            if task is not None and _root(task).get("answered"):   # it worked a moment ago: the network is away for a while, the work waits for it
+                busy += 1
+                waiting = offline = True
         if (quick or (task is not None and task.get("fail_fast"))) and attempt >= 1:
             break   # a company seat: the next model in its chain takes over instead of waiting here
         if waiting:
@@ -4117,7 +4160,7 @@ def _llm_once(spec, system, messages, task=None, tools=True, quick=False):
         long_wait = busy_until is not None and time.time() > busy_until - (BUSY_FOR - 600) * RETRY_SCALE
         wait = min(2 * (2 ** min(attempt, 5)), 60 if long_wait else 30) * RETRY_SCALE
         if task is not None and busy:
-            task["live"] = "The model is busy, trying again in %ds (try %d)" % (max(1, round(wait)), attempt + 2)
+            task["live"] = ("The connection to the model is away, trying again" if offline else "The model is busy, trying again") + (" in %ds (try %d)" % (max(1, round(wait)), attempt + 2))
         for _ in range(max(1, int(wait * 4))):
             if task is not None and task.get("cancel"):
                 raise Cancelled()
@@ -4891,7 +4934,7 @@ def _extra_tool(name, a, task):
             if task.get("cancel"):
                 raise Cancelled()
             time.sleep(1)
-        j["read"] = total
+        j["read"], j["end_seen"] = total, j["done"]
         state = ("finished with exit %s" % j["exit"]) if j["done"] else "still running"
         head = "Job %s is %s (%ds old)." % (j["id"], state, int(time.time() - j["started"]))
         if rx is not None:
@@ -4902,6 +4945,7 @@ def _extra_tool(name, a, task):
         if j is None or j["chat"] != task.get("chat", ""):
             return "ERROR: no background job %s in this chat" % a.get("id"), True
         _bg_stop(j)
+        j["end_seen"] = True
         return "Stopped %s. Last lines:\n%s" % (j["id"], _bg_text(j)[0][-2000:]), False
     if name == "job_list":
         with BG_LOCK:
@@ -4914,8 +4958,8 @@ def _extra_tool(name, a, task):
         mins = float(a.get("minutes") or 0)
         if not 1 <= mins <= 720:
             return "ERROR: minutes must be 1 to 720", True
-        if task.get("wakes", 0) >= 12:
-            return "ERROR: this task already used its 12 wake-ups; tell the user what is left instead", True
+        if task.get("wakes", 0) >= MAX_WAKES:
+            return "ERROR: this task already used its %d wake-ups; tell the user what is left instead" % MAX_WAKES, True
         task["wake"] = {"at": time.time() + mins * 60, "note": str(a.get("note") or "")[:1000]}
         return "Scheduled: you will be woken in %g minutes with your note. End your turn now with a short message for the user." % mins, False
     if name == "ask_user":
@@ -4931,6 +4975,7 @@ def _extra_tool(name, a, task):
     if name in TANDEM_TOOLS:
         return _tandem_tool(task, name, a)
     if name in ("task_create", "task_update", "task_list"):
+        task["todo_used"] = True
         return _task_tool(task, name, a)
     if name == "team_assign":
         return _team_assign(task, a)
@@ -5087,6 +5132,7 @@ def _member_run(task, m, text, role="", writes=None):
     limit = 480 if writes else 240
     deadline = time.time() + limit
     last = ""
+    pushes = 0
     sub["live"] = "working"
     for step in range(TEAM_STEPS):
         if task["cancel"]:
@@ -5105,6 +5151,10 @@ def _member_run(task, m, text, role="", writes=None):
         msgs.append(dict({"role": "assistant", "content": last}, **({"tool_calls": calls} if calls else {})))
         if not calls:
             answer = _split_think(last)[0].strip()
+            if pushes < 2 and (not answer or _unfinished(answer, step > 0)):   # it only said what it would do next
+                pushes += 1
+                msgs.append({"role": "user", "content": CONTINUE_NOTE if answer else EMPTY_NOTE})
+                continue
             return (answer or last.strip())[:2500] or "(%s returned nothing)" % m["name"]
         for c in calls:
             fn = c.get("function") or {}
@@ -7467,10 +7517,12 @@ def _agent_tool_raw(name, args_json, task):
             return extra
         if name == "bash" and a.get("background"):
             jid = _bg_start(a["command"], _agent_env(task), task.get("chat"), _task_secrets(task))
+            _root(task).setdefault("bg_mine", []).append(jid)
             time.sleep(2)
             first, total = _bg_text(BG[jid])
             BG[jid]["read"] = total
             j = BG[jid]
+            j["end_seen"] = j["done"]
             state = ("It already ended with exit %s." % j["exit"]) if j["done"] else "It is running."
             return "Started background job %s. %s First output:\n%s" % (jid, state, tail(first) if first.strip() else "(none yet)"), bool(j["done"] and j["exit"])
         if name == "bash":
@@ -7701,6 +7753,71 @@ def _in_code(text, start, end):
     return text.count("```", 0, start) % 2 == 1
 
 
+# ---- a task never stops by itself without a reason the user can see. The same patterns and rules as Persist.kt on the phone; both are
+# checked with unfinished.json. An announcement ("I am downloading it now:") with no call behind it is not an end.
+_GO_INTENT = re.compile(r"""\b(let me|let's|i'll|i will|i am going to|i'm (now )?going to|now i|next,? i|first,? i|going to (check|read|look|run|create|update|fix|open|search|write|build)|please wait|one moment|just a (moment|second|minute)|hold on)\b|\bi(?:'| a)?m (now |just )?(\w+ing)\b|\b(ab main|ab hum|main ab|dekhte hain|check karta|pehle main|phir main|ruko|thod[ie] der)\b|\b\w+(ta|ti) (hoon|hu|hun)\b|\b(raha|rahi) (hoon|hu|hun)\b|\brahe hain\b|\b\w+(unga|ungi|oonga|oongi|enge)\b|(रहा|रही|ता|ती) (हूँ|हूं|हु)|रहे हैं|(ूंगा|ूँगा|ूंगी|ूँगी|ऊंगा|ऊँगा|ऊंगी|ऊँगी|एंगे)""", re.I)
+_GO_ACTION = re.compile(r"""\b(creat|writ|read|open|check|look|run|build|mak(e|ing)|fix|updat|search|add|install|edit|start|set(ting)? up|implement|download|upload|send|deploy|generat|convert|fetch|extract|analy|dekh|bana|likh|khol|chala|kar|bhej|nikal)|कर|बना|देख|भेज|डाउनलोड|खोल|लिख|चला""", re.I)
+_GO_CLOSING = re.compile(r"""\b(done|completed|finished|all set|here is|here's|summary|ho gaya|ho gayi|kar diya|kar di|complete ho)\b""", re.I)
+_GO_THEIRS = re.compile(r"""\b(let me know|if you|whenever you|when you|once you|after you|feel free|happy to|glad to|i'll be here|batao|bata do|bata dena|bataiye|bolo|bol do|bolna|kaho|agar|chaho|chahiye|chahte|kaise madad|madad kar)\b|अगर|बताओ|बताइए|बता दो|बता दें|बोलो|बोल दो|चाहिए|चाहो|चाहें""", re.I)   # it waits for the user, or offers more
+_GO_TRIM = re.compile(r"[\s*_`~>\u200d\ufe0f\u2600-\u27bf\U0001f000-\U0001faff]+$")
+CONTINUE_NOTE = ("[auto-continue, not written by the user] You stopped after announcing the next step instead of doing it, so nothing is running. "
+                 "Do it now with a real tool call, do not describe it again, and keep going until the whole task is finished. Only write the final "
+                 "summary when everything is done. If you really need an answer from the user, ask one short question. If nothing is left to do, "
+                 "reply with only " + DONE_MARK)
+EMPTY_NOTE = ("[auto-continue, not written by the user] Your last reply was empty. Go on with the task: call the tool you need next, or, when the "
+              "work is finished, write the answer for the user.")
+STALL_STOP = "The model stopped several times without doing the next step, so the work is not finished. Send \"continue\" to go on, or pick another model."
+
+
+def _unfinished(text, ran_tools):
+    t = _GO_TRIM.sub("", text or "") if not (text or "").rstrip().endswith("```") else ""
+    if not t or t[-1] in "?\uff1f":
+        return False
+    parts = [x for x in re.split(r"(?<=[.!?\u0964\u2026])\s+|\n+", t) if x.strip()]
+    last = parts[-1].strip().lower().replace("\u2019", "'")
+    if len(last) > 300 or _GO_THEIRS.search(last):
+        return False
+    if t[-1] in ":\uff1a":
+        return ran_tools or len(t) <= 700
+    if (t.endswith("...") or t.endswith("\u2026")) and (ran_tools or len(t) < 120):
+        return True
+    at = lambda rx: max([m.start() for m in rx.finditer(last)] or [-1])   # "downloaded it, now I build it" is not an end, "I will ... done" is
+    return at(_GO_INTENT) > at(_GO_CLOSING) and (ran_tools or (len(t) < 280 and bool(_GO_ACTION.search(last))))
+
+
+def _left_over(task, answer):
+    """What a task that says it is finished has left behind: results of its own background jobs nobody read, jobs that still run, and
+    open points of its task list. A note for the agent, or None. Each thing is brought up once, so it can never go round in circles."""
+    if re.search(r"[?\uff1f][\s\W]*$", answer or ""):   # a question to the user: their answer comes first
+        return None
+    told, lines = task.setdefault("left_told", set()), []
+    for jid in task.get("bg_mine") or []:
+        j = BG.get(jid)
+        if j is None or (jid, j["done"]) in told:
+            continue
+        out, total = _bg_text(j, j["read"])
+        if not j["done"]:
+            told.add((jid, False))
+            lines.append("Your background job %s still runs: %s\nIf the task needs its result, wait for it now (job_output with wait_seconds, or schedule_check "
+                         "when it takes long) and then finish the work. If it is a server that is meant to keep running, leave it." % (jid, _hide(j["cmd"], j.get("secrets"))[:200]))
+        elif total > j["read"] or j["exit"]:
+            told.add((jid, True))
+            if j.get("end_seen"):
+                continue
+            j["read"] = total
+            lines.append("Your background job %s has ended (exit %s): %s\n%s" % (jid, j["exit"], _hide(j["cmd"], j.get("secrets"))[:200], out[-3000:].strip() or "(no new output)"))
+    todo = [t for t in task.get("todo") or [] if t.get("status") != "completed"]
+    key = tuple((t["id"], t.get("status")) for t in todo)
+    if todo and task.get("todo_used") and key not in told:
+        told.add(key)
+        lines.append("Your task list still has open points:\n" + "\n".join(_task_line(t) for t in todo[:12]) +
+                     "\nDo them now, or mark the ones that are already done as completed. Leave out points that do not belong to what the user asked for last.")
+    if not lines:
+        return None
+    return ("[auto-continue, not written by the user] Before you end:\n\n" + "\n\n".join(lines) + "\n\nGo on with real tool calls until the whole job is "
+            "finished. If nothing is left to do, reply with only " + DONE_MARK)
+
+
 def _faked(text):
     return any(not _in_code(text, m.start(), m.end()) for m in _FAKE_RESULT.finditer(text or ""))
 
@@ -7806,8 +7923,9 @@ def _agent_run(tid):
                 msgs.append(dict({"role": "assistant", "content": text}, **({"tool_calls": calls} if calls else {})))
                 if calls:
                     task["heard"] = False   # it answered and went on working
+                    task["stalls"] = task["nudges"] = 0
                 # after "go on", a task that was already finished says so with a mark the user never sees
-                quiet = not calls and task.get("go_ons") and _is_done_mark(text)
+                quiet = not calls and (task.get("go_ons") or task.get("pushed")) and _is_done_mark(text)
                 cut = not calls and (resp.get("choices") or [{}])[0].get("finish_reason") == "length" and task.get("continues", 0) < 4
                 logged = not calls and _has_steps(text)   # a line of the step log instead of a call or an answer
                 raw = logged or (not calls and _calls_start(text) >= 0)   # a call written as text that could not be run
@@ -7819,7 +7937,7 @@ def _agent_run(tid):
                 if not calls and not cut and task.get("nudges", 0) < tries:
                     # it wrote a tool result itself (no tool ran), or only reasoning and no answer: say what went wrong and go on
                     answer, thought = _split_think(task.get("carry", "") + text)
-                    note = STEPS_NOTE if logged else RAW_CALL_NOTE if raw else FAKED_NOTE if _faked(text) else (NO_ANSWER_NOTE if not answer and (thought or (m.get("reasoning_content") or "").strip()) else None)
+                    note = STEPS_NOTE if logged else RAW_CALL_NOTE if raw else FAKED_NOTE if _faked(text) else (NO_ANSWER_NOTE if not answer and (thought or (m.get("reasoning_content") or "").strip()) else EMPTY_NOTE if not answer else None)
                     if note:
                         task["nudges"] = task.get("nudges", 0) + 1
                         if raw and task["nudges"] >= 2 and task.get("used"):   # it does not learn: another of the user's models goes on
@@ -7834,6 +7952,9 @@ def _agent_run(tid):
                 if not cut and task.get("carry"):
                     text, task["carry"] = task["carry"] + text, ""
                 reasoning = m.get("reasoning_content") or ""
+                away = bool(task.get("wake")) or _watching(task)   # it is woken again later: ending the turn is right
+                stall = not calls and not cut and not quiet and not raw and not away and _unfinished(_split_think(text)[0], tools_used > 0)
+                blank = not calls and not cut and not quiet and not _split_think(text)[0]   # still no answer after all the notes above
                 # CoreCode: an answer that calls unchecked changes done is not shown; the AI is sent to check first
                 premature = not calls and not cut and not quiet and task.get("cc") is not None and task["cc"].end_due() and not task.get("inbox")
                 # the same for every other task, and a page written into the answer is tried before the user sees it
@@ -7843,6 +7964,8 @@ def _agent_run(tid):
                     premature = bool(test_note)
                 # it stopped its work to let the user pick what it can pick itself: it takes its own best option and finishes the job
                 menu = None
+                if stall and not test_note and task.get("stalls", 0):
+                    premature = True   # the same announcement is not shown again and again
                 if not calls and not cut and not quiet and not premature and tools_used and task.get("picks", 0) < 2 and not task.get("inbox"):
                     menu = _ask_menu(_split_think(text)[0])
                     menu = menu if menu and menu["own"] else None
@@ -7884,6 +8007,25 @@ def _agent_run(tid):
                         msgs.append({"role": "user", "content": GO_ON_NOTE})
                         task["next_live"] = "Going on with the task"
                         continue
+                    if stall and task.get("stalls", 0) < tries:
+                        # "I am downloading it now:" and nothing after it: it is told to do it; if it does not learn, another model goes on
+                        task["stalls"] = task.get("stalls", 0) + 1
+                        task["pushed"] = True
+                        if task["stalls"] >= 2 and task.get("used"):
+                            task.setdefault("down", {})[task["used"]] = time.time() + DOWN_HARD
+                        msgs.append({"role": "user", "content": CONTINUE_NOTE})
+                        task["next_live"] = "Going on with the task"
+                        continue
+                    if stall or blank:   # never a silent end
+                        _agent_event(task, {"t": "error", "d": STALL_STOP})
+                        finished = True
+                        break
+                    left = _left_over(task, _split_think(text)[0]) if tools_used and not quiet and not away else None
+                    if left:
+                        task["pushed"] = True
+                        msgs.append({"role": "user", "content": left})
+                        task["next_live"] = "Finishing what is left"
+                        continue
                     cc = task.get("cc")
                     note = cc.end_note() if cc is not None and not quiet else None
                     if note:
@@ -7915,6 +8057,13 @@ def _agent_run(tid):
                     out, err = _agent_tool(name, fn.get("arguments"), task)
                     out = _hide(out, _task_secrets(task))
                     tools_used += 1
+                    # the very same call with the very same result, over and over: it is told once, and stopped before it burns the user's credit
+                    sig = (name, fn.get("arguments"), hash(out))
+                    # (CoreCode has its own guard for this)
+                    task["same"] = 0 if task.get("cc") is not None else task.get("same", 0) + 1 if sig == task.get("same_sig") else 1
+                    task["same_sig"] = sig
+                    if name not in ("job_output", "schedule_check") and task["same"] == SAME_CALL_NOTE:
+                        out += "\n\n[This is the same call with the same result %d times in a row. Do not repeat it: try something else, or go on with the next step.]" % SAME_CALL_NOTE
                     asked = asked or (name == "ask_user" and not err)
                     if name in ("write_file", "edit_file") and not err:
                         task["changes"] = task.get("changes", 0) + 1
@@ -7935,6 +8084,10 @@ def _agent_run(tid):
                     msgs.append({"role": "tool", "tool_call_id": cid, "content": out})
                     if task["cancel"]:
                         raise Cancelled()
+                if task.get("same", 0) >= SAME_CALL_END and task["same_sig"][0] not in ("job_output", "schedule_check"):
+                    _agent_event(task, {"t": "error", "d": "Stopped: the model repeated the same step %d times with the same result. Send \"continue\" with a hint, or pick another model." % SAME_CALL_END})
+                    finished = True
+                    break
                 cc = task.get("cc")
                 if cc is not None and cc.stopped and cc.refused >= CORE_AFTER_STOP:
                     # CoreCode: a limit was reached and the AI kept calling tools: the task ends with the honest report from the facts
@@ -7951,8 +8104,9 @@ def _agent_run(tid):
             # the agent asked to look again later (schedule_check) or is watching something (watch): wait here, and go on with its
             # note when the time comes or with the lines the moment a watch sees them; a message from the user wakes it early
             w = task.pop("wake", None)
-            if w and task.get("wakes", 0) >= 12:
+            if w and task.get("wakes", 0) >= MAX_WAKES:
                 w = None
+                _agent_event(task, {"t": "error", "d": "Stopped looking again after %d checks. Send \"continue\" to go on." % MAX_WAKES})
             if not w and not _watching(task):
                 break
             if w:

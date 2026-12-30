@@ -198,7 +198,7 @@ class AgentRunner(private val app: App) {
                 if (app.extras.youtubeAuto.value) for (c in LinkReader.todo(dao.messagesOnce(chatId))) execTool(chatId, c, ::mk)
                 stepNo++
                 val calls = generateWithRetry(chatId, cloud) { assistantId = it }
-                if (calls.isNotEmpty()) heard -= chatId   // it answered and went on working
+                if (calls.isNotEmpty()) { heard -= chatId; state.continues = 0 }   // it answered and went on working
                 if (calls.isEmpty()) {
                     // after "go on", a task that was already finished says so with a mark the user never sees
                     val reply = dao.messagesOnce(chatId).lastOrNull()?.takeIf { it.role == "assistant" && it.toolCalls == null }
@@ -251,11 +251,12 @@ class AgentRunner(private val app: App) {
                     }
                     if (stall == Persist.RAW_CALL || stall == Persist.STEP_LOG) return finish(chatId, Persist.RAW_STOP)
                     // the model stopped in the middle ("Let me read it now:") instead of finishing: tell it to carry on, a few times at most
-                    if (!app.extras.planOn(chatId) && state.continues < Persist.MAX_CONTINUES) {
+                    if (!app.extras.planOn(chatId)) {
                         val now = dao.messagesOnce(chatId)
                         val reply = now.lastOrNull()?.takeIf { it.role == "assistant" }
                         val ranTools = now.takeLastWhile { it.id != turnId }.any { it.role == "tool" }
                         if (reply != null && Persist.unfinished(reply.content, ranTools)) {
+                            if (state.continues >= Persist.MAX_CONTINUES) return finish(chatId, Persist.STALL_STOP)   // never a silent end
                             state.continues++
                             dao.upsertMessage(MessageEntity(Ids.id(), chatId, "note", Persist.CONTINUE, Ids.now()))
                             continue

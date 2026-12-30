@@ -19,9 +19,14 @@ object Persist {
     const val RAW_STOP = "The model kept writing its tool calls as text, so the work stopped here. Send \"continue\" to try again, or pick another model."
     const val NO_ANSWER = "[auto-continue] Your last reply had only reasoning and no answer for the user. Now either call the tool you need or write the answer itself (plain text, no think tags)."
 
-    private val intent = Regex("""\b(let me|let's|i'll|i will|i am going to|i'm going to|now i|next,? i|first,? i|going to (check|read|look|run|create|update|fix|open|search|write|build))\b|\b(ab main|ab hum|main ab|dekhta hoon|dekhta hu|karta hoon|karta hu|karunga|karungi|chalata hoon|dekhte hain|check karta|pehle main|phir main)\b""")
-    private val action = Regex("""\b(create|write|read|open|check|look|run|build|make|fix|update|search|add|install|edit|start|set up|implement|dekh|bana|likh|khol|chala|kar)""")
-    private val closing = Regex("""\b(done|completed|finished|all set|here is|here's|summary|ho gaya|ho gayi|kar diya|kar di|complete ho)\b""")
+    // the same patterns as _unfinished in exec_server.py; both are checked with unfinished.json
+    private val intent = Regex("""\b(let me|let's|i'll|i will|i am going to|i'm (now )?going to|now i|next,? i|first,? i|going to (check|read|look|run|create|update|fix|open|search|write|build)|please wait|one moment|just a (moment|second|minute)|hold on)\b|\bi(?:'| a)?m (now |just )?(\w+ing)\b|\b(ab main|ab hum|main ab|dekhte hain|check karta|pehle main|phir main|ruko|thod[ie] der)\b|\b\w+(ta|ti) (hoon|hu|hun)\b|\b(raha|rahi) (hoon|hu|hun)\b|\brahe hain\b|\b\w+(unga|ungi|oonga|oongi|enge)\b|(रहा|रही|ता|ती) (हूँ|हूं|हु)|रहे हैं|(ूंगा|ूँगा|ूंगी|ूँगी|ऊंगा|ऊँगा|ऊंगी|ऊँगी|एंगे)""", RegexOption.IGNORE_CASE)
+    private val action = Regex("""\b(creat|writ|read|open|check|look|run|build|mak(e|ing)|fix|updat|search|add|install|edit|start|set(ting)? up|implement|download|upload|send|deploy|generat|convert|fetch|extract|analy|dekh|bana|likh|khol|chala|kar|bhej|nikal)|कर|बना|देख|भेज|डाउनलोड|खोल|लिख|चला""", RegexOption.IGNORE_CASE)
+    private val closing = Regex("""\b(done|completed|finished|all set|here is|here's|summary|ho gaya|ho gayi|kar diya|kar di|complete ho)\b""", RegexOption.IGNORE_CASE)
+    /** it waits for the user, or offers more */
+    private val theirs = Regex("""\b(let me know|if you|whenever you|when you|once you|after you|feel free|happy to|glad to|i'll be here|batao|bata do|bata dena|bataiye|bolo|bol do|bolna|kaho|agar|chaho|chahiye|chahte|kaise madad|madad kar)\b|अगर|बताओ|बताइए|बता दो|बता दें|बोलो|बोल दो|चाहिए|चाहो|चाहें""", RegexOption.IGNORE_CASE)
+    private val trimEnd = Regex("[\\s*_`~>\u200d\ufe0f\u2600-\u27bf\\x{1f000}-\\x{1faff}]+$")
+    const val STALL_STOP = "The model stopped several times without doing the next step, so the work is not finished. Send \"continue\" to go on, or pick another model."
 
     /**
      * Some models cannot use the tool interface and write the call as text instead: {"tool":"web_search","query":"..."} or {"name":"read_lines","arguments":{...}},
@@ -61,11 +66,14 @@ object Persist {
 
     /** [ranTools]: this run already used tools, so a short "I'll do X" is a pause in the middle of work, not a chat reply. */
     fun unfinished(text: String, ranTools: Boolean): Boolean {
-        val t = text.trim().removeSuffix("```").trim()
-        if (t.isEmpty() || t.length > 700 || t.endsWith("?")) return false
-        if (t.endsWith(":") || t.endsWith("...") || t.endsWith("…")) return true
-        val last = t.lowercase().split(Regex("\n\\s*\n")).last()
+        val t = if (text.trimEnd().endsWith("```")) "" else trimEnd.replace(text, "")
+        if (t.isEmpty() || t.last() in "?\uff1f") return false
+        val last = t.split(Regex("(?<=[.!?\u0964\u2026])\\s+|\n+")).last { it.isNotBlank() }.trim().lowercase().replace('\u2019', '\'')
+        if (last.length > 300 || theirs.containsMatchIn(last)) return false
+        if (t.last() in ":\uff1a") return ranTools || t.length <= 700
+        if ((t.endsWith("...") || t.endsWith("\u2026")) && (ranTools || t.length < 120)) return true
         // before any tool ran only a short announcement counts ("I'll create the file"), so ordinary chat replies are not pushed
-        return intent.containsMatchIn(last) && !closing.containsMatchIn(last) && (ranTools || (t.length < 280 && action.containsMatchIn(last)))
+        fun at(r: Regex) = r.findAll(last).lastOrNull()?.range?.first ?: -1   // "downloaded it, now I build it" is not an end, "I will ... done" is
+        return at(intent) > at(closing) && (ranTools || (t.length < 280 && action.containsMatchIn(last)))
     }
 }
