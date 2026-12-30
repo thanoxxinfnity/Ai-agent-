@@ -14,7 +14,7 @@ For a site that should look made, not generated. Five open tools do the parts; t
 1. Purpose first: who comes, what should they do, what does the user have already (logo, photos, texts, a brand). Ask only what you cannot find out. Never invent reviews, numbers, clients or prices.
 2. Look: run the design search, or read the site they like. Choose one direction and say it in two sentences.
 3. Build the page with the real words. A plain site is plain HTML and CSS; React only when the project has it or needs it; 3D only when it tells something.
-4. Motion last, one clear job for each. With "reduce motion" on, everything must still be there.
+4. Motion last, one clear job for each; skill `web-animation` has the libraries and tested code. With "reduce motion" on, everything must still be there.
 5. Look at it yourself in the browser at 390 and 1280 px wide, scroll to the end, press the links, read the console. Then one polish round.
 
 ## Running the tools on the sandbox

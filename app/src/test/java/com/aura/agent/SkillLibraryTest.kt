@@ -23,7 +23,7 @@ class SkillLibraryTest {
         val all = SkillLibrary.entries(app)
         assertTrue("${all.size}", all.size > 700)
         assertEquals(all.size, all.map { it.name }.distinct().size)
-        assertTrue(all.all { it.license in setOf("MIT", "Apache-2.0", "CC-BY-4.0", "MIT + Commons Clause") && Regex("[0-9a-f]{40}").matches(it.sha) && Regex("[0-9a-f]{40}").matches(it.hash) && it.description.length > 20 })
+        assertTrue(all.all { it.license in setOf("MIT", "Apache-2.0", "CC-BY-4.0", "MIT + Commons Clause", "Remotion") && Regex("[0-9a-f]{40}").matches(it.sha) && Regex("[0-9a-f]{40}").matches(it.hash) && it.description.length > 20 })
         assertTrue("no name hides one of the app's own", all.none { e -> app.store.allSkills().any { it.name == e.name } })
         for ((q, want) in listOf("godot tilemap level" to "godot-tilemap", "react performance slow render" to "react-performance", "powerpoint slides pptx" to "pptx", "logo animation" to "logo-animation",
             "docker compose container" to "docker-patterns", "threejs 3D scene basics" to "threejs-scene-setup", "dark mode colours design" to "dark-mode-design", "python tests pytest" to "python-testing"))
@@ -49,6 +49,15 @@ class SkillLibraryTest {
         assertEquals(emptyList<String>(), Regex("`(game-maker-[a-z0-9-]+)`").findAll(maker).map { it.groupValues[1] }.filter { n -> parts.none { it.name == n } }.toList())
         assertTrue("game-maker" in guide("game-dev") && "skill game-maker" in app.runner.windowPrompt())
         for (w in listOf("ui-ux-pro-max", "extract-design", "react-bits", "3d-world-building", "impeccable")) assertTrue(w, w in names && "`$w`" in guide("pro-website"))
+        // the two animation guides: every library skill they name is there, and every tool of the lists has its place
+        val anim = guide("video-animation"); val web = guide("web-animation")
+        for (w in listOf("manim", "manim-video", "motion-canvas", "remotion-create", "remotion-markup", "remotion-captions", "remotion-render", "remotion-maps", "remotion-saas", "remotion-docs")) assertTrue(w, w in names && "`$w`" in anim)
+        for (w in listOf("two-js", "magic-ui", "text-to-lottie", "react-bits", "3d-world-building")) assertTrue(w, w in names && "`$w`" in web)
+        for (w in listOf("animejs@", "motion@", "lottie-web@", "magicui.design", "\"lume\":", "two.js@", "konva@", "@tweenjs/tween.js@", "shifty@", "ola@", "gifenc@", "prefers-reduced-motion")) assertTrue(w, w in web)
+        assertFalse("every link has a fixed version", Regex("cdn\\.jsdelivr\\.net/npm/(?:@[a-z]+/)?[a-z.-]+/").containsMatchIn(web + anim))
+        assertTrue("companies of up to 3 people" in anim && "manimgl" in anim && "faststart" in anim)
+        for ((q, want) in listOf("remotion video captions" to "remotion-captions", "two.js vector shapes" to "two-js", "magic ui marquee bento" to "magic-ui", "manim maths animation" to "manim")) assertTrue("$q -> ${SkillLibrary.find(all, q).map { it.name }}", SkillLibrary.find(all, q, 5).any { it.name == want })
+        assertTrue(app.store.enabledSkills().map { it.name }.containsAll(listOf("web-animation", "video-animation")))
         assertTrue(app.store.enabledSkills().map { it.name }.containsAll(listOf("game-dev", "pro-website", "realistic-graphics", "game-sound")))
         // every game gets the order of work, the twelve effects and sound without being asked: told to each model, and spelled out in the guides
         val prompt = app.runner.windowPrompt()
