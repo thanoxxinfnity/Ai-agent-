@@ -772,27 +772,31 @@ class SandboxWindow(private val app: App) {
                 .takeLast(IMAGE_TURNS).map { it.id }.toSet()
             val out = ArrayList<Pair<String, JsonElement>>()
             val steps = StringBuilder()
-            fun flush() {
-                if (steps.isBlank()) return
-                out += "assistant" to JsonPrimitive("Steps I already took (results shortened):\n" + steps.toString().let { if (it.length > STEP_CHARS) "...\n" + it.takeLast(STEP_CHARS) else it }.trim())
+            // The steps never go as the assistant's own words: a weak model copies them into its answer instead of calling a tool. They
+            // go with the next user message, marked as Aura's log.
+            fun withSteps(c: JsonElement): JsonElement {
+                if (steps.isBlank()) return c
+                val log = steps.toString().let { if (it.length > STEP_CHARS) "...\n" + it.takeLast(STEP_CHARS) else it }.trim()
                 steps.clear()
+                return withExtra(c, com.aura.agent.net.StepEcho.HEAD + "\n" + log + "\n]") ?: c
             }
             for (m in msgs) when {
                 // a YouTube link the phone read before sending: the model gets it with the user's message, in full
-                LinkReader.isAuto(m) -> { flush(); out += "user" to JsonPrimitive(LinkReader.forModel(m)) }
+                LinkReader.isAuto(m) -> out += "user" to withSteps(JsonPrimitive(LinkReader.forModel(m)))
                 m.role == "tool" -> {
                     val res = m.content.trim().replace(Regex("\\s+"), " ").let { if (it.length > 300) it.take(300) + "..." else it }
                     steps.append("- ").append(m.toolName).append(' ').append(m.toolArgs.orEmpty().take(240)).append(if (m.isError) " -> FAILED: " else " -> ").append(res.ifBlank { "(no result)" }).append('\n')
                 }
                 m.role == "assistant" && m.toolCalls != null -> if (m.content.isNotBlank()) steps.append("(note) ").append(m.content.take(300)).append('\n')
                 m.role == "assistant" && (m.isError || m.content.isBlank()) -> {}
-                else -> { flush(); out += m.role to (if (m.role == "user") userContent(m, saved, m.id in withImages) else JsonPrimitive(com.aura.agent.net.AdStrip.strip(com.aura.agent.net.CallMarkup.strip(m.content)))) }
+                m.role == "user" -> out += "user" to withSteps(userContent(m, saved, m.id in withImages))
+                // an older answer that was such a copied log is not shown to the model again
+                else -> com.aura.agent.net.StepEcho.strip(com.aura.agent.net.AdStrip.strip(com.aura.agent.net.CallMarkup.strip(m.content))).let { if (it.isNotBlank()) out += "assistant" to JsonPrimitive(it) }
             }
-            flush()
-            if (resume) out += "user" to JsonPrimitive("The sandbox restarted and your previous run was cut off in the middle. The files you wrote are still on disk. " +
-                "Continue the same task from where it stopped (check the current state first if you are unsure); do not start over.")
+            if (resume) out += "user" to withSteps(JsonPrimitive("The sandbox restarted and your previous run was cut off in the middle. The files you wrote are still on disk. " +
+                "Continue the same task from where it stopped (check the current state first if you are unsure); do not start over."))
             // the model must answer a user message last: an assistant message at the end means the run was cut; ask it to go on
-            if (out.lastOrNull()?.first == "assistant") out += "user" to JsonPrimitive("Continue.")
+            if (steps.isNotBlank() || out.lastOrNull()?.first == "assistant") out += "user" to withSteps(JsonPrimitive("Continue."))
             return buildJsonArray { out.takeLast(60).forEach { (r, c) -> add(buildJsonObject { put("role", r); put("content", c) }) } }
         }
     }

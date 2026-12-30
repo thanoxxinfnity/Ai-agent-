@@ -914,7 +914,7 @@ class ThinkSplit(private val answer: (String) -> Unit, private val think: (Strin
          */
         fun whole(s: String): Pair<String, String?> {
             val tags = TAG.findAll(s).filter { !inCode(s, it.range.first, it.range.last + 1) }.toList()
-            if (tags.isEmpty() && !faked(s) && !CallMarkup.has(s) && !AdStrip.has(s)) return s to null
+            if (tags.isEmpty() && !faked(s) && !CallMarkup.has(s) && !AdStrip.has(s) && !StepEcho.has(s)) return s to null
             val ans = StringBuilder(); val th = ArrayList<String>(); var inside = false; var last = 0
             for (m in tags) {
                 val seg = s.substring(last, m.range.first); last = m.range.last + 1
@@ -925,7 +925,7 @@ class ThinkSplit(private val answer: (String) -> Unit, private val think: (Strin
             s.substring(last).let { if (inside) th += it else ans.append(it) }
             var answer = ans.toString()
             FAKE_RESULT.findAll(answer).firstOrNull { !inCode(answer, it.range.first, it.range.last + 1) }?.let { answer = answer.substring(0, it.range.first) }
-            answer = AdStrip.strip(CallMarkup.strip(answer))
+            answer = AdStrip.strip(StepEcho.strip(CallMarkup.strip(answer)))
             answer = FAKE_BLOCK.replace(answer) { if (CallMarkup.quoted(answer, it.range.first)) it.value else "" }
             val thought = th.joinToString("\n\n") { FAKE_TAG.replace(FAKE_BLOCK.replace(CallMarkup.strip(it), ""), "").trim() }.replace(Regex("\n{3,}"), "\n\n").trim()
             return answer.trim() to thought.ifBlank { null }

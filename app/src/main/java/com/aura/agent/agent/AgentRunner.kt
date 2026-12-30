@@ -249,7 +249,7 @@ class AgentRunner(private val app: App) {
                         dao.upsertMessage(MessageEntity(Ids.id(), chatId, "note", stall, Ids.now()))
                         continue
                     }
-                    if (stall == Persist.RAW_CALL) return finish(chatId, Persist.RAW_STOP)
+                    if (stall == Persist.RAW_CALL || stall == Persist.STEP_LOG) return finish(chatId, Persist.RAW_STOP)
                     // the model stopped in the middle ("Let me read it now:") instead of finishing: tell it to carry on, a few times at most
                     if (!app.extras.planOn(chatId) && state.continues < Persist.MAX_CONTINUES) {
                         val now = dao.messagesOnce(chatId)
@@ -571,6 +571,7 @@ class AgentRunner(private val app: App) {
         val (text, tagThought) = if (recovered != null) "" to null else com.aura.agent.net.ThinkSplit.whole(sb.toString())
         if (recovered == null && calls.isEmpty()) {
             when {
+                com.aura.agent.net.StepEcho.has(sb.toString()) -> stalled[chatId] = Persist.STEP_LOG
                 com.aura.agent.net.CallMarkup.has(sb.toString()) -> stalled[chatId] = Persist.RAW_CALL
                 com.aura.agent.net.ThinkSplit.faked(sb.toString()) -> stalled[chatId] = Persist.FAKED
                 text.isBlank() && (tagThought != null || tsb.isNotBlank()) -> stalled[chatId] = Persist.NO_ANSWER

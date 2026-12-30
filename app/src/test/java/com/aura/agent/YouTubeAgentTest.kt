@@ -105,7 +105,7 @@ class YouTubeAgentTest {
         val h = SandboxWindow.history(listOf(u, step), resume = false)
         assertEquals(listOf("user", "user"), h.map { it.jsonObject["role"]!!.jsonPrimitive.content })
         assertTrue(h[1].toString().contains("Rockets push gas"))
-        assertFalse("not squeezed into the step list", h.toString().contains("Steps I already took"))
+        assertFalse("not squeezed into the step list", h.toString().contains("Aura log"))
         // a message sent while the sandbox works carries the video text too
         val c = SandboxWindow.withExtra(buildJsonArray { add(buildJsonObject { put("type", "text"); put("text", "hi") }); add(buildJsonObject { put("type", "image_url") }) }, "VIDEO")
         assertEquals("hi\n\nVIDEO", c!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content)

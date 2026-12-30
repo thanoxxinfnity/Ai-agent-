@@ -15,6 +15,7 @@ object Persist {
     fun isDoneMark(text: String) = com.aura.agent.net.ThinkSplit.whole(text).first.trim().trim('.').lowercase().let { it == DONE_MARK || it == DONE_MARK.trim('(', ')') }
     const val FAKED = "[auto-continue] You wrote a tool result yourself, but no tool ran: results only come back from real tool calls. Call the tool now (a real function call, not text) and wait for its result. Never write results, outputs or errors for a tool you did not call."
     const val RAW_CALL = "[auto-continue] You wrote a tool call as text, and it was incomplete or could not be read, so nothing ran. Make the call again as a real function call, not as text. If it was cut off because it was long, write big files in several smaller steps."
+    const val STEP_LOG = "[auto-continue] You wrote a line of a step log as text, so nothing ran and the user saw nothing. Now do the next step with a real function call, or, when the work is finished, write the answer for the user in your own words."
     const val RAW_STOP = "The model kept writing its tool calls as text, so the work stopped here. Send \"continue\" to try again, or pick another model."
     const val NO_ANSWER = "[auto-continue] Your last reply had only reasoning and no answer for the user. Now either call the tool you need or write the answer itself (plain text, no think tags)."
 

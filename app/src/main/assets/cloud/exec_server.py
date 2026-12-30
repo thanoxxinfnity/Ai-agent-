@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "48"
+VERSION = "49"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1447,7 +1447,7 @@ class _Live:
         if self.n > 60 and self.n % 4:   # a long answer: every few pieces is often enough
             return
         whole = "".join(self.content)
-        text = _strip_calls(whole)
+        text = _strip_steps(_strip_calls(whole))
         low = text.lower()
         opened = max(low.rfind("<think>"), low.rfind("<thinking>"))
         closed = max(low.rfind("</think>"), low.rfind("</thinking>"))
@@ -1724,6 +1724,39 @@ def _strip_calls(text):
     _, end, _ = _calls_read(text, at)
     after = text[end:].strip()
     return (text[:at].rstrip() + ("\n\n" + _strip_calls(after) if after else "")).strip()
+
+
+# ---- a step log written as an answer. The model is told which tools ran before in this chat; a weak model sometimes copies that list, or
+# writes "- bash {...}" in its style, instead of calling the tool. Such lines are never shown; the model is told to call the tool.
+# The app does the same (StepEcho.kt).
+_SE_HEAD = re.compile(r"^[^\w\n`]{0,6}(?:steps i already took\b|\[?aura log\b)[^\n]*", re.I | re.M)
+_SE_LINE = re.compile(r"^[ \t]*(?:[-*\u2022][ \t]*)?`?(?:bash|read_file|write_file|edit_file|list_dir|search_files|web_search|research|fetch_url|send_file|send_release_apk|generate_image|use_skill|find_skills|ask_user|schedule_check|watch(?:_stop)?|job_(?:output|stop|list)|task_(?:create|update|list)|team_assign|make_game_apk|read_lines|edit_file_diff|web_fetch|agent_browser|(?:cloud|folder|browser|studio|github)_\w+|mcp__\w+)`?[ \t]+\{[ \t]*\"[^\n]*(?:\n|$)", re.M)
+_SE_MORE = re.compile(r"[ \t]*(?:[-*\u2022]|\(note\)|\.\.\.|->|\])")
+
+
+def _strip_steps(text):
+    """the text without the lines of a step log; unchanged when it has none (a log shown inside ``` or `code` is left alone)"""
+    out = text or ""
+    for _ in range(20):
+        h = next((m for m in _SE_HEAD.finditer(out) if not _quoted(out, m.start())), None)
+        if h is None:
+            break
+        lines, rest = out[h.end():].split("\n")[1:], 0
+        for ln in lines:
+            if ln.strip() and not _SE_MORE.match(ln) and not _SE_LINE.match(ln):
+                break
+            rest += 1
+        out = out[:h.start()].rstrip() + "\n\n" + "\n".join(lines[rest:])
+    out = _SE_LINE.sub(lambda m: m.group(0) if _quoted(out, m.start()) else "", out)
+    return (text or "") if out == (text or "") else out.strip()
+
+
+def _has_steps(text):
+    return _strip_steps(text) != (text or "")
+
+
+STEPS_NOTE = ("You wrote a line of a step log as text, so nothing ran and the user saw nothing. The log is only for you to read. Now do the next "
+              "step with a real function call, or, when the work is finished, write the answer for the user in your own words.")
 
 
 def _calls_from_text(text, tools):
@@ -3874,9 +3907,43 @@ def _asks(t):
 
 class ModelDown(RuntimeError):
     """one model gave no answer; soon: it may well answer later (busy, a dropped connection), so it is worth waiting for"""
-    def __init__(self, text, soon):
+    def __init__(self, text, soon, blind=False):
         RuntimeError.__init__(self, text)
         self.soon = soon
+        self.blind = blind   # it only refused because it cannot see pictures
+
+
+MODEL_GONE = {}   # models a provider answered 404 for, until when they are asked last
+
+
+def _why_short(text):
+    """why a model was passed over, in a few plain words: the user never reads a provider's raw error"""
+    t = text.lower()
+    for words, why in ((("cannot see pictures",), "cannot see pictures"),
+                       (("balance or quota",), "has used up its balance or quota"),
+                       (("429", "rate limit", "rate-limit", "too many requests", "busy", "overloaded", "queue is full"), "is rate limited right now"),
+                       (("rejected the api key", "no api key", "http 401"), "did not accept its API key"),
+                       (("http 403", "firewall"), "refused the request"),
+                       (("http 404", "http 410"), "is not offered there any more"),
+                       (("timed out", "timeout", "could not reach", "http 5"), "did not answer")):
+        if any(w in t for w in words):
+            return why
+    return "gave no answer"
+
+
+def _has_picture(m):
+    return isinstance(m.get("content"), list) and any(isinstance(p, dict) and p.get("type") == "image_url" for p in m["content"])
+
+
+def _without_pictures(messages):
+    """for a model that only reads text: a note stands where each picture was"""
+    out = []
+    for m in messages:
+        if _has_picture(m):
+            words = [p.get("text", "") for p in m["content"] if isinstance(p, dict) and p.get("type") == "text"]
+            m = dict(m, content="\n\n".join(words + ["[There is a picture here, but you cannot see pictures. If the answer depends on it, say so plainly.]"]))
+        out.append(m)
+    return out
 
 
 DOWN_HARD, DOWN_SOON = 1800, 60   # seconds a model that failed is passed over: a refusal or an empty balance, anything else
@@ -3908,7 +3975,11 @@ def _llm_call(spec, system, messages, task=None, tools=True):
     key = lambda s: (s["url"], s["model"])
     now = time.time()
     chain = [spec] + backups
+    for s in backups:   # a model its provider does not have is not asked first again in the next task either
+        down[key(s)] = max(down.get(key(s), 0), MODEL_GONE.get(key(s), 0))
     chain = [s for s in chain if down.get(key(s), 0) <= now] + sorted((s for s in chain if down.get(key(s), 0) > now), key=lambda s: down[key(s)])
+
+    failed = []
 
     def ask(s, quick):
         mine = system
@@ -3917,15 +3988,16 @@ def _llm_call(spec, system, messages, task=None, tools=True):
         k = key(s)
         r = _llm_once(s, mine, _msgs_for(s, messages, bool(root.get("mixed"))), task, tools, quick)
         down.pop(k, None)
+        MODEL_GONE.pop(k, None)
+        root["used"] = k
+        if failed and task is not None:   # told once, in plain words, when another model has really taken over
+            text = "Switched to %s because %s." % (s.get("name") or s["model"], "; ".join("%s %s" % (f[3], _why_short(f[1])) for f in failed))
+            if root.get("switched") != text:
+                root["switched"] = text
+                _agent_event(root, {"t": "switch", "d": text[:400]})
         return r
 
-    failed = []
     for i, s in enumerate(chain):
-        if failed:
-            text = "Switched to %s because %s" % (s.get("name") or s["model"], failed[-1][1])
-            if task is not None and root.get("switched") != text:
-                root["switched"] = text
-                _agent_event(root, {"t": "switch", "d": text[:300]})
         if s is not spec:
             root["mixed"] = True
         k, name = key(s), s.get("name") or s["model"]
@@ -3933,12 +4005,21 @@ def _llm_call(spec, system, messages, task=None, tools=True):
             return ask(s, True)
         except ModelDown as e:
             down[k] = time.time() + (DOWN_SOON if e.soon else DOWN_HARD)
-            failed.append((s, "%s gave no answer: %s" % (name, str(e)[:160]), e.soon))
+            if "HTTP 404" in str(e) and not e.blind:
+                MODEL_GONE[k] = time.time() + 6 * 3600
+            failed.append((s, "%s gave no answer: %s" % (name, str(e)[:160]), e.soon, name, e.blind))
+    # the newest message has a picture and only models that cannot see were left: one of them answers without it, and says so
+    blind = next((f[0] for f in failed if f[4]), None)
+    if blind is not None:
+        blind["blind"] = True
+        failed = [f for f in failed if f[0] is not blind]
+        return ask(blind, False)
     # none answered: the first one that is only busy is waited for, like a model without backups
-    soon = next((s for s, _, w in failed if w), None)
+    soon = next((f[0] for f in failed if f[2]), None)
     if soon is not None:
+        failed = [f for f in failed if f[0] is not soon]
         return ask(soon, False)
-    raise RuntimeError("None of your %d models could answer. %s" % (len(failed), " | ".join(w for _, w, _ in failed)))
+    raise RuntimeError("None of your %d models could answer. %s" % (len(failed), " | ".join(f[1] for f in failed)))
 
 
 def _llm_once(spec, system, messages, task=None, tools=True, quick=False):
@@ -3947,6 +4028,8 @@ def _llm_once(spec, system, messages, task=None, tools=True, quick=False):
     quick: another provider can take over, so this one is not waited for."""
     models = [spec["model"]] + [m for m in (spec.get("fallbacks") or []) if m and m != spec["model"]][:3]
     openrouter = "openrouter.ai" in spec["url"]
+    if spec.get("blind"):
+        messages = _without_pictures(messages)
     body = {"model": models[0], "stream": True,
             "messages": ([{"role": "system", "content": system}] if system else []) + messages}
     if tools:
@@ -3977,6 +4060,15 @@ def _llm_once(spec, system, messages, task=None, tools=True, quick=False):
         except ProviderHTTPError as e:
             last = _explain(e.code, e.body)
             b = e.body.lower()
+            if e.code in (400, 404, 415, 422) and re.search(r"image|vision|multimodal", b) and any(_has_picture(m) for m in messages):
+                users = [m for m in messages if m.get("role") == "user"]
+                if quick and _has_picture(users[-1]):   # the picture is what the user asks about: a model that can see goes first
+                    raise ModelDown("it cannot see pictures", False, True)
+                # an older picture is no reason to lose the model: it goes on with the words
+                spec["blind"] = True
+                messages = _without_pictures(messages)
+                body["messages"] = ([{"role": "system", "content": system}] if system else []) + messages
+                continue
             refused = e.code in (400, 422) and ("unknown" in b or "unsupported" in b or "unrecognized" in b or "not support" in b or "not allowed" in b)
             # a server that refuses one optional field by name gets the same request without it
             if refused and "tools" not in dropped and "tools" in b:
@@ -7642,7 +7734,7 @@ def _split_think(text):
         if not _in_code(ans, f.start(), f.end()):
             ans = ans[:f.start()]
             break
-    ans = _strip_ads(_strip_calls(ans))
+    ans = _strip_ads(_strip_steps(_strip_calls(ans)))
     ans = _FAKE_BLOCK.sub(lambda b: b.group(0) if _quoted(ans, b.start()) else "", ans)
     think = "\n\n".join(x for x in (_FAKE_TAG.sub("", _FAKE_BLOCK.sub("", _strip_calls(t))).strip() for t in th) if x)
     return ans.strip(), think
@@ -7717,17 +7809,21 @@ def _agent_run(tid):
                 # after "go on", a task that was already finished says so with a mark the user never sees
                 quiet = not calls and task.get("go_ons") and _is_done_mark(text)
                 cut = not calls and (resp.get("choices") or [{}])[0].get("finish_reason") == "length" and task.get("continues", 0) < 4
-                raw = not calls and _calls_start(text) >= 0   # a call written as text that could not be run
+                logged = not calls and _has_steps(text)   # a line of the step log instead of a call or an answer
+                raw = logged or (not calls and _calls_start(text) >= 0)   # a call written as text that could not be run
+                tries = 3 + min(2, len(spec.get("backups") or []))
                 if raw:
                     cut = False
-                if raw and task.get("nudges", 0) >= 3:
-                    text = (_strip_calls(text) + "\n\n" + RAW_CALL_STOP).strip()
-                if not calls and not cut and task.get("nudges", 0) < 3:
+                if raw and task.get("nudges", 0) >= tries:
+                    text = (_split_think(text)[0] + "\n\n" + RAW_CALL_STOP).strip()
+                if not calls and not cut and task.get("nudges", 0) < tries:
                     # it wrote a tool result itself (no tool ran), or only reasoning and no answer: say what went wrong and go on
                     answer, thought = _split_think(task.get("carry", "") + text)
-                    note = RAW_CALL_NOTE if raw else FAKED_NOTE if _faked(text) else (NO_ANSWER_NOTE if not answer and (thought or (m.get("reasoning_content") or "").strip()) else None)
+                    note = STEPS_NOTE if logged else RAW_CALL_NOTE if raw else FAKED_NOTE if _faked(text) else (NO_ANSWER_NOTE if not answer and (thought or (m.get("reasoning_content") or "").strip()) else None)
                     if note:
                         task["nudges"] = task.get("nudges", 0) + 1
+                        if raw and task["nudges"] >= 2 and task.get("used"):   # it does not learn: another of the user's models goes on
+                            task.setdefault("down", {})[task["used"]] = time.time() + DOWN_HARD
                         task["carry"] = ""
                         msgs[-1] = {"role": "assistant", "content": answer or "(no answer yet)"}
                         msgs.append({"role": "user", "content": note})

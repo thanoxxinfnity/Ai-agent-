@@ -11,6 +11,7 @@ object ModelGuard {
         Regex("embed") to "Embedding model, not a chat model",
         Regex("imagen|dall-e|gpt-image|(?<![a-z])image(?![a-z])|nano-banana|(?<![a-z])veo(?![a-z])|(?<![a-z])sora(?![a-z])|flux|stable-diffusion|midjourney|lyria|(?<![a-z])music(?![a-z])") to "Image, music or video generator, not a chat model",
         Regex("whisper|transcribe|(?<![a-z])stt(?![a-z])") to "Speech-to-text model, not a chat model",
+        Regex("starcoder|santacoder|code-?bert|(?<![a-z])base$|rerank|(?<![a-z])reward(?![a-z])") to "It completes code or scores text and cannot chat",
         Regex("moderation|guard(?![a-z])") to "Safety classifier, not a chat model",
     )
 

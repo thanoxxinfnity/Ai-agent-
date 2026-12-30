@@ -1,0 +1,54 @@
+[
+ {
+  "in": "Steps I already took (results shortened):\n- bash {\"command\":\"cd ~/aura-studio/projects/shooter_game && find . -name",
+  "out": ""
+ },
+ {
+  "in": "Steps I already took (results shortened):\n- bash {\"command\":\"ls\"} -> a b c\n(note) looking\n- read_file {\"path\":\"/x\"} -> FAILED: no\n\nThe sounds are in your game now.",
+  "out": "The sounds are in your game now."
+ },
+ {
+  "in": "I will look.\n\n**Steps I already took (results shortened):**\n...\n- write_file {\"path\":\"/a\"} -> ok",
+  "out": "I will look."
+ },
+ {
+  "in": "- bash {\"command\":\"godot --version\"}",
+  "out": ""
+ },
+ {
+  "in": "Now I check it:\n• studio_shell {\"command\":\"aura-game test x\"} -> OK\nAll good.",
+  "out": "Now I check it:\nAll good."
+ },
+ {
+  "in": "`bash` {\"command\": \"ls\"}",
+  "out": ""
+ },
+ {
+  "in": "[Aura log: tools that already ran in this chat, results shortened. The user did not write this.\n- bash {\"command\":\"ls\"} -> x\n]\nDone, bro.",
+  "out": "Done, bro."
+ },
+ {
+  "in": "mcp__blender__run {\"code\":\"1\"}\nThen?",
+  "out": "Then?"
+ },
+ {
+  "in": "Here are the steps I already took:\nI fixed the sound.",
+  "out": "Here are the steps I already took:\nI fixed the sound."
+ },
+ {
+  "in": "This is how a log looks:\n```\n- bash {\"command\":\"ls\"} -> a\n```",
+  "out": "This is how a log looks:\n```\n- bash {\"command\":\"ls\"} -> a\n```"
+ },
+ {
+  "in": "- bash is a shell\n- write_file saves a file",
+  "out": "- bash is a shell\n- write_file saves a file"
+ },
+ {
+  "in": "Send this: {\"command\":\"ls\"}",
+  "out": "Send this: {\"command\":\"ls\"}"
+ },
+ {
+  "in": "Kaam ho gaya. Game me sound lag gaya.",
+  "out": "Kaam ho gaya. Game me sound lag gaya."
+ }
+]
