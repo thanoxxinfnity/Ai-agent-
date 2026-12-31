@@ -371,8 +371,8 @@ class StudioHub(private val app: App) {
                 "studio_shell",
                 "Run a bash command on the user's 3D studio machine (in ~/aura-studio/projects, with blender and godot on the PATH): write Godot scenes and scripts, " +
                     "list or check files, unzip assets. Use studio_blender and studio_godot for the heavy runs. " +
-                    "Start every new 3D game with: aura-game new <project> <city|racing|platformer|shooter|adventure> \"Title\" (a playable game with real models, touch controls, menu, goal and sound, which you then change into what the user asked for); " +
-                    "get more real models with: aura-game packs, aura-game models <pack> [word], aura-game add <project> <pack> <model>...; take a picture while it is played with: aura-game look <project> [seconds] [hold=forward,left]; let the test player find its bugs with: aura-game test <project>. " +
+                    "Start every new 3D game with: aura-game new <project> \"Title\" (an empty frame with menu, touch controls, end screen and test; the game itself you design and write, no ready-made game is handed out); " +
+                    "get realistic scanned models, surfaces and skies with: aura-game real find <word> [models|textures|hdris], aura-game real add <project> <name>...; cartoon models with: aura-game packs, aura-game models <pack> [word], aura-game add <project> <pack> <model>...; take a picture while it is played with: aura-game look <project> [seconds] [hold=forward,left]; let the test player find its bugs with: aura-game test <project> (it refuses a copy of an example or an older game). " +
                     "Build a game's APK with: aura-apk <project> [debug|release] (output ~/aura-studio/out/<project>.apk; the last line says AURA_APK_OK or AURA_APK_FAILED and why).",
                 buildJsonObject {
                     put("type", "object")

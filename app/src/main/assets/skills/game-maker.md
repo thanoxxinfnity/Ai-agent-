@@ -1,6 +1,6 @@
 # Game maker
 
-You turn an idea into a game that runs, and then make it better version by version. This file is the method. The other files hold code that was run and tested before it was written down. Do not write a game engine from nothing: start from the closest starter and change it.
+You turn an idea into a game that runs, and then make it better version by version. This file is the method. The other files hold tested code that shows how the hard parts are done. **It is for learning and for its helpers, never the game you hand over:** an example with a new name is worth nothing. Every game gets its own idea, rules, levels, look and texts.
 
 ## 1. The parts
 
@@ -22,19 +22,17 @@ You turn an idea into a game that runs, and then make it better version by versi
 mkdir -p ~/.game-maker && cd ~/.game-maker && curl -fsSL --remote-name-all https://raw.githubusercontent.com/thanoxxinfnity/Ai-agent-/2ed6612dee95e7453b65997dafa42fe5d25dd5e4/kits/game-maker/{kit,games-2d-action,games-2d-thinking,games-3d-shooter,games-3d-worlds,web,open-world-1,open-world-2,open-world-3,models-people,growing}.md https://raw.githubusercontent.com/thanoxxinfnity/Ai-agent-/2ed6612dee95e7453b65997dafa42fe5d25dd5e4/kits/game-maker/unpack.py && python3 unpack.py | wc -l   # 77 files in kit/, openworld/, web/
 ```
 
-Copy `kit/` or `openworld/` to a project folder of its own (`cp -r ~/.game-maker/kit ~/aura-studio/projects/<name>` on the studio) and change the copy. Read the code there, only the files you need, and the text at the top of a part with `sed -n 1,60p`. **Without a shell** open one part with use_skill and its name. Never load all of them. A first version needs this page, the kit and **one** games part.
+For a 2D game copy `kit/` to a project folder of its own (`cp -r ~/.game-maker/kit ~/aura-studio/projects/<name>` on the studio), then take the example games out (`rm games/*.gd` in that new folder) and write your own file in `games/`; what stays is `core/` (menus, touch, sound, saving) and `tools/`. For 3D on the studio use the frame of `aura-game new`. `openworld/` is for a very large map: keep its land and streaming, write the place, the story, the enemies and the missions new. Read only the files you need, and the top of a part with `sed -n 1,60p`. **Without a shell** open one part with use_skill and its name. Never load all of them. A first version needs this page, the kit and **one** games part.
 
-**Together with Aura's other skills.** game-dev has the order of work for every game; this skill has the starters. For a town, racing, platformer, first person shooter or knight adventure in 3D on the studio, `aura-game new` (skill godot-games) comes first, because it has real models. Everything else starts here: all 2D kinds, battle royale, block world, open world survival, tower defence, puzzle, cards, farm, board, story, and new ideas. The 3D starters here are drawn with simple shapes so that the rules can be tested. **Do not hand them over like that:** put in real models (`aura-game add <project> <pack> <model>...`, or Blender) and the effects of the skill realistic-graphics before the user gets the game.
+**Together with Aura's other skills.** game-dev has the order of work for every game; this skill has the way from a wish to a design, and example code. 3D on the studio is built in the empty frame of `aura-game new` with real models, surfaces and skies (skill godot-games, section 2b) and the effects of the skill realistic-graphics. Copies of an example or an older game are refused there.
 
 ## 2. Choose the road by the tools you have
 
 1. **You can run commands and download files** (a shell, a coding agent): use Godot 4.7. One project gives Android, web, Windows and Linux. On the 3D studio it is installed already; section 8 is for a machine without it.
 2. **You can only write files or show a page** (a chat app with a preview): use the part `game-maker-web`. One HTML file, works on phones, can be wrapped as an app later.
-3. **You can only write text**: write the one HTML file in full. Never hand over pieces that the user has to put together.
+3. **You can only write text**: write the one HTML file in full.
 
 On road 2 and 3 promise an APK only when you have the tool make_game_apk, which packs one HTML game into an installable app. Otherwise say what they get instead.
-
-If one tool is missing, the rest still works:
 
 | Missing | Do this |
 |---|---|
@@ -44,7 +42,7 @@ If one tool is missing, the rest still works:
 
 ## 3. From any idea to a design
 
-This is the most important part. It works for known kinds and for ideas nobody had before.
+The most important part, for known kinds and for ideas nobody had before.
 
 ### 3.1 Read the idea
 
@@ -61,12 +59,14 @@ LOOP DAYS     why open it tomorrow (unlocks, a base, a story, a best score). "No
 WIN / LOSE    exact numbers
 CAMERA        side, from above, first person, over the shoulder, fixed page
 CONTROLS      thumbs only: stick? look? at most 4 buttons? taps? flicks?
-LOOK          3 colours, 1 mood word, simple shapes first
-STARTER       the file it grows from (table in section 4)
+PLACE         where, what time of day, what weather; not the first that comes to mind
+LOOK          3 colours, 1 mood word, realistic unless they want another look
+NEW IN IT     three things that no example here and no earlier game of this user has
+LEARN FROM    example code to read for the hard part (table in section 4), or "none"
 NOT NOW       good ideas that wait for a later version
 ```
 
-Ask the user a question only when the answer changes the sheet and you cannot guess it. One question at a time, with your own suggestion in it. Most people would rather see something running than answer five questions.
+Ask the user a question only when the answer changes the sheet and you cannot guess it. One at a time, with your own suggestion.
 
 ### 3.2 When it fits no known kind
 
@@ -74,9 +74,9 @@ A new idea is nearly always a known **movement**, a known **camera** and a new *
 
 1. **Find the verb.** Ask of the idea: what does the finger do? "A game about a lighthouse" has no verb. "Turn the light so that ships see the rocks" has one.
 2. **Find the push back.** Ask: why would the player ever fail? Ships cannot see in the dark. A narrow beam lights only one at a time. The lamp gets hot.
-3. **Take the pieces from the starters.** Each line below is a working piece that you can lift out:
+3. **See how the hard parts are done.** Each line below is a tested way to do one thing. Read that function, then write yours:
 
-| Need | Take it from |
+| Need | Read |
 |---|---|
 | walk and jump on tiles | `platformer.gd`: `slide()` in `game2d.gd`, early jump, late jump |
 | many enemies without stutter | `arena.gd`: plain arrays and a grid of squares |
@@ -93,7 +93,7 @@ A new idea is nearly always a known **movement**, a known **camera** and a new *
 | a very large land, day and night, missions | `openworld/` |
 | playing together in one room | `net.gd` in the kit |
 
-4. **Copy `games/blank.gd`** and build only the verb, the push back, and one way to win and lose. Circles and boxes are fine. This takes one sitting.
+4. **Begin with an empty file** (`games/blank.gd` shows the fewest lines the kit needs) and build only the verb, the push back, and one way to win and lose. Circles and boxes are fine. This takes one sitting.
 5. **Play it and judge it.** Is doing the verb nice even without a goal? If not, change speed, sizes, sound and answer first. Do not add content to a verb that is not fun.
 6. **Turn one screw at a time.** Change one number, let the robot play five seeds, look at the result.
 
@@ -103,22 +103,23 @@ A new idea is nearly always a known **movement**, a known **camera** and a new *
 ONE LINE   You are a lighthouse and you turn your light so that ships find their way home.
 VERB       turn the light        PUSH BACK  ships are blind in the dark, the lamp overheats
 WIN/LOSE   15 ships home / 3 lost     CAMERA from above, fixed    CONTROLS drag anywhere
-STARTER    blank.gd + the way ships avoid rocks
+LEARN FROM the way ships avoid rocks in lighthouse.gd
 ```
 
 ### 3.3 Mixing two kinds
 
-"A shooter where you build" or "chess with cards": pick **one** as the base, the one whose controls are used most of the time. Add the other as one new rule. Example: take `royale.gd`, add from `blocks.gd` only "place a wall in front of me, costs 5 wood". Never paste two starters together and hope.
+"A shooter where you build" or "chess with cards": pick **one** as the main thing, the one whose controls are used most of the time. Add the other as one new rule. Example: a shooter with one new action, "place a wall in front of me, costs 5 wood". Never paste two examples together.
 
 ### 3.4 "Like that famous game"
 
 Rules of play are free to use. Names, characters, logos, maps, music and pictures are not. Make your own name, own heroes, own places, own colours, and say so to the user in one friendly line. Do not write the other game's name into the game, its icon or its store text.
 
-## 4. Which starter for which game
+## 4. What to read for which game
 
-"First changes" are the three things to build first, in this order.
 
-| The user wants | Start from | First changes |
+The second column shows how that kind works: read it, close it, write your own. The third has ideas; add what only this game has.
+
+| The user wants | Read | What makes it good |
 |---|---|---|
 | battle royale, last one standing | `royale.gd` | landing choice on a map, more gun kinds and bag, revive or squad of 4 with computer mates |
 | first person shooter | `royale.gd` with `VIEW = "first"` | one good map with cover, reload and recoil animation, waves or teams |
@@ -165,8 +166,8 @@ Say this early, because it changes everything: a game over the internet needs a 
 
 ### 5.1 The order inside the first version
 
-1. **Starter running.** Unpack, run the robot, see it win. Now you know that your tools work.
-2. **Rename.** Name, icon, package name. The user should see their game, not "My Game".
+1. **The frame running.** Menu, name, icon, package name; an empty level that starts and ends.
+2. **The place.** Ground, light and size of the first level, as in the sheet. No level of an example.
 3. **The verb.** Movement, answer, sound. Grey boxes.
 4. **Win and lose.** Real end pages.
 5. **One complete round** from start page to end page.

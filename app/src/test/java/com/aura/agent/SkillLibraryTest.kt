@@ -48,6 +48,10 @@ class SkillLibraryTest {
         }
         assertEquals(emptyList<String>(), Regex("`(game-maker-[a-z0-9-]+)`").findAll(maker).map { it.groupValues[1] }.filter { n -> parts.none { it.name == n } }.toList())
         assertTrue("game-maker" in guide("game-dev") && "skill game-maker" in app.runner.windowPrompt())
+        // every game is a new one: nothing tells the AI to hand out a finished one
+        val told = app.runner.windowPrompt() + guide("game-dev") + guide("godot-games") + maker
+        assertTrue("Every game is a new one" in told && "aura-game real" in told && "empty frame" in told)
+        for (w in listOf("starts from the tested starters", "start from the closest starter", "a playable game with real models", "aura-game new <project> <", "**Rename.**")) assertFalse(w, w in told)
         for (w in listOf("ui-ux-pro-max", "extract-design", "react-bits", "3d-world-building", "impeccable")) assertTrue(w, w in names && "`$w`" in guide("pro-website"))
         // the two animation guides: every library skill they name is there, and every tool of the lists has its place
         val anim = guide("video-animation"); val web = guide("web-animation")

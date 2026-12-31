@@ -23,31 +23,41 @@ Decide these, in one short message to the user if they did not say:
 - the screen: portrait 720x1280 for phones held upright, landscape 1280x720 otherwise;
 - the controls: on a phone, on-screen buttons (section 6) or tap/drag;
 - the screens: menu (optional), game, game over / win;
-- the art: real models or drawings from the start, never bare boxes. **A 3D game starts with `aura-game new` (next section), always**; the Coin Runner example below is only for small 2D games.
+- the art: real models or drawings from the start, never bare boxes. **A 3D game starts in the empty frame of `aura-game new` (next section)**; the Coin Runner example below only shows how the files fit together.
 
 Keep the first version small and playable, then add features one at a time, testing after each.
 
-## 2b. 3D games: start from a playable one with real models
+## 2b. 3D games: a game of its own, with real models
 
-Never build a 3D game out of BoxMesh, SphereMesh and CapsuleMesh. One command gives a finished small game: real models, touch controls, start menu, pause, goal, win and lose, levels, best result, sound. Run it with studio_shell (timeout 900):
+No ready-made game is handed out. `aura-game new <project> "Title"` (studio_shell, timeout 900) makes an **empty frame**: start menu, pause, end screen, touch buttons, sounds, best result, a test player. The game you design and write yourself, in `game/rules.gd` and as many further files as it needs. `aura-game test` and `aura-apk` compare it with every example and with the older games on the studio and refuse one that was only renamed, recoloured or given other numbers.
 
-`aura-game new <project> <kind> "Title"`
+**1. Design first.** Write into `GAME.md`, before any code: the place (where, what time of day, what weather), what the player does, the camera, the controls, what works against the player, how one wins and loses, three levels that differ in place and task, three colours. Then three things that set it apart from the last games you made. "A racing game" may be a night rally in the rain, a hill climb on a mule track, a harbour chase by boat: choose, do not take the first thing that comes to mind. When the user names a place, a person or a vehicle, that is what the game is about.
 
-| kind | what it is | good for wishes like |
-|---|---|---|
-| `city` | a town with streets, houses, parks, traffic; drive passengers against the clock | taxi, bus, travel, delivery, driving, open city, police |
-| `racing` | a track through a forest, 3 rivals, 3 laps | car race, bike race, kart |
-| `platformer` | a hero jumps between islands, coins, a flag | jump and run, adventure, collecting |
-| `shooter` | first person, blasters, flying robots | shooting, FPS, war, aliens |
-| `adventure` | a knight fights skeletons in dungeons, treasure chest | fighting, sword, RPG, zombies, action |
+**2. Realistic is the normal look** unless the user wants cartoon, low-poly or pixels. `aura-game real` brings scanned things from Poly Haven (free, also in sold games):
+```bash
+aura-game real find rock models        # also: tree, plant, barrel, crate, chair, lamp ... then textures (asphalt, sand, brick), hdris (sunset, overcast, night)
+aura-game real add <project> rock_moss_set_01 aerial_asphalt_01 kloppenheim_06      # prints files, triangles and sizes in metres
+```
+`game/real.gd` puts them into the world:
+```gdscript
+Real.sky(self, "kloppenheim_06", Vector3(-35, 140, 0))                  # sky, its light, sun with shadows, film colours, fog
+ground.material_override = Real.surface("aerial_asphalt_01", 4.0)       # one picture covers 4 m, no seams
+Real.put(self, "wooden_crate_02", Vector3(3, 0, -5), 20)                # solid, true to size
+Real.scatter(self, "rock_moss_set_01", spots, 0.6, 1.8)                 # hundreds at once; spots: Array[Vector3]
+```
+- Budget for a phone: about 300,000 triangles in view, 10 to 25 different models, 4 to 6 surfaces, one sky. `add` makes each model light by itself (8,000 triangles; `tris=20000` for the one thing the camera is close to, `tris=1500` for what is scattered by the hundred). Leafy trees lose their leaves that way: use small plants, stumps, dead trunks and rocks from the scans, and make trees with leaf cards in Blender.
+- Ground is never one flat plane: heights (a noise in an ArrayMesh or HeightMapShape3D), two surfaces, a road or path, edges with rocks and plants, something large far away.
+- Poly Haven has hardly any people, animals or cars. A car, a person, an animal: make it in Blender (skills blender-models, blender-vehicle-artist, blender-character-artist, and game-maker-models-people for a person with bones and walk cycles), with several parts, real proportions and materials (paint, glass, rubber). Tell the user honestly that a figure made that way does not look like a photograph.
+- Then the effects of your skill realistic-graphics. A line "Models: Poly Haven" belongs into the menu or the credits (`CREDITS.md` is written for you).
+- For a cartoon look: `aura-game packs`, `aura-game models <pack> [word]`, `aura-game add <project> <pack> <model>...` (cars, houses, heroes with 76 animations, skeletons, dungeon, medieval, space, halloween, restaurant, furniture).
 
-Pick the nearest kind yourself. Then turn it into the game the user asked for, in the same run:
-1. Read `game/rules.gd` (goal, numbers, maps, controls in `PAD`) and `game/shell.gd` (menu, touch buttons, end screen: `Shell.goal()`, `score()`, `flash()`, `sound()`, `win()`, `lose()`). The numbers at the top of rules.gd change the most with the least.
-2. Bring in the models the idea needs. `aura-game packs` lists 12 packs (cars, houses, roads, heroes with 76 animations, skeletons, dungeon, medieval, space, halloween, restaurant, furniture), `aura-game models <pack> [word]` the names, `aura-game add <project> <pack> <model>...` copies them in and prints the size of each, so you know the scale. City models are small: the town shows them 5 times as big.
-3. Something no pack has: model it in Blender with several parts and colours (skills blender-models, scenario-blender-hard-surface), export .glb, put it in `models/`.
-4. Change the title, goal, texts, places, people, colours, light and levels until it is the user's game and not the starter. Add what the wish names (a bus means a bus with stops and a crowd; a zombie game means zombies that come in waves).
-5. `aura-game look <project> 6 hold=forward` plays it and takes a picture. Look at it, repair, look again.
-6. `aura-game test <project>`: a test player taps Play, presses every touch button, plays three levels, starts again and again, and names every bug. Repair and repeat until the last line is `AURA_GAME_OK the test player found no bug`. It plays any other Godot project too (no `game/test.gd` needed): a minute of game time with every button, taps, drags, keys, the game's own actions and a phone call in between; it finds script errors, crashes, freezes and things that pile up, not wrong rules, so give a game of your own a robot that also wins and loses. `aura-apk` runs it too and makes no APK of a game with bugs. Never take the test out or make it easier. Keep `var car`, `var hero` or `var player` (the thing the user moves) and `PAD` in rules.gd, the test player looks for them.
+**3. Write the game.** What the frame asks of `game/rules.gd`: `ABOUT` (one line for the menu), `PAD` (stick or steer, up to four buttons, look), `LOOK` (colours, font, round corners and end texts that fit this game: every game its own), `player` (or `car`, `hero`: the thing the user moves), `begin()`, `look(v)`, and calls to `Shell.score()`, `goal()`, `flash()`, `sound()`, `win()`, `lose()`; `Shell.level` is the level. The world is built in `_ready()`. Delete the line `EMPTY_FRAME`. You may rewrite `shell.gd` as well, as long as Play, pause and the buttons go on working. Stuck on one thing (steering a car, a sword fight)? `aura-game example <city|racing|platformer|shooter|adventure>` prints code to read; learn how it is done and write your own.
+
+**4. Look at it.** `aura-game look <project> 6 hold=forward` plays it and takes a picture. Open the picture and judge it as a stranger would: empty ground, floating things, too dark, wrong sizes, a hidden player? Repair, look again, in every level (`level=2`).
+
+**5. Test it.** `aura-game test <project>`: a test player taps Play, presses every touch button, plays three levels, starts again and again, and names every bug. Repeat until the last line is `AURA_GAME_OK the test player found no bug`. It plays any other Godot project too (no `game/test.gd` needed): a minute of game time with every button, taps, drags, keys, the game's own actions and a phone call in between; it finds script errors, crashes, freezes and things that pile up, not wrong rules, so give a game of your own a robot that also wins and loses. `aura-apk` runs it too and makes no APK of a game with bugs. Never take the test out or make it easier.
+
+A new version of a game that exists: change that project. A new game: a new project and new code.
 Keep `licenses/` in the project.
 
 What makes it a studio's game and not a trial. Go through this list before the APK, and do what is missing:
@@ -55,14 +65,14 @@ What makes it a studio's game and not a trial. Go through this list before the A
 - every action answers with movement, sound and something to see (a bump, dust, a flash, a small camera shake);
 - three levels at least that differ in place, not only in numbers; each one can be won and can be lost;
 - the world is full where the player goes: ground with edges, houses or trees near and far, people, things that move by themselves, light with shadows;
-- one style: models from packs that match, one palette, the font of the starter; the size of each thing fits the others;
+- one style: scanned models with scanned ones, cartoon with cartoon, one palette, one font; the size of each thing fits the others;
 - no text or button covers another; it all works on a long phone screen (the test uses one);
 - after losing, one tap plays again; the best result is kept.
 A known game as the wish ("like ...")? Build the same kind of play and controls, with your own name, characters, maps and logo.
 
 ## 3. Files of a working project (tested: "Coin Runner")
 
-This complete 2D example builds, passes every check, collects a coin in its self-test and exports an APK. Start new games from it and change what the game needs. Write each file with studio_shell.
+This complete 2D example builds, passes every check, collects a coin in its self-test and exports an APK. Read it to see how the files fit together; the rules, the level and the look of a new game are its own. Write each file with studio_shell.
 
 project.godot. `window/handheld/orientation=1` is portrait, `0` is landscape. Swap the width and height for landscape. The `[autoload]` line makes game.gd always loaded at /root/Game.
 ```ini

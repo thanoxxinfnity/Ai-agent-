@@ -14,7 +14,7 @@
 # published game must be signed with the same key), unless the project's preset names a keystore of its own.
 # AURA_APK_CHECK=0 skips both game checks, AURA_APK_DRAFT=1 only the look at it (a rough draft the user asked for).
 # AURA_APK_SCENE=res://level.tscn looks at that scene instead of the first one (when the first one is a plain menu).
-AURA_APK_VERSION=4
+AURA_APK_VERSION=5
 set -u
 S="$HOME/aura-studio"; SDK="$S/android-sdk"
 export JAVA_HOME="$S/jdk17"
@@ -135,6 +135,11 @@ if [ "${AURA_APK_CHECK:-1}" != 0 ]; then
     grep -E 'SCRIPT ERROR|SHADER ERROR|Parse Error:|Compile Error:|Failed to load script' -A2 "$LOG.run" | head -24
     fail "the game printed errors when it ran (above): fix them first (or run with AURA_APK_CHECK=0 to build it anyway)"
   fi
+fi
+
+# no APK of an older game under a new name; this one cannot be switched off
+if command -v aura-game >/dev/null 2>&1 && grep -q 'aura-game fresh' "$(command -v aura-game)"; then
+  aura-game fresh "$P" >"$LOG.fresh" 2>&1 || { grep '^\[game\]' "$LOG.fresh"; fail "$(sed -n 's/^AURA_GAME_FAILED //p' "$LOG.fresh")"; }
 fi
 
 # the test player of aura-game plays every game: no APK of a game with bugs

@@ -85,6 +85,12 @@ class AuraApkScriptTest {
         apk("my-game", env = mapOf("AURA_APK_DRAFT" to "1")).let { (_, o) -> assertTrue(o, "no bug found" in o && "AURA_APK_OK" in o) }
     }
 
+    @Test fun no_apk_of_an_older_game_under_a_new_name() {
+        exe(File(s, "bin/aura-game"), "#!/usr/bin/env bash\n# aura-game fresh\n[ \"\$1\" = fresh ] && { echo '[game] 97 of 100 lines are the same as in your project first'; echo 'AURA_GAME_FAILED this is not a new game.'; exit 1; }\necho AURA_GAME_OK\n")
+        val (code, out) = apk("my-game", env = mapOf("AURA_APK_CHECK" to "0"))
+        assertEquals(1, code); assertTrue(out, "97 of 100 lines" in out && "AURA_APK_FAILED this is not a new game" in out)
+    }
+
     @Test fun a_box_on_empty_ground_is_no_game_and_neither_is_one_without_touch() {
         Assume.assumeTrue(ProcessBuilder("which", "xvfb-run").start().waitFor() == 0)
         val main = File(s, "projects/my-game/main.gd"); main.writeText("extends Node3D\nfunc _process(d):\n\tif Input.is_key_pressed(KEY_W): pass\n")
