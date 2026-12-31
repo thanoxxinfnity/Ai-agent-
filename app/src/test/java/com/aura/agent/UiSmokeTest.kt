@@ -61,7 +61,8 @@ class ScreensSmokeTest : UiBase() {
         rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
         assertTrue("chat empty", text("What should we build"))
         rule.runOnUiThread { vm().go(Route.Settings) }; rule.waitForIdle()
-        assertTrue("settings", text("Model providers"))
+        assertTrue("built-in model", text("Up to 28,800 requests per day per IP"))
+        settingsList().performScrollToNode(hasText("Model providers")); assertTrue("settings", text("Model providers"))
         for (k in listOf("gemini", "nvidia", "openai", "local", "custom")) {
             rule.runOnUiThread { vm().go(Route.Provider(null, k)) }; rule.waitForIdle()
             assertTrue("editor $k", text("Request format"))

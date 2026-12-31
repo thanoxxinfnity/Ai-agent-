@@ -75,6 +75,9 @@ class ChatToolsUiTest : UiBase() {
         val end = System.currentTimeMillis() + 5000
         while (System.currentTimeMillis() < end && runBlocking { app.db.dao().messagesOnce("sg1") }.none { it.role == "user" && it.content == "please run the tests" }) Thread.sleep(50)
         assertTrue(runBlocking { app.db.dao().messagesOnce("sg1") }.any { it.role == "user" && it.content == "please run the tests" })
+        // the message is saved first, the screen follows a moment later
+        val gone = System.currentTimeMillis() + 5000
+        while (System.currentTimeMillis() < gone && rule.onAllNodesWithTag("suggested-action").fetchSemanticsNodes().isNotEmpty()) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); rule.waitForIdle(); Thread.sleep(50) }
         assertTrue("once the user says something else the buttons go", rule.onAllNodesWithTag("suggested-action").fetchSemanticsNodes().isEmpty())
     }
 

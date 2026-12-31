@@ -68,7 +68,7 @@ class LanguageSettingsUiTest : UiBase() {
         rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
         assertTrue(text("What should we build today?")); assertTrue(text("Message Aura, type @ for skills"))
         rule.runOnUiThread { vm().go(Route.Settings) }; rule.waitForIdle()
-        assertTrue(text("Settings")); assertTrue(text("Model providers"))
+        assertTrue(text("Settings")); rule.onNodeWithTag("settings-list").performScrollToNode(hasText("Model providers")); assertTrue(text("Model providers"))
         rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("lang-hi")); rule.waitForIdle()
         assertTrue(text("English")); assertTrue(text("हिन्दी")); rule.onNodeWithTag("lang-en").assertExists()
         rule.onNodeWithTag("lang-hi").performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle()

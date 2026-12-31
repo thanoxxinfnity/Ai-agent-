@@ -57,6 +57,8 @@ class PasteConfigUiTest : UiBase() {
     @Test fun the_paste_button_opens_the_import_box_and_fills_the_form() {
         rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
         vm().go(com.aura.agent.Route.Settings); rule.waitForIdle()
+        rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("models-advanced"))
+        rule.onNodeWithTag("settings-list").performScrollToNode(hasAnyDescendant(hasTestTag("paste-config-add"))); rule.waitForIdle()
         rule.onNodeWithTag("paste-config-add").performScrollTo().performClick(); rule.waitForIdle()
         assertTrue("import box opens straight away", text("Import config"))
         rule.onNodeWithTag("import-config-text").performTextInput(SAMPLE)
