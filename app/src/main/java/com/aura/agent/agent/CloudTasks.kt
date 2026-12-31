@@ -30,7 +30,8 @@ class CloudTasks(private val app: App) {
     /** after a task is handed to the cloud: an expedited check plus a periodic one, so the answer arrives with the app closed */
     @Volatile var kick: () -> Unit = { scheduleWake(app, expedited = true) }
 
-    fun enabled() = app.extras.gatewayUrl.value.isNotBlank()
+    // the built-in model is routed by the phone, so its chats do not go to the gateway
+    fun enabled() = app.extras.gatewayUrl.value.isNotBlank() && !(app.store.onAura() && app.store.candidates().singleOrNull()?.first?.id == com.aura.agent.net.AuraOne.ID)
 
     /**
      * The gateway's login: one written into its address (https://user:pass@host), else the sandbox login when the gateway is the

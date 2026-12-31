@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "50"
+VERSION = "51"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -3516,6 +3516,9 @@ def _model_post(url, headers, payload, task):
     root = _root(task) if task is not None else None
     can_relay = bool(root is not None and root.get("relay"))
     h = _host(url)
+    if can_relay and h.endswith(".invalid"):   # the app's built-in model: the phone always makes its calls
+        RELAY_HOSTS[h] = time.time()
+        return _relay(root, task, url, payload)
     if can_relay and time.time() - RELAY_HOSTS.get(h, 0) < RELAY_FOR and not _reach_again(url, h):
         return _relay(root, task, url, payload)
     try:

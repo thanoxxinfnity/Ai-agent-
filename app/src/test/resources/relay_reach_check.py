@@ -93,6 +93,12 @@ direct = X._model_post(good + "/v1/chat/completions", {}, body, task2)
 out["recover"] = {"via_phone": via_phone, "need_while_cut": need_while_cut, "direct": "made here" in direct, "relayed_after": h in X.RELAY_HOSTS,
                   "good_hits": hits["good"], "phone_after": X._needs_phone(task2)}
 
+# the app's built-in model (an address that never resolves): the phone makes the call at once, every time
+task2["asks"] = {}
+threading.Thread(target=phone, daemon=True).start()
+X.RELAY_CHECKED["aura-one.invalid"] = 0
+out["built_in"] = X._model_post("https://aura-one.invalid/v1/chat/completions", {}, body, task2)
+
 # 3) a tool the phone ran keeps it ready a while; a finished task never needs it
 out["tool"] = {"recent": X._needs_phone({"asks": {}, "phone_tool_at": time.time()}),
                "old": X._needs_phone({"asks": {}, "phone_tool_at": time.time() - 3600}),

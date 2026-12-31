@@ -45,6 +45,7 @@ class SandboxHelperServerTest {
         // cut off: the phone makes the call; reachable again: this machine makes it, and no longer needs the phone
         assertEquals("made by the phone", (obj("recover")["via_phone"] as kotlinx.serialization.json.JsonPrimitive).content)
         assertTrue(b("recover", "need_while_cut")); assertTrue(b("recover", "direct"))
+        assertEquals("made by the phone", (o["built_in"] as kotlinx.serialization.json.JsonPrimitive).content)
         assertFalse(b("recover", "relayed_after")); assertFalse(b("recover", "phone_after"))
         assertTrue(b("tool", "recent")); assertFalse(b("tool", "old")); assertFalse(b("tool", "done"))
     }

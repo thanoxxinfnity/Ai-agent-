@@ -1,0 +1,41 @@
+{
+  "version": 1,
+  "remote": "https://raw.githubusercontent.com/thanoxxinfnity/Ai-agent-/HEAD/app/src/main/assets/providers.json",
+  "limit": 28800,
+  "attempts": 4,
+  "hosts": [
+    {"id": "kilo", "base": "https://ai-gateway.kilo.ai/api/v1", "tier": 1, "weight": 10, "scope": "model", "sync": "free", "models": [
+      {"id": "kilo-auto/free", "ctx": 256000, "weight": 4},
+      {"id": "nvidia/nemotron-3.5-super-vl:free", "ctx": 128000, "vision": true, "weight": 2},
+      {"id": "nvidia/nemotron-3.5-lightning:free", "ctx": 256000},
+      {"id": "recursive/flint-v1.1:free", "ctx": 256000}]},
+    {"id": "blockrun", "base": "https://blockrun.ai/api/v1", "key": "unused", "tier": 1, "weight": 3, "scope": "host", "models": [
+      {"id": "nvidia/nemotron-3.5-bolt", "ctx": 131072, "vision": true},
+      {"id": "poolside/laguna-xs-2.1", "ctx": 131072},
+      {"id": "stepfun/step-5-preview", "ctx": 256000, "vision": true},
+      {"id": "nvidia/nemotron-3.5-lightning", "ctx": 256000}]},
+    {"id": "grex", "base": "https://www.grexlabs.in/api/v1", "tier": 1, "weight": 2, "scope": "host", "sync": "free", "models": [
+      {"id": "auto:free", "ctx": 64000},
+      {"id": "deepseek/deepseek-v4:free", "ctx": 64000},
+      {"id": "nvidia/nemotron-3.5-super-vl:free", "ctx": 64000, "vision": true}]},
+    {"id": "ovh", "base": "https://oai.endpoints.kepler.ai.cloud.ovh.net/v1", "tier": 2, "weight": 4, "scope": "model", "sync": "drop", "models": [
+      {"id": "Qwen3.8-27B", "ctx": 262144},
+      {"id": "qwen3.6-35b-a3b", "ctx": 262144},
+      {"id": "gpt-oss-120b", "ctx": 131072},
+      {"id": "DeepSeek-V4.1-Flash-1017", "ctx": 262144},
+      {"id": "Qwen3.5-397B-A17B", "ctx": 262144},
+      {"id": "Qwen2.5-VL-72B-Instruct", "ctx": 32768, "vision": true}]},
+    {"id": "wiki", "base": "https://api.wikimedia.org/service/lw/inference/v1/models/llm-qwen3-14b/openai/v1", "tier": 2, "weight": 2, "scope": "host", "models": [
+      {"id": "llm-qwen3-14b", "ctx": 16384}]},
+    {"id": "llm7", "base": "https://api.llm7.io/v1", "key": "unused", "tier": 2, "weight": 1, "scope": "host", "models": [
+      {"id": "gpt-oss:20b", "ctx": 32768},
+      {"id": "gemma4:31b", "ctx": 32768}]},
+    {"id": "horde", "base": "https://oai.aihorde.net/v1", "key": "0000000000", "tier": 3, "weight": 1, "scope": "host", "timeout": 40, "sync": "drop", "models": [
+      {"id": "Qwen/Qwen4-35B-A3B", "ctx": 8192},
+      {"id": "koboldcpp/Qwen3.5-4B", "ctx": 8192}]},
+    {"id": "opencode", "on": false, "base": "https://opencode.ai/zen/v1", "tier": 2, "weight": 1, "scope": "host", "models": [{"id": "deepseek-v4.1-flash-free", "ctx": 128000}]},
+    {"id": "apisfree", "on": false, "base": "https://apisfreellm.com/v1", "tier": 3, "weight": 1, "scope": "host", "models": [{"id": "free-ai", "ctx": 8192}]},
+    {"id": "pollinations", "on": false, "base": "https://gen.pollinations.ai/v1", "tier": 2, "weight": 1, "scope": "host", "models": [{"id": "openai", "ctx": 64000}]},
+    {"id": "airforce", "on": false, "base": "https://api.airforce/v1", "tier": 3, "weight": 1, "scope": "host", "models": [{"id": "auto", "ctx": 32000}]}
+  ]
+}

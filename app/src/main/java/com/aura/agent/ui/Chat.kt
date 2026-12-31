@@ -448,7 +448,10 @@ fun ChatHost(vm: MainVM) {
             // more than one sandbox and a task needs one: which (free / busy shown), or type the answer
             SandboxQuestion(vm, currentId)
             if (tasksSheet) RunningTasksSheet(bgJobs, mySchedules, onStop = { vm.stopBgJob(it) }, onCancelCheck = { vm.cancelScheduled(it) }) { tasksSheet = false }
+            val spent = auraSpent(remember(providers, activeProvider, auto) { vm.store.onAura() && vm.store.candidates().singleOrNull()?.first?.id == com.aura.agent.net.AuraOne.ID || !auto && vm.store.onAura() })
+            if (spent) Text(com.aura.agent.net.AuraRouter.shared?.exhaustedText().orEmpty(), color = A.danger, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(horizontal = 20.dp, vertical = 4.dp).testTag("quota-spent"))
             Composer(
+                blocked = spent,
                 value = input, onValue = { input = it }, running = running || remoteBusy, modelLabel = modelLabel,
                 queued = queueItems, onQueueSendNow = { vm.sendQueuedNow() }, onQueueRemove = { vm.unqueue(it, edit = false) }, onQueueEdit = { vm.unqueue(it, edit = true) },
                 onImprove = { vm.improvePrompt(input) }, improving = improving,
@@ -529,7 +532,8 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
             UserAction.SELECT -> selectText = msg.content
             UserAction.EDIT -> vm.startEdit(msg)
             UserAction.IMPROVE -> vm.improvePrompt(msg.content, edit = msg)
-            UserAction.RETRY -> vm.retryFrom(msg)
+            // from an error: the message it answered
+            UserAction.RETRY -> (if (msg.role == "user") msg else messages.lastOrNull { it.role == "user" && it.createdAt <= msg.createdAt })?.let { vm.retryFrom(it) }
             UserAction.BRANCH -> vm.branchFrom(msg)
             UserAction.SHARE -> runCatching {
                 val send = android.content.Intent(android.content.Intent.ACTION_SEND).setType("text/plain").putExtra(android.content.Intent.EXTRA_TEXT, msg.content)
@@ -677,7 +681,7 @@ private fun MessageItem(m: MessageEntity, live: State<Map<String, String>>, thin
             if (thought.isNotBlank() || tl != null) ThinkingCard(thought, tl?.startedAt, if (tl != null && streaming == null) 0L else m.thinkMs, answering = streaming != null)
             if (text.isBlank()) return@Column
             val menu = remember(text, suggestOk) { if (suggestOk && !typing) com.aura.agent.agent.Ask.menu(text) else null }
-            if (m.isError) ErrorRow(text) else if (menu == null || menu.before.isNotBlank()) AssistantText(if (typing) typed + Typewriter.CARET else menu?.before ?: text, showActions = streaming == null && showActions && !typing, restoreCount = restoreCount, onRestore = onRestore, msgId = m.id, voice = voice, onSpeak = onSpeak)
+            if (m.isError) ErrorRow(text) { onUser(UserAction.RETRY, m) } else if (menu == null || menu.before.isNotBlank()) AssistantText(if (typing) typed + Typewriter.CARET else menu?.before ?: text, showActions = streaming == null && showActions && !typing, restoreCount = restoreCount, onRestore = onRestore, msgId = m.id, voice = voice, onSpeak = onSpeak)
             menu?.let { Spacer(Modifier.height(10.dp)); AskCard(null, it.options, onSuggest) }
             }
         }
@@ -964,14 +968,19 @@ private fun AssistantText(text: String, showActions: Boolean, restoreCount: Int?
 }
 
 @Composable
-private fun ErrorRow(text: String) {
+private fun ErrorRow(text: String, onRetry: () -> Unit = {}) {
+    val offline = text == com.aura.agent.net.AuraOne.OFFLINE
+    val red = if (offline) androidx.compose.ui.graphics.Color(0xFFD98A1F) else A.danger
     Row(
-        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, A.danger.copy(alpha = 0.5f), RoundedCornerShape(14.dp)).padding(14.dp),
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).border(1.dp, red.copy(alpha = 0.5f), RoundedCornerShape(14.dp)).padding(14.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        AIcon(R.drawable.ic_close, tint = A.danger, size = 18.dp, modifier = Modifier.padding(top = 2.dp))
+        AIcon(R.drawable.ic_close, tint = red, size = 18.dp, modifier = Modifier.padding(top = 2.dp))
         Spacer(Modifier.width(10.dp))
-        SelectionContainer { Text(text, color = A.danger, fontSize = 14.sp, lineHeight = 20.sp) }
+        Column {
+            SelectionContainer { Text(text, color = red, fontSize = 14.sp, lineHeight = 20.sp) }
+            if (offline || text == com.aura.agent.net.AuraOne.BUSY) { Spacer(Modifier.height(10.dp)); PillButton("Retry", onRetry, primary = false, icon = R.drawable.ic_refresh, modifier = Modifier.testTag("error-retry")) }
+        }
     }
 }
 
@@ -1437,7 +1446,7 @@ private fun Composer(
     micState: com.aura.agent.agent.DictationState = com.aura.agent.agent.DictationState.Idle, partial: String = "", onMic: () -> Unit = {},
     level: Float = 0f, onMicCancel: () -> Unit = {}, onMicStop: () -> Unit = {},
     queued: List<MainVM.QueueItem> = emptyList(), onQueueSendNow: () -> Unit = {}, onQueueRemove: (String) -> Unit = {}, onQueueEdit: (String) -> Unit = {},
-    onImprove: () -> Unit = {}, improving: Boolean = false,
+    onImprove: () -> Unit = {}, improving: Boolean = false, blocked: Boolean = false,
 ) {
     val shape = RoundedCornerShape(26.dp)
     var plusMenu by remember { mutableStateOf(false) }
@@ -1467,7 +1476,7 @@ private fun Composer(
             // what is being heard right now is typed out after the text, letter by letter, as if someone were typing it as you speak
             if (listening && partial.isNotBlank()) LiveTyping(partial, Modifier.padding(top = if (value.isEmpty()) 0.dp else 4.dp).testTag("dictation-live"))
             // while listening the row is the voice bar: throw it away, the moving voice, stop (the words stay) and send
-            if (listening) VoiceBar(level, onMicCancel, onMicStop, onSend)
+            if (listening) VoiceBar(level, onMicCancel, onMicStop, { if (!blocked) onSend() })
             if (!listening) Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 // this part takes all the room that is left, so the microphone and the send button always sit at the right edge
                 Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically) {
@@ -1534,7 +1543,7 @@ private fun Composer(
                 // while the agent works the button stops it; once something is typed it sends the message, which the agent reads at its next safe point
                 val hasText = value.isNotBlank() || attachments.isNotEmpty() || (micState == com.aura.agent.agent.DictationState.Listening && partial.isNotBlank())
                 val asStop = running && !hasText
-                val ready = running || hasText
+                val ready = asStop || hasText && !blocked
                 Box(
                     Modifier.requiredSize(40.dp).testTag("send").clip(CircleShape)
                         .background(if (asStop) A.text else if (ready) A.accent else A.border)
@@ -1900,6 +1909,34 @@ private fun DrawerRow(icon: Int, art: Int, label: String, tag: String, onClick: 
 
 // ---------------------------------------------------------------- model picker
 
+internal const val AURA_ONE_SUB = "Built in and free. No account or key needed."
+
+/** one of the two choices that are always there: Auto and the built-in model */
+@Composable
+private fun BuiltInRow(name: String, sub: String, icon: Int, on: Boolean, tag: String, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(14.dp)).background(if (on) A.bubble else androidx.compose.ui.graphics.Color.Transparent)
+        .border(1.dp, A.border, RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp).testTag(tag),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    AIcon(icon, tint = A.accent, size = 20.dp)
+    Spacer(Modifier.width(12.dp))
+    Column(Modifier.weight(1f)) {
+        Text(name, color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+        Text(sub, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+    }
+    if (on) AIcon(R.drawable.ic_check, tint = A.accent, size = 20.dp)
+}
+
+/** true while the built-in model is in use and its requests for today are used up; it turns false by itself at midnight */
+@Composable
+internal fun auraSpent(onAura: Boolean): Boolean {
+    val router = com.aura.agent.net.AuraRouter.shared ?: return false
+    val used by router.used.collectAsState()
+    val spent = used >= router.config.limit
+    LaunchedEffect(spent) { if (spent) while (true) { kotlinx.coroutines.delay(router.msToMidnight().coerceIn(1000, 60_000)); router.refresh() } }
+    return onAura && spent
+}
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun ModelPicker(
@@ -1918,11 +1955,11 @@ private fun ModelPicker(
                 IconBtn(R.drawable.ic_refresh, { appCtx.refreshModels(true) }, tint = A.dim)
             }
             if (providers.isEmpty()) {
-                Spacer(Modifier.height(12.dp))
-                Text("No providers yet.", color = A.dim, fontSize = 15.sp)
-                Spacer(Modifier.height(12.dp))
-                PillButton("Add a provider", onSetup)
+                BuiltInRow("Auto", "Switches to another provider when one is busy or rate limited. Only active while selected.", R.drawable.ic_bolt, auto, "auto-row", onAuto)
+                BuiltInRow(com.aura.agent.net.AuraOne.MODEL, AURA_ONE_SUB, R.drawable.ic_sparkle, !auto, "aura-one") { onPick(com.aura.agent.net.AuraOne.ID, com.aura.agent.net.AuraOne.MODEL) }
                 EffortSection(mode, onMode, plan, onPlan, core, coreReady, onCore)
+                Spacer(Modifier.height(16.dp))
+                PillButton("Use my own API key", onSetup, primary = false)
                 return@Column
             }
             Row(
@@ -1938,19 +1975,10 @@ private fun ModelPicker(
             }
             LazyColumn(Modifier.weight(1f).testTag("model-list")) {
                 item(key = "auto") {
-                    Row(
-                        Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(14.dp)).background(if (auto) A.bubble else androidx.compose.ui.graphics.Color.Transparent)
-                            .border(1.dp, A.border, RoundedCornerShape(14.dp)).clickable(onClick = onAuto).padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        AIcon(R.drawable.ic_bolt, tint = A.accent, size = 20.dp)
-                        Spacer(Modifier.width(12.dp))
-                        Column(Modifier.weight(1f)) {
-                            Text("Auto", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                            Text("Switches to another provider when one is busy or rate limited. Only active while selected.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
-                        }
-                        if (auto) AIcon(R.drawable.ic_check, tint = A.accent, size = 20.dp)
-                    }
+                    BuiltInRow("Auto", "Switches to another provider when one is busy or rate limited. Only active while selected.", R.drawable.ic_bolt, auto, "auto-row", onAuto)
+                }
+                item(key = "aura-one") {
+                    BuiltInRow(com.aura.agent.net.AuraOne.MODEL, AURA_ONE_SUB, R.drawable.ic_sparkle, !auto && providers.none { it.id == activeProvider }, "aura-one") { onPick(com.aura.agent.net.AuraOne.ID, com.aura.agent.net.AuraOne.MODEL) }
                 }
                 item(key = "effort") { EffortSection(mode, onMode, plan, onPlan, core, coreReady, onCore) }
                 item(key = "team") { TeamRow(team, teamSize, teamLead, onTeam) }

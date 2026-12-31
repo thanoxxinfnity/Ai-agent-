@@ -448,6 +448,41 @@ fun LoginGate(vm: MainVM, onSkip: () -> Unit) {
 
 // ------------------------------------------------------------ settings
 
+/** the built-in model: what it is, and today's requests counted live on this phone */
+@Composable
+private fun AuraOneCard() {
+    val router = com.aura.agent.net.AuraRouter.shared ?: return
+    val used by router.used.collectAsState()
+    LaunchedEffect(Unit) { while (true) { router.refresh(); kotlinx.coroutines.delay(router.msToMidnight().coerceIn(1000, 60_000)) } }
+    val shape = RoundedCornerShape(20.dp); val limit = router.config.limit
+    fun n(v: Int) = "%,d".format(java.util.Locale.US, v)
+    Column(Modifier.fillMaxWidth().padding(top = 14.dp).clip(shape).background(A.surface).border(1.dp, A.accent.copy(alpha = 0.6f), shape).padding(18.dp).testTag("aura-one-card")) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 22.dp); Spacer(Modifier.width(10.dp))
+            Text(com.aura.agent.net.AuraOne.MODEL, color = A.text, fontFamily = HeadFont, fontSize = 20.sp, fontWeight = FontWeight.Medium)
+        }
+        Text(AURA_ONE_SUB, color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+        Text("Up to ${n(limit)} requests per day per IP", color = A.text, fontSize = 14.sp, modifier = Modifier.padding(top = 12.dp))
+        Row(Modifier.padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f).height(6.dp).clip(CircleShape).background(A.bubble)) { Box(Modifier.fillMaxHeight().fillMaxWidth((used.toFloat() / limit).coerceIn(0f, 1f)).background(if (used >= limit) A.danger else A.accent)) }
+            Spacer(Modifier.width(12.dp))
+            Text("${n(used)} / ${n(limit)}", color = if (used >= limit) A.danger else A.dim, fontSize = 13.sp, modifier = Modifier.testTag("aura-used"))
+        }
+        Text("Answers come from outside AI services, so your messages are sent to them. Do not share passwords or private data.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 12.dp))
+    }
+}
+
+@Composable
+private fun AdvancedRow(open: Boolean, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().padding(top = 12.dp).clip(RoundedCornerShape(16.dp)).clickable(onClick = onClick).padding(horizontal = 6.dp, vertical = 12.dp).testTag("models-advanced"), verticalAlignment = Alignment.CenterVertically,
+) {
+    Column(Modifier.weight(1f)) {
+        Text("Advanced", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+        Text("Use your own API key (optional)", color = A.dim, fontSize = 13.sp)
+    }
+    AIcon(if (open || settingsAllOpen) R.drawable.ic_chevron_down else R.drawable.ic_chevron_right, tint = A.dim, size = 20.dp)
+}
+
 @Composable
 fun SettingsScreen(vm: MainVM) {
     val scope = rememberCoroutineScope()
@@ -464,6 +499,7 @@ fun SettingsScreen(vm: MainVM) {
 
 
     // without a model nothing works yet, so its group is open then
+    var advanced by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(providers.isNotEmpty()) }
     var open by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(if (providers.isEmpty()) "models" else "") }
 
     Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding().imePadding()) {
@@ -476,8 +512,9 @@ fun SettingsScreen(vm: MainVM) {
                 item(key = "group-$id") { GroupRow(title, sub, art, isOpen, Modifier.testTag("group-$id")) { open = if (open == id) "" else id } }
                 if (isOpen) content()
             }
-            group("models", "AI models", "Providers, keys, free models, pictures", R.drawable.art_plug) {
-                item {
+            group("models", "AI models", "Aura 1.0, your own keys, pictures", R.drawable.art_plug) {
+                item { AuraOneCard(); AdvancedRow(advanced) { advanced = !advanced } }
+                if (advanced || settingsAllOpen) item {
                     Section(stringResource(R.string.sec_providers), R.drawable.art_plug) {
                         providers.forEach { p ->
                             Row(
@@ -505,8 +542,9 @@ fun SettingsScreen(vm: MainVM) {
                         }
                     }
                 }
-                item { Section(stringResource(R.string.sec_free), R.drawable.art_ready) { FreeProvidersSection(vm) } }
-                item { Section(stringResource(R.string.sec_images), R.drawable.art_picture) { ImageGeneratorsSection(vm) } }
+                if (advanced || settingsAllOpen) item { Section(stringResource(R.string.sec_free), R.drawable.art_ready) { FreeProvidersSection(vm) } }
+                if (advanced || settingsAllOpen) item { Section(stringResource(R.string.sec_images), R.drawable.art_picture) { ImageGeneratorsSection(vm) } }
+                item { Text("Total capacity: up to ${"%,d".format(java.util.Locale.US, com.aura.agent.net.AuraRouter.shared?.config?.limit ?: 28_800)} requests per day per IP with automatic smart failover.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 18.dp, start = 2.dp).testTag("capacity")) }
             }
             group("look", "Look and language", "Background, light or dark, language", R.drawable.art_palette) {
                 item {

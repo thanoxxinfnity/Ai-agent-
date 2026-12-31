@@ -83,7 +83,14 @@ class App : Application() {
         store.extraSkills = { (if (extras.studio() != null) com.aura.agent.data.StudioSkills.ALL else emptyList()) + com.aura.agent.data.StudioSkills.GENERAL }
         mcp = com.aura.agent.agent.McpHub(extras)
         com.aura.agent.net.Llm.onWireLearned = { id, wire -> store.setWire(id, wire) }
+        val net = getSystemService(android.net.ConnectivityManager::class.java)
+        val router = com.aura.agent.net.AuraRouter(assets.open("providers.json").bufferedReader().readText(), getSharedPreferences("aura_router", MODE_PRIVATE), agent = "AuraAndroid/" + BuildConfig.VERSION_NAME,
+            online = { runCatching { net.getNetworkCapabilities(net.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true }.getOrDefault(true) })
+        com.aura.agent.net.AuraRouter.shared = router
         runner = AgentRunner(this)
+        // "Aura 1.0 connecting..." under the status while it looks for an answer
+        appScope.launch { var mine = false; router.note.collect { n -> if (n.isNotBlank() && runner.active.value.isNotEmpty()) { runner.statusDetail.value = n; mine = true } else if (mine) { runner.statusDetail.value = ""; mine = false } } }
+        appScope.launch { kotlinx.coroutines.delay(8_000); if (updateRoutes) runCatching { router.update() } }
         voice = com.aura.agent.agent.VoiceEngine(this, store, base = { geminiBase }, style = { extras.voiceStyle.value })
         // passing copies and files of long-gone chats do not pile up
         appScope.launch { kotlinx.coroutines.delay(20_000); runCatching { com.aura.agent.agent.PhoneStorage.clean(this@App) } }
@@ -127,6 +134,8 @@ class App : Application() {
     var cloudApi = "https://api.github.com"
     var cloudPortUrl: (String, Int) -> String = { n, p -> "https://$n-$p.app.github.dev" }
     var cloudPollMs = 5000L
+    /** the built-in model's list of endpoints is looked up once a day (never from a unit test) */
+    var updateRoutes = android.os.Build.FINGERPRINT != "robolectric"
 
     /**
      * The cloud tools of one run. With [chatId], the chat's own sandbox is used; when more than one is connected and that one is not

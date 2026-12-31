@@ -323,6 +323,9 @@ object Llm {
         onThinkSig: (String) -> Unit = {},
         terminal: (suspend () -> TerminalLink?)? = null,
     ): List<ToolCall> = withContext(Dispatchers.IO) {
+        // the built-in model: this phone picks a free endpoint for each request
+        if (p.id == AuraOne.ID) return@withContext (AuraRouter.shared ?: throw LlmError(AuraOne.BUSY)).stream(
+            if (think?.thinks == true) system + "\n\n" + com.aura.agent.agent.ThinkMode.TAG_PROMPT else system, msgs, tools, onText, onUsage, onTokens, onThinking)
         ModelGuard.reason(p, model)?.let { throw LlmError(ModelGuard.warning(p, model, it), 400) }
         var fmt = learnedWire[wireKey(p)] ?: WireBodies.detect(p)
         val tried = mutableSetOf(fmt)        // request styles already asked for in this call: each is tried once, steered by what the server's errors say
@@ -515,6 +518,7 @@ object Llm {
      * whole answer (a stream of events or one JSON body) as the provider sent it; the sandbox reads it as if it had called itself.
      */
     suspend fun relayPost(p: Provider, url: String, body: String): Pair<Int, String> = withContext(Dispatchers.IO) {
+        if (p.id == AuraOne.ID) return@withContext (AuraRouter.shared ?: throw LlmError(AuraOne.BUSY)).post(body)
         RateLimiter.acquire(p)
         val req = Request.Builder().url(url).post(body.toRequestBody(Http.JSON)).header("Accept", "text/event-stream, application/json").auth(p, WireBodies.CHAT).build()
         val call = relayClient.newCall(req)
@@ -588,7 +592,7 @@ object Llm {
     }
 
     /** Reads any answer: a stream of events or one JSON body, in OpenAI chat, OpenAI responses, Anthropic or Gemini shape. The shape is recognised from the data itself, the format only breaks ties. */
-    private fun readResponse(resp: okhttp3.Response, fmt: String, onText: (String) -> Unit, onUsage: (Int) -> Unit = {}, onTokens: (Tokens) -> Unit = {}, onThinking: (String) -> Unit = {}, onThinkSig: (String) -> Unit = {}): List<ToolCall> {
+    internal fun readResponse(resp: okhttp3.Response, fmt: String, onText: (String) -> Unit, onUsage: (Int) -> Unit = {}, onTokens: (Tokens) -> Unit = {}, onThinking: (String) -> Unit = {}, onThinkSig: (String) -> Unit = {}, onChunk: (JsonObject) -> Unit = {}): List<ToolCall> {
         val ct = resp.headers["Content-Type"].orEmpty()
         val acc = Acc(onText, onUsage, onThinking, onThinkSig)
         if (ct.contains("event-stream")) {
@@ -600,6 +604,7 @@ object Llm {
                 if (data == "[DONE]") break
                 if (data.isEmpty()) continue
                 val obj = runCatching { AppJsonLenient.parseToJsonElement(data) as? JsonObject }.getOrNull() ?: continue
+                onChunk(obj)
                 acc.event(obj, fmt)
             }
         } else {
@@ -626,7 +631,7 @@ object Llm {
 
     // ---------- request bodies ----------
 
-    private fun chatBody(model: String, system: String, msgs: List<LlmMsg>, tools: List<ToolDef>, effort: String?) = buildJsonObject {
+    internal fun chatBody(model: String, system: String, msgs: List<LlmMsg>, tools: List<ToolDef>, effort: String?) = buildJsonObject {
         put("model", model)
         put("stream", true)
         effort?.let { put("reasoning_effort", it) }

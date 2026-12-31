@@ -340,7 +340,7 @@ class SandboxWindow(private val app: App) {
                     browsers.update { it + (chatId to LiveBrowser(id, ask)) }
                     if (ask.isNotBlank()) dao.chat(chatId)?.let { c -> app.notifyApproval(chatId, ask, heading = "Aura needs you in the browser" + (if (c.title.isNotBlank()) " (${c.title.take(40)})" else "")) }
                 }
-                "error" -> failedText = s("d")
+                "error" -> failedText = s("d").let { if (app.store.onAura()) com.aura.agent.net.AuraOne.clean(it) else it }
             }
         }
         p.web?.let { w -> browsers.update { it + (chatId to LiveBrowser.of(id, w)) } }
@@ -454,7 +454,7 @@ class SandboxWindow(private val app: App) {
             val key = "$chatId|$task|${a.id}"
             if (!relaying.add(key)) continue
             relayNote.value = if (a.kind == "tool") "Your phone is doing a step your sandbox cannot reach"
-                else "Your sandbox cannot reach the AI provider, so your phone makes the model calls for it"
+                else if ("aura-one" in a.url) "Aura is working on your sandbox" else "Your sandbox cannot reach the AI provider, so your phone makes the model calls for it"
             app.background { try { relayOne(chatId, task, a) } finally { relaying.remove(key) } }
         }
         follow(chatId)
@@ -463,7 +463,7 @@ class SandboxWindow(private val app: App) {
     private suspend fun relayOne(chatId: String, task: String, a: RelayAsk) {
         val c = client(chatId)
         if (a.kind == "tool") return toolFor(chatId, c, task, a)
-        val p = Llm.providerAt(app.store.providers.value, a.url)
+        val p = Llm.providerAt(app.store.providers.value + com.aura.agent.net.AuraOne.provider, a.url)
         if (p == null) {
             val host = runCatching { java.net.URI(a.url).host }.getOrNull() ?: a.url.take(60)
             runCatching { c.llmAnswer(task, a.id, 0, null, "this phone has no provider at $host any more") }

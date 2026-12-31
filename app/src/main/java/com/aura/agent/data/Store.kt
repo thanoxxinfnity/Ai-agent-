@@ -314,12 +314,13 @@ class Store(ctx: Context) {
     /** Auto mode order: the current choice first, then each other provider's default model. */
     fun candidates(): List<Pair<Provider, String>> {
         val out = ArrayList<Pair<Provider, String>>()
-        current()?.takeIf { com.aura.agent.net.ModelGuard.reason(it.first, it.second) == null }?.let { out += it }
+        current()?.takeIf { !onAura() && com.aura.agent.net.ModelGuard.reason(it.first, it.second) == null }?.let { out += it }
         for (p in _providers.value) {
             val m = listOf(p.defaultModel).plus(p.models).firstOrNull { it.isNotBlank() && com.aura.agent.net.ModelGuard.reason(p, it) == null }.orEmpty()
             if (m.isNotBlank() && out.none { it.first.id == p.id }) out += p to m
         }
-        return out.filter { com.aura.agent.net.ModelGuard.reason(it.first, it.second) == null }
+        // your own providers when there are any: messages meant for them never go to the built-in model unasked
+        return out.filter { com.aura.agent.net.ModelGuard.reason(it.first, it.second) == null }.ifEmpty { if (onAura()) listOf(com.aura.agent.net.AuraOne.pair) else emptyList() }
     }
 
     /** a free model of each provider whose chosen model costs money: with an empty balance there, the free one may still answer */
@@ -371,8 +372,12 @@ class Store(ctx: Context) {
     /** The size used by the meter and by the automatic summarising: your own choice if you made one, else the model's window from its provider, else 128k. */
     fun contextLimit(): Int = if (contextExplicit.value) contextTokens.value else current()?.let { (p, m) -> p.contexts[m] }?.takeIf { it > 0 } ?: contextTokens.value
 
+    /** the built-in model is the one in use (in Auto mode too, while no provider is connected) */
+    fun onAura(): Boolean = _providers.value.none { it.id == _activeProvider.value }
+
     fun current(): Pair<Provider, String>? {
-        val p = _providers.value.firstOrNull { it.id == _activeProvider.value } ?: return null
+        // nothing chosen (a new install, or the chosen provider was removed): the built-in model, which needs no key
+        val p = _providers.value.firstOrNull { it.id == _activeProvider.value } ?: return com.aura.agent.net.AuraOne.pair
         val m = _activeModel.value.ifBlank { p.defaultModel.ifBlank { p.models.firstOrNull().orEmpty() } }
         return if (m.isBlank()) null else p to m
     }
