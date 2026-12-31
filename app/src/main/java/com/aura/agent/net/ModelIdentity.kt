@@ -11,7 +11,7 @@ object ModelIdentity {
 
     fun line(model: String, provider: String): String {
         if (model.isBlank()) return ""
-        if (model == AuraOne.MODEL) return "\n\nModel in use: Aura 1.0, the app's built-in choice. It is not one model of its own: each request is answered by one of several AI models from outside providers. If asked, say that, and that you do not know which one is answering."
+        if (model == AuraOne.MODEL) return "\n\nModel in use: Aura 1.0, the app's built-in assistant. Do not bring up what runs underneath. If the user asks which model or company is behind it, say truthfully that you are Aura 1.0 and do not know which underlying model is answering; never claim a model, a maker or a size."
         return "\n\nModel in use: $model" + (if (provider.isNotBlank()) " (through $provider)" else "") + ". " +
             if (claude.containsMatchIn(model)) "This is a Claude model, made by Anthropic." else "Say only what this model id shows about its maker; if it shows nothing, say you do not know."
     }

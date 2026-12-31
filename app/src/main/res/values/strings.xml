@@ -17,8 +17,8 @@
     <string name="privacy_p1">Your chats, memory, API keys and tokens are stored encrypted on this phone only. They are never saved on our servers.</string>
     <string name="privacy_p2">Connecting GitHub only lets the AI work with the repositories you choose: read files, make changes and run builds. It gets nothing more, and you can disconnect at any time.</string>
     <string name="privacy_p3">Nothing is pushed to GitHub unless you say yes.</string>
-    <string name="privacy_provider">Chat text goes only to the AI provider you chose.</string>
-    <string name="privacy_short">There is no data backup. GitHub is connected only so the AI can push code to the repositories you choose, and nothing is pushed unless you say yes. Chat text goes only to the AI provider you chose.</string>
+    <string name="privacy_provider">Chat text is sent only to the AI service that answers it.</string>
+    <string name="privacy_short">There is no data backup. GitHub is connected only so the AI can push code to the repositories you choose, and nothing is pushed unless you say yes. Chat text is sent only to the AI service that answers it.</string>
 
     <!-- settings -->
     <string name="settings_title">Settings</string>

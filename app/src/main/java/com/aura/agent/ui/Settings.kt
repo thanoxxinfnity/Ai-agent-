@@ -468,7 +468,7 @@ private fun AuraOneCard() {
             Spacer(Modifier.width(12.dp))
             Text("${n(used)} / ${n(limit)}", color = if (used >= limit) A.danger else A.dim, fontSize = 13.sp, modifier = Modifier.testTag("aura-used"))
         }
-        Text("Answers come from outside AI services, so your messages are sent to them. Do not share passwords or private data.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 12.dp))
+        Text("Do not share your private information, like API keys or passwords.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 12.dp))
     }
 }
 

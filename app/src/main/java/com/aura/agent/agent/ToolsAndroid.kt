@@ -94,7 +94,7 @@ object ToolsAndroid {
         return when (name) {
             "android_screen" -> {
                 if (!ctx.state.screenOk) {
-                    if (!ask("Let the AI read your screen", "It will see what is on the screen of ${snap?.pkg ?: "the open app"} (texts and buttons; password fields are hidden) and the model provider you chose receives it. This is asked once for this answer.")) return "DENIED: the user did not allow reading the screen."
+                    if (!ask("Let the AI read your screen", "It will see what is on the screen of ${snap?.pkg ?: "the open app"} (texts and buttons; password fields are hidden) and the AI service that answers you receives it. This is asked once for this answer.")) return "DENIED: the user did not allow reading the screen."
                     ctx.state.screenOk = true
                 }
                 if (a.s("mode")?.lowercase() == "picture") {

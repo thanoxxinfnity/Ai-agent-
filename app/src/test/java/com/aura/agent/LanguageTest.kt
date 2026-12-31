@@ -32,7 +32,7 @@ class PrivacyLoginUiTest : UiBase() {
         rule.onNodeWithTag("privacy-box").assertExists()
         rule.onNode(hasScrollAction() and hasAnyDescendant(hasTestTag("privacy-box"))).assertExists()
         // all the promised text is there, with the extra honest lines
-        for (t in listOf("There is no data backup.", "stored encrypted on this phone only", "never saved on our servers", "only lets the AI work with the repositories you choose", "you can disconnect at any time", "Nothing is pushed to GitHub unless you say yes.", "Chat text goes only to the AI provider you chose."))
+        for (t in listOf("There is no data backup.", "stored encrypted on this phone only", "never saved on our servers", "only lets the AI work with the repositories you choose", "you can disconnect at any time", "Nothing is pushed to GitHub unless you say yes.", "Chat text is sent only to the AI service that answers it."))
             assertTrue(t, rule.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty())
         assertTrue("GitHub is for pushing code only", rule.onAllNodesWithText("GitHub is connected only so the AI can push code there", substring = true).fetchSemanticsNodes().isNotEmpty())
     }
@@ -49,7 +49,7 @@ class LanguageSwitchUiTest : UiBase() {
         // the exact Hindi body text
         for (t in listOf("डेटा का बैकअप नहीं होता।", "आपकी चैट, मेमोरी, API कुंजियाँ और टोकन केवल इसी फ़ोन में एन्क्रिप्टेड रूप में रखे जाते हैं। वे हमारे किसी सर्वर पर सेव नहीं होते।",
             "GitHub से जुड़ना केवल इसलिए है कि AI आपके चुने हुए रिपॉज़िटरी को पढ़ और बदल सके तथा बिल्ड/APK बना सके। AI को इससे अधिक कुछ नहीं मिलता, और आप जब चाहें Disconnect करके इसे हटा सकते हैं।",
-            "GitHub पर कुछ भी तभी जाता है जब आप हाँ कहें।", "चैट का टेक्स्ट केवल उसी AI प्रदाता के पास जाता है जिसे आपने स्वयं चुना है।"))
+            "GitHub पर कुछ भी तभी जाता है जब आप हाँ कहें।", "चैट का टेक्स्ट केवल उस AI सेवा को भेजा जाता है जो उसका जवाब देती है।"))
             assertTrue(t, rule.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty())
         // a restart keeps Hindi
         rule.activityRule.scenario.recreate(); rule.waitForIdle()
