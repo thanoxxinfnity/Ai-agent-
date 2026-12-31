@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>INK & MOTION — 2D Pop-Art Creative & Anime Agency</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@700;800&family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f6f1e7;
+      --ink: #141311;
+      --red: #e6331a;
+      --card: #fffdf8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--ink); font-family: 'Space Grotesk', sans-serif; overflow-x: hidden; }
+    .wrap { max-width: 1200px; margin: 0 auto; padding: 0 24px; }
+    nav {
+      border-bottom: 2px solid var(--ink);
+      background: var(--bg); position: sticky; top: 0; z-index: 20;
+    }
+    .nav-in { max-width: 1200px; margin: 0 auto; padding: 0 24px; height: 74px; display: flex; align-items: center; justify-content: space-between; }
+    .brand { font-family: 'Bricolage Grotesque', sans-serif; font-weight: 800; font-size: 1.5rem; letter-spacing: -0.02em; }
+    .brand span { color: var(--red); }
+    .btn-ink {
+      background: var(--ink); color: var(--bg); border: 2px solid var(--ink); padding: 11px 24px;
+      border-radius: 999px; font-weight: 700; cursor: pointer; transition: transform 0.2s, background 0.2s;
+    }
+    .btn-ink:hover { background: var(--red); border-color: var(--red); transform: translate(-2px, -2px); box-shadow: 4px 4px 0 var(--ink); }
+    .hero {
+      display: grid; grid-template-columns: 1.05fr 0.95fr; gap: 40px; align-items: center; padding: 60px 0 70px;
+    }
+    .stamp {
+      display: inline-block; border: 2px solid var(--ink); padding: 6px 14px; font-weight: 800;
+      font-size: 0.8rem; background: #fff; box-shadow: 3px 3px 0 var(--red); margin-bottom: 20px;
+    }
+    h1 {
+      font-family: 'Bricolage Grotesque', sans-serif; font-size: clamp(2.8rem, 5.6vw, 4.7rem);
+      line-height: 0.95; letter-spacing: -0.03em; margin-bottom: 20px;
+    }
+    h1 em { font-style: normal; color: var(--red); }
+    .hero p { font-size: 1.12rem; max-width: 480px; margin-bottom: 28px; color: #3d3933; }
+    .art-box {
+      border: 3px solid var(--ink); border-radius: 24px; overflow: hidden;
+      box-shadow: 12px 12px 0 var(--ink); background: #fff;
+      transition: transform 0.3s cubic-bezier(.34,1.56,.64,1);
+    }
+    .art-box:hover { transform: rotate(-1.5deg) scale(1.02); }
+    .art-box img { width: 100%; display: block; aspect-ratio: 4/3; object-fit: cover; }
+    .strip {
+      border-top: 2px solid var(--ink); border-bottom: 2px solid var(--ink);
+      background: var(--ink); color: var(--bg); padding: 14px 0; overflow: hidden; white-space: nowrap;
+      font-family: 'Bricolage Grotesque', sans-serif; font-size: 1.1rem; font-weight: 800;
+    }
+    .strip-inner { display: inline-block; animation: run 18s linear infinite; }
+    @keyframes run { from { transform: translateX(0); } to { transform: translateX(-50%); } }
+    .cases { padding: 72px 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 26px; }
+    .c-card {
+      background: var(--card); border: 2px solid var(--ink); border-radius: 20px; padding: 28px;
+      box-shadow: 7px 7px 0 var(--ink); cursor: pointer; transition: transform 0.2s, box-shadow 0.2s;
+    }
+    .c-card:hover { transform: translate(-4px, -4px); box-shadow: 11px 11px 0 var(--red); }
+    .c-num { font-family: 'Bricolage Grotesque', sans-serif; font-size: 2.2rem; color: var(--red); }
+    .c-card h3 { font-size: 1.4rem; margin: 8px 0; }
+    footer { border-top: 2px solid var(--ink); padding: 32px 0; text-align: center; font-weight: 600; }
+    @media (max-width: 880px) { .hero { grid-template-columns: 1fr; } }
+    @media (max-width: 420px) { h1 { font-size: 10.2vw !important; } }
+  </style>
+</head>
+<body>
+  <nav>
+    <div class="nav-in">
+      <div class="brand">INK <span>&amp;</span> MOTION</div>
+      <button class="btn-ink" onclick="alert('Creative Brief received! Our Tokyo/Mumbai studio replies in 24h.')">Book a Sprint</button>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <section class="hero">
+      <div>
+        <span class="stamp">INDEPENDENT DESIGN &amp; MOTION STUDIO</span>
+        <h1>WE MAKE BRANDS <em>UNFORGETTABLE</em> IN MOTION.</h1>
+        <p>Bold editorial identities, 2D anime title sequences, and kinetic web experiences built for startups that refuse to look boring.</p>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;">
+          <a href="#work" class="btn-ink" style="text-decoration:none;">See Case Studies ↓</a>
+        </div>
+      </div>
+      <div class="art-box">
+        <img src="https://aura-tpl-07-ink-agency.vercel.app/hero.webp" alt="Ink and Motion Pop-Art Creative Director" />
+      </div>
+    </section>
+  </main>
+
+  <div class="strip">
+    <div class="strip-inner">
+      BRAND SYSTEMS ★ KINETIC WEB ★ 2D ANIME MOTION ★ INTERACTIVE LAUNCHES ★ PRODUCT DIRECTION ★&nbsp;
+      BRAND SYSTEMS ★ KINETIC WEB ★ 2D ANIME MOTION ★ INTERACTIVE LAUNCHES ★ PRODUCT DIRECTION ★&nbsp;
+    </div>
+  </div>
+
+  <main class="wrap">
+    <section id="work" class="cases">
+      <article class="c-card" onclick="alert('Case Study: Kaze Energy Drink — +240% launch conversion with anime launch film.')">
+        <div class="c-num">01</div>
+        <h3>Kaze Sparkling Yuzu</h3>
+        <p>Full manga-inspired packaging system and interactive scroll-story launch website.</p>
+      </article>
+      <article class="c-card" onclick="alert('Case Study: Orbit Pay — Complete brutalist fintech rebrand & 2D motion kit.')">
+        <div class="c-num">02</div>
+        <h3>Orbit Fintech Rebrand</h3>
+        <p>Replaced sterile bank UI with bold kinetic typography and playful 2D character onboarding.</p>
+      </article>
+      <article class="c-card" onclick="alert('Case Study: Shiro Games — Launch trailer & interactive lore hub for 2M players.')">
+        <div class="c-num">03</div>
+        <h3>Shiro Indie Studio</h3>
+        <p>Hand-drawn frame-by-frame hero animations and custom web sound design.</p>
+      </article>
+    </section>
+  </main>
+
+  <footer><div class="wrap">Ink &amp; Motion Pop-Art Agency</div></footer>
+</body>
+</html>

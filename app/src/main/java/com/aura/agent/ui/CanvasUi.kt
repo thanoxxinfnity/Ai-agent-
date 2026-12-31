@@ -25,6 +25,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -53,12 +54,28 @@ fun CanvasScreen(vm: MainVM) {
     var look by rememberSaveable { mutableStateOf(Canvas.LOOKS[0]) }
     var text by rememberSaveable { mutableStateOf("") }
     val mine = chats.filter { it.id in designs }
+    val templates = remember { Canvas.templates(app) }
     Column(Modifier.fillMaxSize().background(A.page).statusBarsPadding().navigationBarsPadding().imePadding()) {
         TopBar("Canvas", { vm.go(Route.Chat) })
         LazyColumn(Modifier.weight(1f).testTag("canvas-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
             item(key = "new") {
                 CanvasHero(Modifier.padding(bottom = 14.dp))
                 Text("Describe a design and watch it take shape. Tap any part to change it, or adjust colours and sizes yourself.", color = A.dim, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(bottom = 14.dp))
+                if (templates.isNotEmpty()) {
+                    Label("Templates")
+                    androidx.compose.foundation.lazy.LazyRow(Modifier.padding(bottom = 18.dp).testTag("canvas-templates"), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        items(templates, key = { it.id }) { t ->
+                            Column(Modifier.width(204.dp).clip(RoundedCornerShape(18.dp)).background(A.surface).border(1.dp, A.border, RoundedCornerShape(18.dp)).clickable { vm.newFromTemplate(t) }.testTag("template-" + t.id)) {
+                                val pic by produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, t.id) {
+                                    value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { runCatching { app.assets.open("templates/${t.id}.webp").use { android.graphics.BitmapFactory.decodeStream(it) }.asImageBitmap() }.getOrNull() }
+                                }
+                                Box(Modifier.fillMaxWidth().aspectRatio(4f / 3f).background(A.bubble)) { pic?.let { androidx.compose.foundation.Image(it, null, Modifier.fillMaxSize(), contentScale = androidx.compose.ui.layout.ContentScale.Crop) } }
+                                Text(t.name, color = A.text, fontSize = 14.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 9.dp))
+                                Text(t.about, color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 12.dp, end = 12.dp, top = 1.dp, bottom = 11.dp))
+                            }
+                        }
+                    }
+                }
                 Label("What to make")
                 for (row in Canvas.KINDS.chunked(3)) Row(Modifier.padding(bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for (k in row) {

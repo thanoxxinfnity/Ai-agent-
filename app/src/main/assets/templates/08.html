@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AETHER — 3D WebGL Virtual DJ & Interactive Audio Portfolio</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Audiowide&family=Space+Grotesk:wght@400;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #070410;
+      --cyan: #00f5ff;
+      --pink: #ff2ae0;
+      --panel: rgba(20, 12, 38, 0.76);
+      --border: rgba(0, 245, 255, 0.28);
+      --text: #f5f0ff;
+      --muted: #a699c4;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: 'Space Grotesk', sans-serif; overflow-x: hidden; }
+    #dj-3d { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+    .wrap { position: relative; z-index: 2; max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+    nav {
+      position: sticky; top: 0; z-index: 20;
+      background: rgba(7,4,16,0.8); backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-in { max-width: 1180px; margin: 0 auto; padding: 0 24px; height: 74px; display: flex; align-items: center; justify-content: space-between; }
+    .brand { font-family: 'Audiowide', cursive; font-size: 1.3rem; color: var(--cyan); text-shadow: 0 0 18px var(--cyan); }
+    .btn-neon {
+      background: linear-gradient(135deg, var(--cyan), var(--pink)); color: #070410;
+      border: none; padding: 12px 26px; border-radius: 999px; font-weight: 800; cursor: pointer;
+      transition: transform 0.2s, box-shadow 0.2s;
+    }
+    .btn-neon:hover { transform: scale(1.05); box-shadow: 0 0 32px rgba(255,42,224,0.45); }
+    .hero {
+      display: grid; grid-template-columns: 1fr 1.05fr; gap: 44px; align-items: center; padding: 56px 0;
+    }
+    h1 {
+      font-family: 'Audiowide', cursive; font-size: clamp(2.4rem, 5vw, 4rem); line-height: 1.1; margin-bottom: 18px;
+      background: linear-gradient(90deg, #fff, var(--cyan), var(--pink));
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .hero p { color: var(--muted); font-size: 1.08rem; margin-bottom: 24px; }
+    .player {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 20px; padding: 20px;
+      display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px;
+      backdrop-filter: blur(12px);
+    }
+    .eq { display: flex; align-items: flex-end; gap: 4px; height: 28px; }
+    .eq span {
+      width: 4px; background: linear-gradient(to top, var(--pink), var(--cyan)); border-radius: 4px;
+      height: 8px; transition: height 0.15s;
+    }
+    .hero-img {
+      border-radius: 26px; overflow: hidden; border: 1px solid rgba(255,42,224,0.4);
+      box-shadow: 0 0 70px rgba(0,245,255,0.22);
+    }
+    .hero-img img { width: 100%; display: block; aspect-ratio: 4/3; object-fit: cover; }
+    .tour { margin: 20px 0 80px; display: grid; gap: 14px; }
+    .row {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 16px; padding: 20px 24px;
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px;
+    }
+    footer { border-top: 1px solid var(--border); padding: 30px 0; text-align: center; color: var(--muted); }
+    @media (max-width: 880px) { .hero { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <canvas id="dj-3d"></canvas>
+  <nav>
+    <div class="nav-in">
+      <div class="brand">AETHER // LIVE</div>
+      <a href="#tour" class="btn-neon" style="text-decoration:none;">2027 World Tour</a>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <section class="hero">
+      <div>
+        <h1>SONIC LIGHTS.<br/>INFINITE BASS.</h1>
+        <p>Electronic producer &amp; holographic stage performer. Hit play below to synthesize a live Web Audio bassline that pulses the 3D arena grid.</p>
+        <div class="player">
+          <div>
+            <strong style="display:block;">NEON PULSE (LIVE SYNTH)</strong>
+            <span style="font-size:0.82rem;color:var(--muted)" id="playStat">Click Play to ignite Web Audio</span>
+          </div>
+          <div class="eq" id="eqBars"><span></span><span></span><span></span><span></span><span></span><span></span></div>
+          <button class="btn-neon" id="playBtn" onclick="toggleAudio()">▶ PLAY</button>
+        </div>
+      </div>
+      <div class="hero-img"><img src="https://aura-tpl-08-aether-dj-3d.vercel.app/hero.webp" alt="Aether Virtual DJ Character" /></div>
+    </section>
+
+    <section id="tour">
+      <h2 style="font-family:'Audiowide',cursive;margin-bottom:20px;font-size:1.8rem;">HOLOGRAM WORLD TOUR</h2>
+      <div class="tour">
+        <div class="row"><div><strong>MAY 14 · TOKYO</strong><div style="color:var(--muted)">Zepp DiverCity — Hologram 360° Set</div></div><button class="btn-neon" onclick="alert('VIP Pass reserved for Tokyo!')">Get Tickets · $65</button></div>
+        <div class="row"><div><strong>JUN 02 · MUMBAI</strong><div style="color:var(--muted)">Jio World Garden — Neon Arena Live</div></div><button class="btn-neon" onclick="alert('VIP Pass reserved for Mumbai!')">Get Tickets · $45</button></div>
+        <div class="row"><div><strong>JUL 19 · BERLIN</strong><div style="color:var(--muted)">Kraftwerk Main Hall — Midnight Synth</div></div><button class="btn-neon" onclick="alert('VIP Pass reserved for Berlin!')">Get Tickets · $70</button></div>
+      </div>
+    </section>
+  </main>
+
+  <footer><div class="wrap">Aether 3D Audio Artist Portfolio</div></footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <script>
+    let playing = false, audioCtx = null, intervalId = null, pulseEnergy = 1;
+    const notes = [110, 130.81, 146.83, 164.81, 146.83, 130.81, 98, 110];
+    let step = 0;
+
+    function toggleAudio() {
+      const btn = document.getElementById('playBtn');
+      const stat = document.getElementById('playStat');
+      if (!playing) {
+        audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+        playing = true; btn.textContent = '⏸ PAUSE'; stat.textContent = '128 BPM · Live Synth Active';
+        intervalId = setInterval(() => {
+          const osc = audioCtx.createOscillator(), g = audioCtx.createGain();
+          osc.type = 'sawtooth'; osc.frequency.value = notes[step % notes.length];
+          g.gain.setValueAtTime(0.08, audioCtx.currentTime);
+          g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + 0.22);
+          osc.connect(g); g.connect(audioCtx.destination);
+          osc.start(); osc.stop(audioCtx.currentTime + 0.23);
+          step++; pulseEnergy = 2.6;
+          document.querySelectorAll('#eqBars span').forEach(s => s.style.height = (8 + Math.random() * 20) + 'px');
+        }, 240);
+      } else {
+        playing = false; clearInterval(intervalId); btn.textContent = '▶ PLAY'; stat.textContent = 'Paused'; pulseEnergy = 1;
+      }
+    }
+
+    (function initDJ3D() {
+      const canvas = document.getElementById('dj-3d');
+      if (!window.THREE) return;
+      try {
+        const r = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+        r.setSize(innerWidth, innerHeight); r.setPixelRatio(Math.min(devicePixelRatio, 2));
+        const sc = new THREE.Scene();
+        const cam = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100);
+        cam.position.set(0, 2.2, 7);
+        const grid = new THREE.GridHelper(30, 30, 0x00f5ff, 0xff2ae0);
+        grid.position.y = -2.2; grid.material.opacity = 0.25; grid.material.transparent = true;
+        sc.add(grid);
+        const sphere = new THREE.Mesh(
+          new THREE.IcosahedronGeometry(1.5, 2),
+          new THREE.MeshBasicMaterial({ color: 0x00f5ff, wireframe: true, transparent: true, opacity: 0.22 })
+        );
+        sphere.position.set(0, 0.6, -2); sc.add(sphere);
+        addEventListener('resize', () => { cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); r.setSize(innerWidth, innerHeight); });
+        (function anim() {
+          requestAnimationFrame(anim);
+          pulseEnergy += (1 - pulseEnergy) * 0.08;
+          sphere.rotation.y += 0.008 * pulseEnergy;
+          sphere.scale.setScalar(0.95 + pulseEnergy * 0.08);
+          grid.position.z = (grid.position.z + 0.04 * pulseEnergy) % 1;
+          r.render(sc, cam);
+        })();
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>

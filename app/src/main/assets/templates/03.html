@@ -1,0 +1,199 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NOVA X1 — 3D WebGL Spatial Audio Tech Store</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@600;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #070709;
+      --gold: #eab354;
+      --card: rgba(20, 20, 26, 0.78);
+      --border: rgba(234, 179, 84, 0.25);
+      --text: #faf7f2;
+      --muted: #9b978e;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: 'Inter', sans-serif; overflow-x: hidden; }
+    #sound-3d { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+    .wrap { position: relative; z-index: 2; max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+    nav {
+      position: sticky; top: 0; z-index: 20;
+      background: rgba(7,7,9,0.8); backdrop-filter: blur(16px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-in {
+      max-width: 1180px; margin: 0 auto; padding: 0 24px; height: 74px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .brand { font-family: 'Cinzel', serif; font-size: 1.35rem; letter-spacing: 0.2em; color: var(--gold); font-weight: 800; }
+    .btn-gold {
+      background: linear-gradient(135deg, #f3c875, #c88b2a); color: #0b0b0d;
+      border: none; padding: 12px 26px; border-radius: 999px; font-weight: 700; cursor: pointer;
+      transition: transform 0.2s, box-shadow 0.2s;
+    }
+    .btn-gold:hover { transform: translateY(-2px); box-shadow: 0 12px 34px rgba(234,179,84,0.35); }
+    .hero {
+      min-height: calc(100vh - 74px);
+      display: grid; grid-template-columns: 1fr 1.05fr; gap: 48px; align-items: center;
+      padding: 56px 0;
+    }
+    .eyebrow { color: var(--gold); letter-spacing: 0.22em; font-size: 0.78rem; font-weight: 700; margin-bottom: 16px; }
+    h1 {
+      font-family: 'Cinzel', serif;
+      font-size: clamp(2.5rem, 5vw, 4.2rem);
+      line-height: 1.08; margin-bottom: 20px;
+    }
+    .hero p { color: var(--muted); font-size: 1.08rem; margin-bottom: 28px; max-width: 500px; }
+    .modes { display: flex; gap: 10px; flex-wrap: wrap; margin-bottom: 28px; }
+    .mode-btn {
+      background: rgba(255,255,255,0.04); border: 1px solid var(--border); color: var(--text);
+      padding: 10px 16px; border-radius: 12px; cursor: pointer; font-weight: 600; font-size: 0.85rem;
+      transition: all 0.2s;
+    }
+    .mode-btn.active { background: var(--gold); color: #08080a; border-color: var(--gold); }
+    .hero-frame {
+      position: relative; border-radius: 28px; overflow: hidden;
+      border: 1px solid var(--border); box-shadow: 0 36px 90px rgba(0,0,0,0.85);
+    }
+    .hero-frame img { width: 100%; display: block; aspect-ratio: 4/3; object-fit: cover; transition: filter 0.4s; }
+    .specs {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 20px;
+      padding: 40px 0 80px;
+    }
+    .spec-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 26px;
+      backdrop-filter: blur(12px);
+    }
+    .spec-card strong { display: block; font-family: 'Cinzel', serif; font-size: 2rem; color: var(--gold); margin-bottom: 6px; }
+    .spec-card span { color: var(--muted); font-size: 0.9rem; }
+    .buy-box {
+      background: var(--card); border: 1px solid var(--border); border-radius: 28px; padding: 40px;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 24px;
+      margin-bottom: 80px;
+    }
+    .editions { display: flex; gap: 12px; flex-wrap: wrap; margin-top: 14px; }
+    .ed {
+      padding: 10px 18px; border-radius: 12px; border: 1px solid rgba(255,255,255,0.2);
+      background: transparent; color: #fff; cursor: pointer; font-weight: 600;
+    }
+    .ed.active { border-color: var(--gold); background: rgba(234,179,84,0.16); color: var(--gold); }
+    footer { border-top: 1px solid var(--border); padding: 32px 0; text-align: center; color: var(--muted); }
+    @media (max-width: 880px) { .hero { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <canvas id="sound-3d"></canvas>
+  <nav>
+    <div class="nav-in">
+      <div class="brand">NOVA ACOUSTICS</div>
+      <button class="btn-gold" onclick="document.getElementById('buy').scrollIntoView({behavior:'smooth'})">Pre-Order · $449</button>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <section class="hero">
+      <div>
+        <div class="eyebrow">FLAGSHIP SPATIAL HARDWARE</div>
+        <h1>PURE SOUND.<br/>ZERO GRAVITY.</h1>
+        <p>Machined titanium earcups with dual planar-magnetic drivers and 360° head-tracked spatial acoustics. Switch modes below to morph the live 3D acoustic field.</p>
+        <div class="modes">
+          <button class="mode-btn active" onclick="setMode(0xeab354, 1.0, this, 'none')">Studio Gold</button>
+          <button class="mode-btn" onclick="setMode(0x38efff, 2.2, this, 'hue-rotate(155deg)')">Spatial 3D</button>
+          <button class="mode-btn" onclick="setMode(0xff4d6d, 3.0, this, 'hue-rotate(-40deg) saturate(1.3)')">Bass Overdrive</button>
+        </div>
+        <button class="btn-gold" onclick="orderNow()">Reserve Nova X1 — <span id="heroPrice">$449</span></button>
+      </div>
+      <div class="hero-frame">
+        <img id="prodImg" src="https://aura-tpl-03-nova-audio-3d.vercel.app/hero.webp" alt="Nova X1 Titanium Headphones" />
+      </div>
+    </section>
+
+    <section class="specs">
+      <div class="spec-card"><strong>68 HRS</strong><span>Lossless ANC Battery Life</span></div>
+      <div class="spec-card"><strong>4Hz–50kHz</strong><span>Planar-Magnetic Frequency Range</span></div>
+      <div class="spec-card"><strong>-52 dB</strong><span>Adaptive Neural Noise Cancellation</span></div>
+      <div class="spec-card"><strong>248 g</strong><span>Aerospace Grade-5 Titanium Frame</span></div>
+    </section>
+
+    <section id="buy" class="buy-box">
+      <div>
+        <div class="eyebrow">CONFIGURE YOUR EDITION</div>
+        <h2 style="font-family:'Cinzel',serif;font-size:2rem;">NOVA X1 WIRELESS</h2>
+        <div class="editions">
+          <button class="ed active" onclick="pickEd('Obsidian Gold', 449, this)">Obsidian Gold — $449</button>
+          <button class="ed" onclick="pickEd('Titanium Pro + DAC', 549, this)">Titanium Pro + DAC — $549</button>
+        </div>
+      </div>
+      <button class="btn-gold" style="font-size:1rem;padding:16px 34px;" onclick="orderNow()">Complete Pre-Order →</button>
+    </section>
+  </main>
+
+  <footer><div class="wrap">Nova X1 3D Audio Store</div></footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <script>
+    let selectedEdition = 'Obsidian Gold', selectedPrice = 449;
+    let ringColor = 0xeab354, waveSpeed = 1.0, rings = [];
+
+    function pickEd(name, price, btn) {
+      selectedEdition = name; selectedPrice = price;
+      document.querySelectorAll('.ed').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      document.getElementById('heroPrice').textContent = '$' + price;
+    }
+    function setMode(hex, speed, btn, filt) {
+      document.querySelectorAll('.mode-btn').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      waveSpeed = speed;
+      rings.forEach(r => r.material.color.setHex(hex));
+      document.getElementById('prodImg').style.filter = filt;
+    }
+    function orderNow() {
+      alert(`Reserved: Nova X1 (${selectedEdition}) — $${selectedPrice}. Confirmation sent!`);
+    }
+
+    // Three.js 3D Soundwave Rings
+    (function initAudio3D() {
+      const canvas = document.getElementById('sound-3d');
+      if (!window.THREE) return;
+      try {
+        const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+        renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+        renderer.setSize(innerWidth, innerHeight);
+        const scene = new THREE.Scene();
+        const cam = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 100);
+        cam.position.z = 7;
+
+        for (let i = 0; i < 6; i++) {
+          const geo = new THREE.TorusGeometry(1.4 + i * 0.65, 0.014, 16, 100);
+          const mat = new THREE.MeshBasicMaterial({ color: ringColor, transparent: true, opacity: 0.28 - i * 0.03 });
+          const mesh = new THREE.Mesh(geo, mat);
+          mesh.rotation.x = Math.PI / 3 + i * 0.15;
+          scene.add(mesh);
+          rings.push(mesh);
+        }
+        addEventListener('resize', () => {
+          cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix();
+          renderer.setSize(innerWidth, innerHeight);
+        });
+        let t = 0;
+        (function animate() {
+          requestAnimationFrame(animate);
+          t += 0.012 * waveSpeed;
+          rings.forEach((r, idx) => {
+            r.rotation.z = t * (idx % 2 === 0 ? 0.5 : -0.4);
+            r.rotation.y = Math.sin(t + idx) * 0.35;
+            const s = 1 + Math.sin(t * 1.5 + idx) * 0.06;
+            r.scale.set(s, s, s);
+          });
+          renderer.render(scene, cam);
+        })();
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>

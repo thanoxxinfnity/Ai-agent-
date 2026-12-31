@@ -45,6 +45,19 @@ class CanvasTest {
         assertEquals("deck", Extras(app).designs.value["d1"]); app.extras.setDesign("d1", null); assertEquals("", Canvas.prompt(app, "d1"))
     }
 
+    @Test fun every_template_opens_as_a_whole_page_with_values_to_adjust() {
+        val app = ApplicationProvider.getApplicationContext<App>(); val all = Canvas.templates(app)
+        assertEquals(12, all.size)
+        for (t in all) {
+            val page = Canvas.templatePage(app, t.id)
+            val v = Canvas.versions(listOf(MessageEntity("a", "c", "assistant", Canvas.templateMessage(t, page), 1))).single()
+            assertEquals(t.name, page.trim(), v.html.trim()); assertTrue(t.name, Canvas.knobs(page).size >= 3)
+            assertTrue(t.name, "device-width" in page && "src=\"hero.webp\"" !in page && "Template Gallery" !in page)
+            assertTrue(t.name, app.assets.open("templates/${t.id}.webp").use { it.readBytes().size } > 5000)
+        }
+        app.extras.setDesign("d2", "template"); assertTrue("ready template" in Canvas.prompt(app, "d2")); app.extras.setDesign("d2", null)
+    }
+
     /** the scripts run in a real browser engine: Chromium when this machine has one */
     @Test fun pointing_at_a_part_names_it_and_marks_it() {
         val chrome = java.io.File("/opt/pw-browsers/chromium"); Assume.assumeTrue(chrome.exists())
@@ -63,14 +76,16 @@ class CanvasTest {
 }
 
 @RunWith(AndroidJUnit4::class)
-@Config(sdk = [34])
+@Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class CanvasUiTest : UiBase() {
     private fun tap(tag: String) { rule.onNodeWithTag(tag).performSemanticsAction(SemanticsActions.OnClick) { it() }; rule.waitForIdle() }
-    private fun until(what: String, ok: () -> Boolean) { val end = System.currentTimeMillis() + 10_000; while (!ok()) { assertTrue(what, System.currentTimeMillis() < end); org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(20) }; rule.waitForIdle() }
+    private fun until(what: String, ok: () -> Boolean) { val end = System.currentTimeMillis() + 10_000; while (!ok()) { assertTrue(what, System.currentTimeMillis() < end); step(); Thread.sleep(20) }; rule.waitForIdle() }
 
     @Test fun a_design_is_started_adjusted_and_talked_about_from_its_own_screen() {
         val vm = vm(); val dao = vm.appRef.db.dao()
         rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
+        org.junit.Assert.assertSame("one app, one database", rule.activity.application, vm.appRef)
         rule.runOnUiThread { vm.go(Route.Canvas) }; rule.waitForIdle()
         tap("canvas-kind-web"); rule.onNodeWithTag("canvas-text").performTextInput("A page for a tea house"); tap("canvas-create")
         until("opened") { vm.route.value is Route.CanvasView }
@@ -89,5 +104,22 @@ class CanvasUiTest : UiBase() {
         until("said") { runBlocking { dao.messagesOnce(id) }.any { it.content == "Make the title bigger" } }
         assertTrue("still on the design", vm.route.value is Route.CanvasView)
         tap("canvas-chat"); assertTrue(rule.onAllNodesWithTag("canvas-strip").fetchSemanticsNodes().isNotEmpty())
+    }
+
+    @Test fun a_template_opens_live_at_once_and_is_changed_by_talking() {
+        val vm = vm(); val dao = vm.appRef.db.dao()
+        rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
+        org.junit.Assert.assertSame("one app, one database", rule.activity.application, vm.appRef)
+        rule.runOnUiThread { vm.go(Route.Canvas) }; rule.waitForIdle()
+        until("templates") { rule.onAllNodesWithTag("template-01").fetchSemanticsNodes().isNotEmpty() }
+        Thread.sleep(400); rule.waitForIdle(); screenAll("build/templates.png")
+        rule.onNodeWithTag("canvas-templates").performScrollToNode(hasTestTag("template-04")); tap("template-04")
+        until("opened") { vm.route.value is Route.CanvasView }
+        val id = (vm.route.value as Route.CanvasView).chatId
+        until("live") { rule.onAllNodesWithTag("canvas-page").fetchSemanticsNodes().isNotEmpty() }
+        assertEquals("nothing was asked of the AI", 2, runBlocking { dao.messagesOnce(id) }.size)
+        rule.onNodeWithTag("canvas-say").performTextInput("Make it for my tea house"); tap("canvas-send")
+        until("said") { runBlocking { dao.messagesOnce(id) }.any { it.content == "Make it for my tea house" } }
+        until("ended") { vm.runner.active.value.isEmpty() }
     }
 }

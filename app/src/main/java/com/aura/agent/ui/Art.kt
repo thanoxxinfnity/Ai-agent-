@@ -136,7 +136,7 @@ internal val PROJECT_ART: Map<String, Int> = linkedMapOf(
 internal fun artNameOf(p: com.aura.agent.data.ProjectInfo): String = p.art.takeIf { it in PROJECT_ART } ?: PROJECT_ART.keys.elementAt(Math.floorMod(p.id.hashCode(), PROJECT_ART.size))
 
 @DrawableRes internal fun artOf(kind: String?): Int = when (kind) {
-    "web" -> R.drawable.art_web; "options" -> R.drawable.art_options; "wireframe" -> R.drawable.art_wireframe; "prototype" -> R.drawable.art_prototype
+    "web", "template" -> R.drawable.art_web; "options" -> R.drawable.art_options; "wireframe" -> R.drawable.art_wireframe; "prototype" -> R.drawable.art_prototype
     "deck" -> R.drawable.art_deck; "print" -> R.drawable.art_print; "email" -> R.drawable.art_email; "system" -> R.drawable.art_system; else -> R.drawable.art_screen
 }
 

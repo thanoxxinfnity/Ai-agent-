@@ -1,0 +1,190 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Mochi & Matcha — 2D Illustrated Artisan Bakery & Cafe</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,800&family=Nunito:wght@500;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #fdf8ef;
+      --card: #fffdf9;
+      --matcha: #3b6e4c;
+      --cocoa: #3d2817;
+      --peach: #e88d55;
+      --muted: #7a6858;
+      --border: rgba(61,40,23,0.12);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--cocoa); font-family: 'Nunito', sans-serif; overflow-x: hidden; }
+    #petals { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+    .wrap { position: relative; z-index: 2; max-width: 1160px; margin: 0 auto; padding: 0 24px; }
+    nav {
+      position: sticky; top: 0; z-index: 20;
+      background: rgba(253,248,239,0.88); backdrop-filter: blur(12px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-in {
+      max-width: 1160px; margin: 0 auto; padding: 0 24px; height: 74px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .logo { font-family: 'Fraunces', serif; font-weight: 800; font-size: 1.4rem; color: var(--matcha); }
+    .btn-matcha {
+      background: var(--matcha); color: #fff; border: none; padding: 12px 24px; border-radius: 999px;
+      font-weight: 800; cursor: pointer; transition: transform 0.25s cubic-bezier(.34,1.56,.64,1);
+    }
+    .btn-matcha:hover { transform: scale(1.06); }
+    .hero {
+      display: grid; grid-template-columns: 1fr 1.05fr; gap: 44px; align-items: center; padding: 56px 0 72px;
+    }
+    .tag {
+      display: inline-block; background: #e8f3eb; color: var(--matcha); font-weight: 800;
+      padding: 6px 14px; border-radius: 999px; font-size: 0.82rem; margin-bottom: 16px;
+    }
+    h1 { font-family: 'Fraunces', serif; font-size: clamp(2.5rem, 5vw, 4rem); line-height: 1.08; margin-bottom: 18px; }
+    .hero p { color: var(--muted); font-size: 1.08rem; margin-bottom: 26px; max-width: 470px; }
+    .hero-art {
+      border-radius: 32px; overflow: hidden; border: 6px solid #fff;
+      box-shadow: 0 28px 70px rgba(61,40,23,0.16);
+      animation: gentleBob 4.5s ease-in-out infinite;
+    }
+    @keyframes gentleBob { 0%,100% { transform: translateY(0) rotate(0deg); } 50% { transform: translateY(-8px) rotate(0.6deg); } }
+    .hero-art img { width: 100%; display: block; aspect-ratio: 4/3; object-fit: cover; }
+    .menu-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 28px; }
+    .menu-head h2 { font-family: 'Fraunces', serif; font-size: 2.2rem; }
+    .cats { display: flex; gap: 10px; flex-wrap: wrap; }
+    .cat-btn {
+      background: #fff; border: 1px solid var(--border); padding: 9px 18px; border-radius: 999px;
+      font-weight: 800; color: var(--cocoa); cursor: pointer;
+    }
+    .cat-btn.active { background: var(--matcha); color: #fff; border-color: var(--matcha); }
+    .menu-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 22px; padding-bottom: 72px; }
+    .item {
+      background: var(--card); border: 1px solid var(--border); border-radius: 24px; padding: 24px;
+      box-shadow: 0 12px 30px rgba(61,40,23,0.06);
+      transition: transform 0.28s cubic-bezier(.34,1.56,.64,1);
+    }
+    .item:hover { transform: translateY(-8px); }
+    .item-ico { font-size: 2.2rem; margin-bottom: 10px; display: inline-block; }
+    .item h3 { font-family: 'Fraunces', serif; font-size: 1.25rem; margin-bottom: 6px; }
+    .item p { color: var(--muted); font-size: 0.92rem; margin-bottom: 16px; }
+    .item-foot { display: flex; justify-content: space-between; align-items: center; }
+    .price { font-weight: 800; font-size: 1.15rem; color: var(--matcha); }
+    .order-bar {
+      position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+      background: var(--cocoa); color: #fff; padding: 14px 26px; border-radius: 999px;
+      display: none; align-items: center; gap: 18px; z-index: 40;
+      box-shadow: 0 18px 40px rgba(61,40,23,0.35);
+    }
+    .order-bar.show { display: flex; }
+    footer { border-top: 1px solid var(--border); padding: 32px 0; text-align: center; color: var(--muted); }
+    @media (max-width: 860px) { .hero { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <canvas id="petals"></canvas>
+  <nav>
+    <div class="nav-in">
+      <div class="logo">🍵 Mochi &amp; Matcha</div>
+      <button class="btn-matcha" onclick="alert('Table booked for 2 at Mochi & Matcha! Chef Kuma awaits.')">Reserve Cozy Table</button>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <section class="hero">
+      <div>
+        <span class="tag">FRESH FROM CHEF KUMA'S OVEN · 7AM DAILY</span>
+        <h1>Warm Croissants &amp; Ceremonial Matcha.</h1>
+        <p>Hand-laminated French butter pastries paired with stone-ground Uji matcha, served in our sunlit storybook bakery.</p>
+        <a href="#menu" class="btn-matcha" style="text-decoration:none;display:inline-block;">Explore Today's Menu ↓</a>
+      </div>
+      <div class="hero-art">
+        <img src="https://aura-tpl-04-mochi-cafe.vercel.app/hero.webp" alt="Chef Kuma Red Panda Pastry Baker Mascot" />
+      </div>
+    </section>
+
+    <section id="menu">
+      <div class="menu-head">
+        <h2>Today's Bakehouse Menu</h2>
+        <div class="cats">
+          <button class="cat-btn active" onclick="renderMenu('all', this)">All Treats</button>
+          <button class="cat-btn" onclick="renderMenu('matcha', this)">Matcha Bar</button>
+          <button class="cat-btn" onclick="renderMenu('pastry', this)">Pastries</button>
+        </div>
+      </div>
+      <div class="menu-grid" id="menuGrid"></div>
+    </section>
+  </main>
+
+  <div class="order-bar" id="orderBar">
+    <span id="orderSummary">0 items · $0.00</span>
+    <button class="btn-matcha" style="padding:8px 18px;" onclick="placeOrder()">Place Pickup Order</button>
+  </div>
+
+  <footer><div class="wrap">Mochi &amp; Matcha Illustrated Bakery</div></footer>
+
+  <script>
+    const items = [
+      { id: 1, name: 'Uji Ceremonial Matcha Latte', cat: 'matcha', price: 6.5, ico: '🍵', desc: 'First-harvest whisked Uji matcha over velvety oat milk.' },
+      { id: 2, name: 'Golden Honey Butter Croissant', cat: 'pastry', price: 5.2, ico: '🥐', desc: '27-layer flaky brioche pastry glazed with wildflower honey.' },
+      { id: 3, name: 'Strawberry Cream Mochi', cat: 'pastry', price: 4.8, ico: '🍓', desc: 'Pillow-soft handmade daifuku wrapped around ripe berries.' },
+      { id: 4, name: 'Yuzu Iced Matcha Fizz', cat: 'matcha', price: 6.8, ico: '🍋', desc: 'Sparkling Japanese yuzu citrus layered with ceremonial matcha.' },
+      { id: 5, name: 'Hokkaido Milk Bread Loaf', cat: 'pastry', price: 8.5, ico: '🍞', desc: 'Cloud-soft shokupan baked fresh every morning.' },
+      { id: 6, name: 'Roasted Hojicha Cloud Latte', cat: 'matcha', price: 6.2, ico: '☁️', desc: 'Caramelized roasted green tea topped with salted sweet cream.' },
+    ];
+    let bag = [];
+    function renderMenu(cat, btn) {
+      if (btn) {
+        document.querySelectorAll('.cat-btn').forEach(b => b.classList.remove('active'));
+        btn.classList.add('active');
+      }
+      const list = cat === 'all' ? items : items.filter(i => i.cat === cat);
+      document.getElementById('menuGrid').innerHTML = list.map(i => `
+        <article class="item">
+          <span class="item-ico">${i.ico}</span>
+          <h3>${i.name}</h3>
+          <p>${i.desc}</p>
+          <div class="item-foot">
+            <span class="price">$${i.price.toFixed(2)}</span>
+            <button class="btn-matcha" style="padding:8px 16px;font-size:0.85rem;" onclick="addBag(${i.id})">+ Add</button>
+          </div>
+        </article>
+      `).join('');
+    }
+    function addBag(id) {
+      bag.push(items.find(i => i.id === id));
+      const total = bag.reduce((s, x) => s + x.price, 0);
+      document.getElementById('orderSummary').textContent = `${bag.length} treat${bag.length > 1 ? 's' : ''} · $${total.toFixed(2)}`;
+      document.getElementById('orderBar').classList.add('show');
+    }
+    function placeOrder() {
+      alert(`Order received! Chef Kuma is packing your ${bag.length} freshly baked treats.`);
+      bag = [];
+      document.getElementById('orderBar').classList.remove('show');
+    }
+    renderMenu('all');
+
+    // Floating cozy steam & blossom petals
+    const c = document.getElementById('petals'), x = c.getContext('2d');
+    function rz() { c.width = innerWidth; c.height = innerHeight; }
+    rz(); addEventListener('resize', rz);
+    const pts = Array.from({ length: 28 }, () => ({
+      x: Math.random() * innerWidth, y: Math.random() * innerHeight,
+      r: Math.random() * 5 + 3, vx: Math.random() * 0.6 - 0.3, vy: Math.random() * 0.5 + 0.25,
+      col: Math.random() > 0.5 ? 'rgba(232,141,85,0.28)' : 'rgba(59,110,76,0.22)'
+    }));
+    (function draw() {
+      x.clearRect(0, 0, c.width, c.height);
+      pts.forEach(p => {
+        p.x += p.vx; p.y += p.vy;
+        if (p.y > c.height + 10) { p.y = -10; p.x = Math.random() * c.width; }
+        x.beginPath(); x.ellipse(p.x, p.y, p.r, p.r * 0.6, p.y * 0.02, 0, Math.PI * 2);
+        x.fillStyle = p.col; x.fill();
+      });
+      requestAnimationFrame(draw);
+    })();
+  </script>
+</body>
+</html>

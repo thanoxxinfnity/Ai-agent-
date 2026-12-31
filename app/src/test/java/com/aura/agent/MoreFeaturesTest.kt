@@ -77,7 +77,7 @@ class ChatToolsUiTest : UiBase() {
         assertTrue(runBlocking { app.db.dao().messagesOnce("sg1") }.any { it.role == "user" && it.content == "please run the tests" })
         // the message is saved first, the screen follows a moment later
         val gone = System.currentTimeMillis() + 5000
-        while (System.currentTimeMillis() < gone && rule.onAllNodesWithTag("suggested-action").fetchSemanticsNodes().isNotEmpty()) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); rule.waitForIdle(); Thread.sleep(50) }
+        while (System.currentTimeMillis() < gone && rule.onAllNodesWithTag("suggested-action").fetchSemanticsNodes().isNotEmpty()) { step(); Thread.sleep(50) }
         assertTrue("once the user says something else the buttons go", rule.onAllNodesWithTag("suggested-action").fetchSemanticsNodes().isEmpty())
     }
 
@@ -94,7 +94,7 @@ class ChatToolsUiTest : UiBase() {
         click(rule.onNodeWithTag("chat-menu")); click(rule.onNodeWithTag("menu-context"))
         // the parts are counted off the main thread: under a busy full test run this can take a while
         val end = System.currentTimeMillis() + 25000
-        while (System.currentTimeMillis() < end && (rule.onAllNodesWithTag("context-part").fetchSemanticsNodes().isEmpty() || !text("tokens used by the next request") || !text("AI replies"))) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); Thread.sleep(50); rule.waitForIdle() }
+        while (System.currentTimeMillis() < end && (rule.onAllNodesWithTag("context-part").fetchSemanticsNodes().isEmpty() || !text("tokens used by the next request") || !text("AI replies"))) { step(); Thread.sleep(50) }
         assertTrue(text("Instructions (system prompt)")); assertTrue(text("Your messages")); assertTrue(text("AI replies")); assertTrue(text("tokens used by the next request"))
         click(rule.onNodeWithTag("context-done"))
         click(rule.onNodeWithTag("chat-menu")); click(rule.onNodeWithTag("menu-branch"))

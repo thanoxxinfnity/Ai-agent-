@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VALKYRIE ZERO — 3D WebGL Action RPG & Esports</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Rajdhani:wght@600;700&family=Chakra+Petch:wght@600;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #080507;
+      --red: #ff2442;
+      --gold: #ffbe3b;
+      --panel: rgba(24, 12, 16, 0.78);
+      --border: rgba(255, 36, 66, 0.3);
+      --text: #fff5f6;
+      --muted: #b8989f;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: 'Rajdhani', sans-serif; overflow-x: hidden; }
+    #embers-3d { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+    .wrap { position: relative; z-index: 2; max-width: 1200px; margin: 0 auto; padding: 0 24px; }
+    nav {
+      position: sticky; top: 0; z-index: 20;
+      background: rgba(8,5,7,0.82); backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-in {
+      max-width: 1200px; margin: 0 auto; padding: 0 24px; height: 72px;
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .logo { font-family: 'Chakra Petch', sans-serif; font-weight: 700; font-size: 1.35rem; letter-spacing: 0.14em; }
+    .logo span { color: var(--red); }
+    .btn-red {
+      background: linear-gradient(135deg, #ff2442, #b80f28); color: #fff; border: none;
+      padding: 12px 26px; clip-path: polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%);
+      font-family: 'Chakra Petch', sans-serif; font-weight: 700; letter-spacing: 0.08em; cursor: pointer;
+      transition: transform 0.2s, filter 0.2s;
+    }
+    .btn-red:hover { transform: translateY(-2px); filter: brightness(1.15); }
+    .hero {
+      min-height: calc(100vh - 72px);
+      display: grid; grid-template-columns: 1fr 1.1fr; gap: 40px; align-items: center; padding: 52px 0;
+    }
+    .season {
+      display: inline-block; padding: 5px 14px; border-left: 3px solid var(--red);
+      background: rgba(255,36,66,0.14); color: #ff7c8d; font-weight: 700; letter-spacing: 0.14em;
+      font-size: 0.82rem; margin-bottom: 16px;
+    }
+    h1 {
+      font-family: 'Chakra Petch', sans-serif; font-size: clamp(2.8rem, 5.5vw, 4.6rem);
+      line-height: 0.96; text-transform: uppercase; margin-bottom: 18px;
+    }
+    h1 span { color: var(--red); text-shadow: 0 0 32px rgba(255,36,66,0.55); }
+    .hero p { color: var(--muted); font-size: 1.15rem; margin-bottom: 28px; max-width: 500px; }
+    .hero-frame {
+      position: relative; border-radius: 20px; overflow: hidden;
+      border: 1px solid var(--border); box-shadow: 0 0 70px rgba(255,36,66,0.22);
+    }
+    .hero-frame img { width: 100%; display: block; aspect-ratio: 4/3; object-fit: cover; }
+    .combat-box {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 22px; padding: 34px;
+      margin-bottom: 70px; backdrop-filter: blur(12px);
+    }
+    .class-tabs { display: flex; gap: 12px; flex-wrap: wrap; margin: 18px 0 26px; }
+    .ctab {
+      background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.14); color: var(--text);
+      padding: 10px 20px; border-radius: 10px; font-family: 'Chakra Petch', sans-serif; font-weight: 700; cursor: pointer;
+    }
+    .ctab.active { background: var(--red); border-color: var(--red); }
+    .bars { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 18px; }
+    .bar-wrap label { display: flex; justify-content: space-between; font-weight: 700; margin-bottom: 6px; }
+    .track { height: 10px; background: rgba(255,255,255,0.08); border-radius: 999px; overflow: hidden; }
+    .fill { height: 100%; background: linear-gradient(90deg, var(--red), var(--gold)); transition: width 0.45s cubic-bezier(.22,1,.36,1); }
+    .tourney { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; margin-bottom: 80px; }
+    .t-card {
+      background: var(--panel); border: 1px solid var(--border); border-radius: 18px; padding: 24px;
+    }
+    .t-card .prize { font-family: 'Chakra Petch', sans-serif; font-size: 1.6rem; color: var(--gold); margin: 6px 0; }
+    footer { border-top: 1px solid var(--border); padding: 30px 0; text-align: center; color: var(--muted); }
+    @media (max-width: 880px) { .hero { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <canvas id="embers-3d"></canvas>
+  <nav>
+    <div class="nav-in">
+      <div class="logo">VALKYRIE<span>//ZERO</span></div>
+      <button class="btn-red" onclick="alert('Beta Access Key #VKZ-9042 claimed! Check your inbox.')">CLAIM BETA KEY</button>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <section class="hero">
+      <div>
+        <div class="season">SEASON 04 · CRIMSON OVERDRIVE LIVE</div>
+        <h1>IGNITE THE<br/><span>CRIMSON</span><br/>BLADE.</h1>
+        <p>High-velocity 3v3 mecha-anime arena combat running at 120Hz. Master aerial plasma parries, awaken Valkyrie Overdrive, and dominate the global circuit.</p>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;">
+          <button class="btn-red" onclick="alert('Launcher download started (PC / Console / Mobile Crossplay).')">PLAY FREE NOW</button>
+          <a href="#classes" style="padding:12px 24px;border:1px solid var(--border);color:#fff;text-decoration:none;font-weight:700;">INSPECT LOADOUTS</a>
+        </div>
+      </div>
+      <div class="hero-frame">
+        <img src="https://aura-tpl-05-valkyrie-3d.vercel.app/hero.webp" alt="Valkyrie Crimson Mecha Anime Warrior" />
+      </div>
+    </section>
+
+    <section id="classes" class="combat-box">
+      <div class="season">VALKYRIE COMBAT PROFILES</div>
+      <h2 style="font-family:'Chakra Petch',sans-serif;font-size:2rem;" id="classTitle">CRIMSON VANGUARD — "AKANE"</h2>
+      <p id="classDesc" style="color:var(--muted);margin-top:6px;">Close-quarters plasma katana duelist with instant blink-dash cancels and aerial overdrive wings.</p>
+      <div class="class-tabs">
+        <button class="ctab active" onclick="setClass('vanguard', this)">Crimson Vanguard</button>
+        <button class="ctab" onclick="setClass('phantom', this)">Phantom Striker</button>
+        <button class="ctab" onclick="setClass('aegis', this)">Aegis Nova</button>
+      </div>
+      <div class="bars">
+        <div class="bar-wrap"><label><span>ATTACK POWER</span><span id="vAtk">96</span></label><div class="track"><div class="fill" id="bAtk" style="width:96%"></div></div></div>
+        <div class="bar-wrap"><label><span>MOBILITY</span><span id="vMob">92</span></label><div class="track"><div class="fill" id="bMob" style="width:92%"></div></div></div>
+        <div class="bar-wrap"><label><span>PLASMA BURST</span><span id="vBrst">88</span></label><div class="track"><div class="fill" id="bBrst" style="width:88%"></div></div></div>
+      </div>
+    </section>
+
+    <section class="tourney">
+      <div class="t-card"><div class="season">TOKYO MAJORS</div><div class="prize">$250,000 POOL</div><p style="color:var(--muted)">16 pro squads battling live at Shibuya Cyber Dome · Feb 18</p></div>
+      <div class="t-card"><div class="season">ASIA-PACIFIC OPEN</div><div class="prize">$100,000 POOL</div><p style="color:var(--muted)">Open qualifiers for ranked Diamond+ teams · Mar 04</p></div>
+      <div class="t-card"><div class="season">WORLD FINALS</div><div class="prize">$1,000,000 POOL</div><p style="color:var(--muted)">Global championship crown &amp; exclusive Mythic Skin · Nov 2027</p></div>
+    </section>
+  </main>
+
+  <footer><div class="wrap">Valkyrie Zero 3D Gaming Template</div></footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <script>
+    const classes = {
+      vanguard: { title: 'CRIMSON VANGUARD — "AKANE"', desc: 'Close-quarters plasma katana duelist with instant blink-dash cancels and aerial overdrive wings.', atk: 96, mob: 92, brst: 88 },
+      phantom: { title: 'PHANTOM STRIKER — "REN"', desc: 'Stealth cyber-assassin specializing in twin rail-daggers and zero-latency shadow decoys.', atk: 84, mob: 99, brst: 91 },
+      aegis: { title: 'AEGIS NOVA — "SORA"', desc: 'Heavy orbital-cannon specialist deploying kinetic dome shields and railgun barrages.', atk: 92, mob: 74, brst: 98 }
+    };
+    function setClass(key, btn) {
+      document.querySelectorAll('.ctab').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      const c = classes[key];
+      document.getElementById('classTitle').textContent = c.title;
+      document.getElementById('classDesc').textContent = c.desc;
+      document.getElementById('vAtk').textContent = c.atk; document.getElementById('bAtk').style.width = c.atk + '%';
+      document.getElementById('vMob').textContent = c.mob; document.getElementById('bMob').style.width = c.mob + '%';
+      document.getElementById('vBrst').textContent = c.brst; document.getElementById('bBrst').style.width = c.brst + '%';
+    }
+    (function init3D() {
+      const canvas = document.getElementById('embers-3d');
+      if (!window.THREE) return;
+      try {
+        const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+        renderer.setSize(innerWidth, innerHeight);
+        renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+        const scene = new THREE.Scene();
+        const cam = new THREE.PerspectiveCamera(60, innerWidth / innerHeight, 0.1, 100);
+        cam.position.z = 7;
+
+        const shards = [];
+        const sGeo = new THREE.OctahedronGeometry(0.18, 0);
+        const sMat = new THREE.MeshBasicMaterial({ color: 0xff2442, wireframe: true, transparent: true, opacity: 0.45 });
+        for (let i = 0; i < 36; i++) {
+          const m = new THREE.Mesh(sGeo, sMat);
+          m.position.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 6);
+          m.userData = { vy: 0.008 + Math.random() * 0.015, rx: Math.random() * 0.03 };
+          scene.add(m); shards.push(m);
+        }
+        addEventListener('resize', () => { cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+        (function loop() {
+          requestAnimationFrame(loop);
+          shards.forEach(s => {
+            s.position.y += s.userData.vy;
+            s.rotation.x += s.userData.rx; s.rotation.y += s.userData.rx;
+            if (s.position.y > 6) s.position.y = -6;
+          });
+          renderer.render(scene, cam);
+        })();
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>

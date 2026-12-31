@@ -1,0 +1,62 @@
+[
+ {
+  "id": "01",
+  "name": "Kairo",
+  "about": "3D developer portfolio"
+ },
+ {
+  "id": "02",
+  "name": "Kitsune Drops",
+  "about": "Streetwear and sneaker shop"
+ },
+ {
+  "id": "03",
+  "name": "Nova X1",
+  "about": "3D product page"
+ },
+ {
+  "id": "04",
+  "name": "Mochi & Matcha",
+  "about": "Illustrated bakery and cafe"
+ },
+ {
+  "id": "05",
+  "name": "Valkyrie Zero",
+  "about": "3D action game"
+ },
+ {
+  "id": "06",
+  "name": "AuraFlow",
+  "about": "Software and startup page"
+ },
+ {
+  "id": "07",
+  "name": "Ink & Motion",
+  "about": "Pop-art creative studio"
+ },
+ {
+  "id": "08",
+  "name": "Aether",
+  "about": "3D music artist with live synth"
+ },
+ {
+  "id": "09",
+  "name": "Zenith Estates",
+  "about": "Luxury real estate"
+ },
+ {
+  "id": "10",
+  "name": "Solaris Fit",
+  "about": "Fitness coaching"
+ },
+ {
+  "id": "11",
+  "name": "PixelForge",
+  "about": "Digital asset shop"
+ },
+ {
+  "id": "12",
+  "name": "Neon Horizon",
+  "about": "3D festival with passes"
+ }
+]

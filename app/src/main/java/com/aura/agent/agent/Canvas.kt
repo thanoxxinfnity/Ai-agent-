@@ -25,12 +25,23 @@ object Canvas {
     )
     val LOOKS = listOf("Your choice", "Calm", "Bold", "Editorial", "Playful", "Technical", "Luxury")
 
-    fun kind(id: String?): Kind? = KINDS.firstOrNull { it.id == id }
+    /** a design that began from one of the ready templates */
+    val TEMPLATE = Kind("template", "Template", "", "frontend-design-direction", "It began from a ready template, whose page is the first version. Keep its look, layout, motion and effects unless the user wants them changed, and make it theirs. " +
+        "Its web fonts, its 3D library and its picture stay loaded from their addresses; that is allowed here. Everything it says about people, prices, dates, numbers and awards is an example: put the user's own facts in, " +
+        "ask for the ones that matter, take out claims they did not confirm, and swap the picture when it does not fit. Its buttons only pretend to sell or book until they are connected; say so before it goes online.")
+
+    @kotlinx.serialization.Serializable data class Template(val id: String, val name: String, val about: String)
+    fun templates(app: App): List<Template> = runCatching { com.aura.agent.data.AppJson.decodeFromString<List<Template>>(app.assets.open("templates/index.json").bufferedReader().readText()) }.getOrDefault(emptyList())
+    fun templatePage(app: App, id: String): String = app.assets.open("templates/$id.html").bufferedReader().readText()
+    /** the template as the first version of a design */
+    fun templateMessage(t: Template, html: String) = "This is the ${t.name} template. Say what your page is for and I will make it yours, or tap a part to change it.\n\n<artifact title=\"${t.name}\" type=\"html\" language=\"html\">\n" + html.trim() + "\n</artifact>"
+
+    fun kind(id: String?): Kind? = if (id == TEMPLATE.id) TEMPLATE else KINDS.firstOrNull { it.id == id }
 
     /** what the AI is told in a design chat, or "" in any other */
     fun prompt(app: App, chatId: String): String {
         val k = kind(app.extras.designs.value[chatId]) ?: return ""
-        return "CANVAS: this chat makes one design, a ${k.title.lowercase()}. You are the designer and the user leads. They look at the newest version live on a phone and can tap a part of it to talk about that part.\n" +
+        return "CANVAS: this chat makes one design, a ${if (k === TEMPLATE) "web page" else k.title.lowercase()}. You are the designer and the user leads. They look at the newest version live on a phone and can tap a part of it to talk about that part.\n" +
             "- Before the first version load the skill ${k.skill} with use_skill. ${k.how}\n" +
             "- Start from what exists: files, screenshots, a repository or a brand the user gave decide colours, type and components. Without any, choose one clear direction that fits the subject and say it in one sentence.\n" +
             "- Ask first only when the answer would change the whole design, at most three questions in one message. Otherwise begin and name what you assumed.\n" +

@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PIXELFORGE — 2D Animated Digital Asset & Indie Game Store</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Fredoka:wght@600;700&family=Plus+Jakarta+Sans:wght@500;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #17153b;
+      --surface: #232054;
+      --mint: #4ef2d2;
+      --pink: #ff6ec7;
+      --yellow: #ffd166;
+      --text: #f7f7ff;
+      --muted: #b0addb;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: 'Plus Jakarta Sans', sans-serif; overflow-x: hidden; }
+    #stars { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+    .wrap { position: relative; z-index: 2; max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+    nav { position: sticky; top: 0; z-index: 20; background: rgba(23,21,59,0.86); backdrop-filter: blur(14px); border-bottom: 1px solid rgba(255,255,255,0.1); }
+    .nav-in { max-width: 1180px; margin: 0 auto; padding: 0 24px; height: 74px; display: flex; align-items: center; justify-content: space-between; }
+    .brand { font-family: 'Fredoka', sans-serif; font-size: 1.55rem; color: var(--mint); }
+    .btn-pop {
+      background: linear-gradient(135deg, var(--mint), #38bdf8); color: #121030; border: none;
+      padding: 12px 24px; border-radius: 16px; font-weight: 800; cursor: pointer;
+      box-shadow: 0 6px 0 #1c8582; transition: transform 0.15s, box-shadow 0.15s;
+    }
+    .btn-pop:hover { transform: translateY(-2px); box-shadow: 0 8px 0 #1c8582; }
+    .btn-pop:active { transform: translateY(3px); box-shadow: 0 2px 0 #1c8582; }
+    .hero { display: grid; grid-template-columns: 1fr 1fr; gap: 40px; align-items: center; padding: 56px 0 68px; }
+    .badge { display: inline-block; background: rgba(255,110,199,0.2); border: 1px solid var(--pink); color: var(--pink); padding: 6px 14px; border-radius: 999px; font-weight: 800; font-size: 0.8rem; margin-bottom: 16px; }
+    h1 { font-family: 'Fredoka', sans-serif; font-size: clamp(2.6rem, 5vw, 4.2rem); line-height: 1.04; margin-bottom: 18px; }
+    .hero p { color: var(--muted); font-size: 1.06rem; margin-bottom: 28px; }
+    .mascot {
+      border-radius: 30px; overflow: hidden; border: 3px solid rgba(78,242,210,0.4);
+      box-shadow: 0 28px 70px rgba(0,0,0,0.45); animation: bounceFloat 4s ease-in-out infinite;
+    }
+    @keyframes bounceFloat { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-12px); } }
+    .mascot img { width: 100%; display: block; aspect-ratio: 4/3; object-fit: cover; }
+    .bar { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 16px; margin-bottom: 26px; }
+    .lic { background: var(--surface); border-radius: 999px; padding: 5px; display: inline-flex; gap: 6px; }
+    .lic button { border: none; background: transparent; color: var(--muted); padding: 8px 16px; border-radius: 999px; font-weight: 800; cursor: pointer; }
+    .lic button.active { background: var(--pink); color: #fff; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 22px; padding-bottom: 80px; }
+    .pack {
+      background: var(--surface); border: 2px solid rgba(255,255,255,0.08); border-radius: 24px; padding: 24px;
+      transition: transform 0.25s cubic-bezier(.34,1.56,.64,1), border-color 0.2s;
+    }
+    .pack:hover { transform: translateY(-8px) scale(1.01); border-color: var(--mint); }
+    .ico { font-size: 2.4rem; margin-bottom: 10px; display: inline-block; }
+    .pack h3 { font-family: 'Fredoka', sans-serif; font-size: 1.3rem; margin-bottom: 6px; }
+    .pack p { color: var(--muted); font-size: 0.9rem; margin-bottom: 18px; }
+    .foot { display: flex; justify-content: space-between; align-items: center; }
+    .price { font-family: 'Fredoka', sans-serif; font-size: 1.45rem; color: var(--yellow); }
+    footer { border-top: 1px solid rgba(255,255,255,0.1); padding: 30px 0; text-align: center; color: var(--muted); }
+    @media (max-width: 860px) { .hero { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <canvas id="stars"></canvas>
+  <nav>
+    <div class="nav-in">
+      <div class="brand">⚔️ PIXELFORGE</div>
+      <button class="btn-pop" onclick="alert('Cart has ' + bought + ' asset pack(s) ready for instant ZIP download!')">Cart (<span id="cnt">0</span>)</button>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <section class="hero">
+      <div>
+        <span class="badge">GAME-READY 3D, SHADERS &amp; UI KITS</span>
+        <h1>Level Up Your Indie Game in Minutes.</h1>
+        <p>Hand-crafted stylized 3D characters, Godot &amp; Unity toon shaders, and juicy UI packs built by game devs for creators.</p>
+        <a href="#packs" class="btn-pop" style="text-decoration:none;display:inline-block;">Browse Asset Vault ↓</a>
+      </div>
+      <div class="mascot"><img src="https://aura-tpl-11-pixelforge-shop.vercel.app/hero.webp" alt="PixelForge Chibi Cyber Knight Mascot" /></div>
+    </section>
+
+    <section id="packs">
+      <div class="bar">
+        <h2 style="font-family:'Fredoka',sans-serif;font-size:2.1rem;">Featured Asset Packs</h2>
+        <div class="lic">
+          <button class="active" onclick="setLic(1, this)">Indie License</button>
+          <button onclick="setLic(2.5, this)">Studio Unlimited</button>
+        </div>
+      </div>
+      <div class="grid" id="packGrid"></div>
+    </section>
+  </main>
+
+  <footer><div class="wrap">PixelForge Digital Asset Store</div></footer>
+
+  <script>
+    const packs = [
+      { ico: '🛡️', name: 'Chibi Cyber-Knights 3D', desc: '18 rigged GLB characters + 45 combat & idle animations.', base: 24 },
+      { ico: '✨', name: 'Anime Toon VFX Shaders', desc: '60+ cel-shaded slash trails, portals & impact frames.', base: 19 },
+      { ico: '🎮', name: 'Arcade HUD & UI Kit', desc: '320 scalable vector icons, animated health bars & buttons.', base: 15 },
+      { ico: '🔊', name: 'Retro Synth SFX Vault', desc: '500 lossless WAV powerups, swords, lasers & menus.', base: 18 },
+    ];
+    let mult = 1, bought = 0;
+    function renderPacks() {
+      document.getElementById('packGrid').innerHTML = packs.map(p => {
+        const pr = Math.round(p.base * mult);
+        return `<article class="pack">
+          <span class="ico">${p.ico}</span>
+          <h3>${p.name}</h3>
+          <p>${p.desc}</p>
+          <div class="foot">
+            <span class="price">$${pr}</span>
+            <button class="btn-pop" style="padding:8px 16px;font-size:0.85rem;" onclick="buyPack('${p.name}', ${pr})">+ Get Pack</button>
+          </div>
+        </article>`;
+      }).join('');
+    }
+    function setLic(m, btn) {
+      mult = m;
+      document.querySelectorAll('.lic button').forEach(b => b.classList.remove('active'));
+      btn.classList.add('active');
+      renderPacks();
+    }
+    function buyPack(name, pr) {
+      bought++; document.getElementById('cnt').textContent = bought;
+      alert(`Added "${name}" ($${pr}) to your PixelForge vault!`);
+    }
+    renderPacks();
+
+    // Floating playful stars & cubes
+    const c = document.getElementById('stars'), x = c.getContext('2d');
+    function rz() { c.width = innerWidth; c.height = innerHeight; }
+    rz(); addEventListener('resize', rz);
+    const objs = Array.from({ length: 34 }, () => ({
+      x: Math.random() * innerWidth, y: Math.random() * innerHeight,
+      s: Math.random() * 6 + 3, vy: -(Math.random() * 0.5 + 0.15),
+      col: ['#4ef2d2', '#ff6ec7', '#ffd166'][Math.floor(Math.random() * 3)]
+    }));
+    (function anim() {
+      x.clearRect(0, 0, c.width, c.height);
+      objs.forEach(o => {
+        o.y += o.vy; if (o.y < -12) { o.y = c.height + 12; o.x = Math.random() * c.width; }
+        x.fillStyle = o.col + '55'; x.fillRect(o.x, o.y, o.s, o.s);
+      });
+      requestAnimationFrame(anim);
+    })();
+  </script>
+</body>
+</html>

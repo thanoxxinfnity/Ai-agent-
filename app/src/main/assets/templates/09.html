@@ -1,0 +1,159 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ZENITH ESTATES — 3D Luxury Architecture & Real Estate</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@600;700&family=DM+Sans:wght@400;500;700&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0f0e0c;
+      --card: rgba(26, 24, 20, 0.8);
+      --gold: #d4af6a;
+      --cream: #f4efe6;
+      --muted: #a39b8c;
+      --border: rgba(212, 175, 106, 0.24);
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--cream); font-family: 'DM Sans', sans-serif; overflow-x: hidden; }
+    #estate-3d { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+    .wrap { position: relative; z-index: 2; max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+    nav {
+      position: sticky; top: 0; z-index: 20;
+      background: rgba(15,14,12,0.82); backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+    }
+    .nav-in { max-width: 1180px; margin: 0 auto; padding: 0 24px; height: 74px; display: flex; align-items: center; justify-content: space-between; }
+    .brand { font-family: 'Cormorant Garamond', serif; font-size: 1.65rem; letter-spacing: 0.14em; color: var(--gold); font-weight: 700; }
+    .btn-lux {
+      background: var(--gold); color: #111; border: none; padding: 12px 26px; border-radius: 999px;
+      font-weight: 700; cursor: pointer; transition: transform 0.2s, opacity 0.2s;
+    }
+    .btn-lux:hover { transform: translateY(-2px); opacity: 0.92; }
+    .hero {
+      display: grid; grid-template-columns: 0.95fr 1.15fr; gap: 44px; align-items: center; padding: 60px 0 72px;
+    }
+    .sub { color: var(--gold); letter-spacing: 0.2em; font-size: 0.78rem; font-weight: 700; margin-bottom: 14px; }
+    h1 { font-family: 'Cormorant Garamond', serif; font-size: clamp(2.8rem, 5.4vw, 4.6rem); line-height: 1.02; margin-bottom: 18px; }
+    .hero p { color: var(--muted); font-size: 1.05rem; margin-bottom: 28px; }
+    .villa-frame {
+      border-radius: 24px; overflow: hidden; border: 1px solid var(--border);
+      box-shadow: 0 36px 90px rgba(0,0,0,0.75);
+    }
+    .villa-frame img { width: 100%; display: block; aspect-ratio: 4/3; object-fit: cover; }
+    .props { display: grid; grid-template-columns: repeat(auto-fit, minmax(290px, 1fr)); gap: 22px; margin-bottom: 64px; }
+    .prop-card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 26px;
+      backdrop-filter: blur(10px);
+    }
+    .prop-price { font-family: 'Cormorant Garamond', serif; font-size: 2rem; color: var(--gold); margin: 8px 0; }
+    .calc-box {
+      background: var(--card); border: 1px solid var(--border); border-radius: 24px; padding: 36px;
+      margin-bottom: 80px; display: grid; grid-template-columns: 1fr 1fr; gap: 32px; align-items: center;
+    }
+    input[type="range"] { width: 100%; accent-color: var(--gold); margin: 10px 0 18px; }
+    footer { border-top: 1px solid var(--border); padding: 32px 0; text-align: center; color: var(--muted); }
+    @media (max-width: 880px) { .hero, .calc-box { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <canvas id="estate-3d"></canvas>
+  <nav>
+    <div class="nav-in">
+      <div class="brand">ZENITH ESTATES</div>
+      <button class="btn-lux" onclick="alert('Private helicopter & architect tour requested! Our concierge will contact you.')">Private Viewing</button>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <section class="hero">
+      <div>
+        <div class="sub">ARCHITECTURAL RESIDENCES · GLOBAL PORTFOLIO</div>
+        <h1>Sculpted Glass. Endless Horizon.</h1>
+        <p>Curated cantilevered cliffside villas, travertine sanctuaries, and sky penthouses engineered by Pritzker-winning architects.</p>
+        <div style="display:flex;gap:14px;flex-wrap:wrap;">
+          <a href="#listings" class="btn-lux" style="text-decoration:none;">Explore Residences</a>
+          <a href="#calc" style="padding:12px 24px;border:1px solid var(--border);border-radius:999px;color:var(--cream);text-decoration:none;">Finance Estimator</a>
+        </div>
+      </div>
+      <div class="villa-frame">
+        <img src="https://aura-tpl-09-zenith-estate.vercel.app/hero.webp" alt="Zenith Cliffside Glass Villa at Sunset" />
+      </div>
+    </section>
+
+    <section id="listings" class="props">
+      <article class="prop-card">
+        <div class="sub">MALIBU CLIFFS · CALIFORNIA</div>
+        <h3 style="font-size:1.3rem;">Villa Solis Cantilever</h3>
+        <div class="prop-price">$8,400,000</div>
+        <p style="color:var(--muted);font-size:0.92rem;">6 Bed · 8 Bath · 9,200 sq ft · Zero-edge infinity pool &amp; private cinema.</p>
+      </article>
+      <article class="prop-card">
+        <div class="sub">AMALFI COAST · ITALY</div>
+        <h3 style="font-size:1.3rem;">Palazzo Vento Glass</h3>
+        <div class="prop-price">$6,950,000</div>
+        <p style="color:var(--muted);font-size:0.92rem;">5 Bed · 6 Bath · Private yacht dock &amp; panoramic limestone terraces.</p>
+      </article>
+      <article class="prop-card">
+        <div class="sub">SOUTH MUMBAI · INDIA</div>
+        <h3 style="font-size:1.3rem;">Aurelia Sky Duplex</h3>
+        <div class="prop-price">$5,200,000</div>
+        <p style="color:var(--muted);font-size:0.92rem;">4 Bed · Double-height Arabian Sea glass atrium &amp; private elevator.</p>
+      </article>
+    </section>
+
+    <section id="calc" class="calc-box">
+      <div>
+        <div class="sub">INTERACTIVE FINANCING</div>
+        <h2 style="font-family:'Cormorant Garamond',serif;font-size:2.2rem;margin-bottom:16px;">Residence Payment Estimator</h2>
+        <label>Property Value: <strong id="valTxt">$6,000,000</strong></label>
+        <input type="range" id="valRng" min="1500000" max="15000000" step="250000" value="6000000" oninput="calcEMI()" />
+        <label>Down Payment: <strong id="downTxt">25%</strong></label>
+        <input type="range" id="downRng" min="10" max="60" step="5" value="25" oninput="calcEMI()" />
+      </div>
+      <div style="text-align:center;background:rgba(212,175,106,0.08);border:1px solid var(--border);border-radius:18px;padding:30px;">
+        <div class="sub">ESTIMATED MONTHLY (30 YR · 5.8%)</div>
+        <div id="emiOut" style="font-family:'Cormorant Garamond',serif;font-size:3rem;color:var(--gold);font-weight:700;">$26,404</div>
+        <p style="color:var(--muted);font-size:0.88rem;margin-top:8px;">Includes private wealth concierge structuring</p>
+      </div>
+    </section>
+  </main>
+
+  <footer><div class="wrap">Zenith 3D Luxury Real Estate</div></footer>
+
+  <script src="https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.min.js"></script>
+  <script>
+    function calcEMI() {
+      const val = +document.getElementById('valRng').value;
+      const dp = +document.getElementById('downRng').value;
+      document.getElementById('valTxt').textContent = '$' + val.toLocaleString();
+      document.getElementById('downTxt').textContent = dp + '%';
+      const P = val * (1 - dp / 100), r = 0.058 / 12, n = 360;
+      const emi = Math.round(P * r * Math.pow(1 + r, n) / (Math.pow(1 + r, n) - 1));
+      document.getElementById('emiOut').textContent = '$' + emi.toLocaleString();
+    }
+    calcEMI();
+
+    (function init3D() {
+      const canvas = document.getElementById('estate-3d');
+      if (!window.THREE) return;
+      try {
+        const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true });
+        renderer.setSize(innerWidth, innerHeight); renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+        const scene = new THREE.Scene();
+        const cam = new THREE.PerspectiveCamera(55, innerWidth / innerHeight, 0.1, 100);
+        cam.position.z = 6;
+        const count = 350, pos = new Float32Array(count * 3);
+        for (let i = 0; i < count * 3; i++) pos[i] = (Math.random() - 0.5) * 14;
+        const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+        const pts = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xd4af6a, size: 0.04, transparent: true, opacity: 0.55 }));
+        scene.add(pts);
+        addEventListener('resize', () => { cam.aspect = innerWidth / innerHeight; cam.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); });
+        (function anim() { requestAnimationFrame(anim); pts.rotation.y += 0.0007; pts.rotation.x += 0.0003; renderer.render(scene, cam); })();
+      } catch (e) {}
+    })();
+  </script>
+</body>
+</html>

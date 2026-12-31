@@ -1,0 +1,156 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SOLARIS FIT — 2D Animated Athletic Coaching & Training</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Teko:wght@600;700&family=Inter:wght@400;600;700;800&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #0a0c0a;
+      --volt: #b8ff00;
+      --card: #131713;
+      --border: rgba(184, 255, 0, 0.24);
+      --text: #f6fff4;
+      --muted: #93a393;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { background: var(--bg); color: var(--text); font-family: 'Inter', sans-serif; overflow-x: hidden; }
+    #streaks { position: fixed; inset: 0; z-index: 0; pointer-events: none; }
+    .wrap { position: relative; z-index: 2; max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+    nav { position: sticky; top: 0; z-index: 20; background: rgba(10,12,10,0.85); backdrop-filter: blur(14px); border-bottom: 1px solid var(--border); }
+    .nav-in { max-width: 1180px; margin: 0 auto; padding: 0 24px; height: 72px; display: flex; align-items: center; justify-content: space-between; }
+    .brand { font-family: 'Teko', sans-serif; font-size: 2rem; letter-spacing: 0.08em; color: var(--volt); line-height: 1; }
+    .btn-volt {
+      background: var(--volt); color: #090b09; border: none; padding: 13px 28px; border-radius: 10px;
+      font-weight: 800; text-transform: uppercase; letter-spacing: 0.05em; cursor: pointer;
+      transition: transform 0.2s, box-shadow 0.2s;
+    }
+    .btn-volt:hover { transform: skewX(-6deg) scale(1.04); box-shadow: 0 0 32px rgba(184,255,0,0.4); }
+    .hero { display: grid; grid-template-columns: 1fr 1.05fr; gap: 40px; align-items: center; padding: 52px 0 64px; }
+    h1 { font-family: 'Teko', sans-serif; font-size: clamp(3.6rem, 7vw, 6.2rem); line-height: 0.88; text-transform: uppercase; margin-bottom: 18px; }
+    h1 span { color: var(--volt); }
+    .hero p { color: var(--muted); font-size: 1.06rem; margin-bottom: 28px; max-width: 480px; }
+    .hero-pic { border-radius: 24px; overflow: hidden; border: 2px solid var(--border); box-shadow: 0 0 60px rgba(184,255,0,0.16); }
+    .hero-pic img { width: 100%; display: block; aspect-ratio: 4/3; object-fit: cover; }
+    .calc {
+      background: var(--card); border: 1px solid var(--border); border-radius: 24px; padding: 34px;
+      margin-bottom: 64px; display: grid; grid-template-columns: 1fr 1fr; gap: 28px; align-items: center;
+    }
+    .field { margin-bottom: 14px; }
+    .field label { display: block; font-size: 0.85rem; color: var(--muted); margin-bottom: 6px; font-weight: 700; }
+    .field input, .field select {
+      width: 100%; background: #0a0c0a; border: 1px solid var(--border); color: #fff;
+      padding: 12px 14px; border-radius: 10px; font-weight: 700;
+    }
+    .macro-out { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; text-align: center; }
+    .m-box { background: rgba(184,255,0,0.08); border: 1px solid var(--border); border-radius: 14px; padding: 18px 10px; }
+    .m-box strong { display: block; font-family: 'Teko', sans-serif; font-size: 2.3rem; color: var(--volt); line-height: 1; }
+    .plans { display: grid; grid-template-columns: repeat(auto-fit, minmax(270px, 1fr)); gap: 22px; margin-bottom: 80px; }
+    .plan { background: var(--card); border: 1px solid var(--border); border-radius: 20px; padding: 28px; }
+    footer { border-top: 1px solid var(--border); padding: 30px 0; text-align: center; color: var(--muted); }
+    @media (max-width: 880px) { .hero, .calc { grid-template-columns: 1fr; } }
+  </style>
+</head>
+<body>
+  <canvas id="streaks"></canvas>
+  <nav>
+    <div class="nav-in">
+      <div class="brand">SOLARIS // ATHLETICS</div>
+      <button class="btn-volt" onclick="document.getElementById('plans').scrollIntoView({behavior:'smooth'})">Join Program</button>
+    </div>
+  </nav>
+
+  <main class="wrap">
+    <section class="hero">
+      <div>
+        <h1>TRAIN LIKE AN <span>ELITE</span> MACHINE.</h1>
+        <p>Science-backed hybrid strength, explosive sprint mechanics, and personalized macro coaching engineered to shred limits in 12 weeks.</p>
+        <button class="btn-volt" onclick="document.getElementById('calc').scrollIntoView({behavior:'smooth'})">Calculate Your Macros →</button>
+      </div>
+      <div class="hero-pic"><img src="https://aura-tpl-10-solaris-fit.vercel.app/hero.webp" alt="Solaris Athletic Sprint Coach" /></div>
+    </section>
+
+    <section id="calc" class="calc">
+      <div>
+        <h2 style="font-family:'Teko',sans-serif;font-size:2.6rem;line-height:1;margin-bottom:14px;">DAILY PERFORMANCE TARGETS</h2>
+        <div class="field"><label>Body Weight (kg)</label><input type="number" id="wt" value="72" oninput="calcFit()" /></div>
+        <div class="field">
+          <label>Training Goal</label>
+          <select id="goal" onchange="calcFit()">
+            <option value="cut">Lean Shred (-350 kcal)</option>
+            <option value="recomp" selected>Athletic Recomp (Maintenance)</option>
+            <option value="bulk">Explosive Mass (+350 kcal)</option>
+          </select>
+        </div>
+      </div>
+      <div>
+        <div class="macro-out">
+          <div class="m-box"><strong id="cals">2450</strong><span>Daily Kcal</span></div>
+          <div class="m-box"><strong id="prot">158g</strong><span>Protein</span></div>
+          <div class="m-box"><strong id="carb">280g</strong><span>Carbs</span></div>
+        </div>
+        <p style="color:var(--muted);font-size:0.86rem;margin-top:14px;text-align:center;">Live athlete telemetry calculator · Updates instantly</p>
+      </div>
+    </section>
+
+    <section id="plans" class="plans">
+      <article class="plan">
+        <h3 style="font-family:'Teko',sans-serif;font-size:2rem;color:var(--volt);">HYBRID SHRED</h3>
+        <p style="color:var(--muted);margin:8px 0 18px;">5-day strength + HIIT sprint protocol with video form checks.</p>
+        <button class="btn-volt" style="width:100%;" onclick="alert('Enrolled in Hybrid Shred ($49/mo)!')">Start · $49/mo</button>
+      </article>
+      <article class="plan">
+        <h3 style="font-family:'Teko',sans-serif;font-size:2rem;color:var(--volt);">1-ON-1 PRO COACHING</h3>
+        <p style="color:var(--muted);margin:8px 0 18px;">Custom weekly periodization, biometric tracking &amp; direct coach chat.</p>
+        <button class="btn-volt" style="width:100%;" onclick="alert('Pro Coaching intake booked ($149/mo)!')">Start · $149/mo</button>
+      </article>
+      <article class="plan">
+        <h3 style="font-family:'Teko',sans-serif;font-size:2rem;color:var(--volt);">EXPLOSIVE SPEED LAB</h3>
+        <p style="color:var(--muted);margin:8px 0 18px;">Plyometrics, vertical jump &amp; 40-yard sprint power blueprint.</p>
+        <button class="btn-volt" style="width:100%;" onclick="alert('Speed Lab unlocked ($79 one-time)!')">Unlock · $79</button>
+      </article>
+    </section>
+  </main>
+
+  <footer><div class="wrap">Solaris Fit Kinetic Coaching</div></footer>
+
+  <script>
+    function calcFit() {
+      const w = Math.max(40, +document.getElementById('wt').value || 72);
+      const g = document.getElementById('goal').value;
+      const base = Math.round(w * 34) + (g === 'cut' ? -350 : g === 'bulk' ? 350 : 0);
+      const p = Math.round(w * 2.2);
+      const c = Math.round((base - p * 4 - w * 7) / 4);
+      document.getElementById('cals').textContent = base;
+      document.getElementById('prot').textContent = p + 'g';
+      document.getElementById('carb').textContent = Math.max(80, c) + 'g';
+    }
+    calcFit();
+
+    // 2D Kinetic Speed Streaks Canvas
+    const cvs = document.getElementById('streaks'), ctx = cvs.getContext('2d');
+    function rz() { cvs.width = innerWidth; cvs.height = innerHeight; }
+    rz(); addEventListener('resize', rz);
+    const lines = Array.from({ length: 24 }, () => ({
+      x: Math.random() * innerWidth, y: Math.random() * innerHeight,
+      len: Math.random() * 140 + 60, spd: Math.random() * 8 + 4
+    }));
+    (function draw() {
+      ctx.clearRect(0, 0, cvs.width, cvs.height);
+      lines.forEach(l => {
+        l.x += l.spd;
+        if (l.x > cvs.width + l.len) { l.x = -l.len; l.y = Math.random() * cvs.height; }
+        const grad = ctx.createLinearGradient(l.x - l.len, l.y, l.x, l.y);
+        grad.addColorStop(0, 'rgba(184,255,0,0)');
+        grad.addColorStop(1, 'rgba(184,255,0,0.22)');
+        ctx.strokeStyle = grad; ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.moveTo(l.x - l.len, l.y); ctx.lineTo(l.x, l.y); ctx.stroke();
+      });
+      requestAnimationFrame(draw);
+    })();
+  </script>
+</body>
+</html>

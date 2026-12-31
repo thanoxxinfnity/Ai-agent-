@@ -15,7 +15,13 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 
 abstract class UiBase {
-    init { com.aura.agent.ui.LogoLoader.enabled = false; com.aura.agent.ui.settingsAllOpen = true }
+    init {
+        com.aura.agent.ui.LogoLoader.enabled = false; com.aura.agent.ui.settingsAllOpen = true
+        // the view model library remembers the first App it sees; the next test in the same run has a new one, and its screens would
+        // read another database than its view model writes to
+        val f = androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory::class.java.declaredFields.single { java.lang.reflect.Modifier.isStatic(it.modifiers) && it.type == androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory::class.java }
+        f.isAccessible = true; f.set(null, null)
+    }
     @get:Rule val rule = createAndroidComposeRule<MainActivity>()
 
     protected fun vm() = ViewModelProvider(rule.activity)[MainVM::class.java]
@@ -37,11 +43,20 @@ abstract class UiBase {
             java.io.File(path).outputStream().use { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, it) }
         }
     }.onFailure { java.io.File("$path.txt").writeText(it.stackTraceToString()) }
+    /**
+     * One step of waiting for something from a background thread. The screen's coroutines run on the test's own clock: what a thread
+     * hands back is only queued there, and waitForIdle leaves it lying when nothing else is moving. A frame forward lets it through.
+     */
+    protected fun step() {
+        org.robolectric.shadows.ShadowLooper.idleMainLooper()
+        if (rule.mainClock.autoAdvance) rule.mainClock.advanceTimeByFrame()
+        rule.waitForIdle()
+    }
+
     protected fun text(t: String): Boolean {
         val end = System.currentTimeMillis() + 3000
         while (true) {
-            org.robolectric.shadows.ShadowLooper.idleMainLooper()
-            rule.waitForIdle()
+            step()
             if (rule.onAllNodesWithText(t, substring = true).fetchSemanticsNodes().isNotEmpty()) return true
             if (System.currentTimeMillis() > end) return false
             Thread.sleep(50)

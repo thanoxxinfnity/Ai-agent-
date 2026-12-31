@@ -572,6 +572,19 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** a new design whose first version is this template, open and live at once; nothing is asked of the AI yet */
+    fun newFromTemplate(t: com.aura.agent.agent.Canvas.Template) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val c = com.aura.agent.agent.Canvas; val id = Ids.id(); val now = Ids.now()
+            val page = runCatching { c.templatePage(a, t.id) }.getOrNull() ?: return@launch
+            dao.upsertChat(ChatEntity(id, t.name, now, now, titled = true))
+            a.extras.setDesign(id, c.TEMPLATE.id)
+            dao.upsertMessage(MessageEntity(Ids.id(), id, "user", "Start from the template ${t.name}.", now))
+            dao.upsertMessage(MessageEntity(Ids.id(), id, "assistant", c.templateMessage(t, page), now + 1))
+            withContext(Dispatchers.Main) { openDesign(id) }
+        }
+    }
+
     fun saveAdjusted(chatId: String, title: String, html: String, changes: Map<String, String>) {
         viewModelScope.launch(Dispatchers.IO) {
             val c = com.aura.agent.agent.Canvas
