@@ -1,5 +1,6 @@
 package com.aura.agent
 
+import androidx.compose.ui.semantics.getOrNull
 import androidx.compose.ui.test.*
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.aura.agent.agent.*
@@ -96,6 +97,10 @@ class ChatToolsUiTest : UiBase() {
         val end = System.currentTimeMillis() + 25000
         while (System.currentTimeMillis() < end && (rule.onAllNodesWithTag("context-part").fetchSemanticsNodes().isEmpty() || !text("tokens used by the next request") || !text("AI replies"))) { step(); Thread.sleep(50) }
         assertTrue(text("Instructions (system prompt)")); assertTrue(text("Your messages")); assertTrue(text("AI replies")); assertTrue(text("tokens used by the next request"))
+        // the header behind it and the page say the same number
+        fun words(tag: String) = rule.onAllNodesWithTag(tag, true).fetchSemanticsNodes().flatMap { n -> (listOf(n) + n.children).flatMap { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty() } }.joinToString(" ") { it.text }
+        val shown = Regex("([\\d.]+[kM]?) of").find(words("context-total"))!!.groupValues[1]
+        assertTrue("header: " + words("context-meter") + ", page: " + words("context-total"), "\u2248$shown /" in words("context-meter"))
         click(rule.onNodeWithTag("context-done"))
         click(rule.onNodeWithTag("chat-menu")); click(rule.onNodeWithTag("menu-branch"))
         val end2 = System.currentTimeMillis() + 8000

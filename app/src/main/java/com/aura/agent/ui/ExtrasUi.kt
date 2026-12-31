@@ -32,7 +32,9 @@ import com.aura.agent.net.McpFeatured
 import com.aura.agent.net.McpRegistry
 import com.aura.agent.net.McpServer
 import com.aura.agent.net.RegistryEntry
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 internal fun CardRow(modifier: Modifier = Modifier, content: @Composable RowScope.() -> Unit) {
@@ -1284,20 +1286,25 @@ fun MoveToProjectDialog(vm: MainVM, onNew: () -> Unit, onDismiss: () -> Unit) {
 @Composable
 fun ContextDialog(vm: MainVM, onDismiss: () -> Unit) {
     val chatId = vm.currentId.collectAsState().value
-    var parts by remember { mutableStateOf<List<Pair<String, Int>>?>(null) }
-    LaunchedEffect(chatId) { parts = chatId?.let { vm.runner.inspectContext(it) } ?: emptyList() }
+    var found by remember { mutableStateOf<com.aura.agent.agent.ContextMeter.Breakdown?>(null) }
+    // counted again while the AI works, so this page and the header always say the same
+    val msgs by vm.messages.collectAsState()
+    val real by vm.runner.realUsage.collectAsState()
+    LaunchedEffect(chatId, msgs, real[chatId]) {
+        found = withContext(Dispatchers.Default) { chatId?.takeIf { msgs.isNotEmpty() }?.let { vm.runner.inspectContext(it) } } ?: com.aura.agent.agent.ContextMeter.Breakdown(emptyList(), 0, true)
+    }
     val limit = vm.store.contextLimit()
     AlertDialog(
         onDismissRequest = onDismiss, containerColor = A.surface,
         title = { Text("What fills the context", fontFamily = HeadFont) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                val p = parts
-                if (p == null) Text("Counting...", color = A.dim, fontSize = 13.sp)
+                val b = found; val p = b?.parts
+                if (b == null || p == null) Text("Counting...", color = A.dim, fontSize = 13.sp)
                 else if (p.isEmpty()) Text("Nothing yet: send a message first.", color = A.dim, fontSize = 13.sp, modifier = Modifier.testTag("context-empty"))
                 else {
-                    val total = p.sumOf { it.second }
-                    Text("About ${com.aura.agent.agent.ContextMeter.format(total)} of ${com.aura.agent.agent.ContextMeter.format(limit)} tokens used by the next request.", color = A.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("context-total"))
+                    val total = b.total
+                    Text((if (b.estimated) "About " else "") + "${com.aura.agent.agent.ContextMeter.format(total)} of ${com.aura.agent.agent.ContextMeter.format(limit)} tokens used by the next request.", color = A.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.testTag("context-total"))
                     p.forEach { (label, n) ->
                         Column(Modifier.testTag("context-part")) {
                             Row { Text(label, color = A.text, fontSize = 13.sp, modifier = Modifier.weight(1f)); Text(com.aura.agent.agent.ContextMeter.format(n), color = A.dim, fontSize = 13.sp) }
@@ -1306,7 +1313,7 @@ fun ContextDialog(vm: MainVM, onDismiss: () -> Unit) {
                             }
                         }
                     }
-                    Text("These are estimates (about 3.5 characters per token). The provider's own count, when it gives one, is what the header meter shows. Compacting folds older steps into a short summary.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+                    Text((if (b.estimated) "This is an estimate (about 3.5 characters per token) until the model's provider sends its own count." else "The total comes from the model's provider. How it is split is an estimate.") + " Compacting folds older steps into a short summary.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
                 }
             }
         },

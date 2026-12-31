@@ -23,7 +23,9 @@ class AgentPoll(val events: List<JsonObject>, val done: Boolean, val next: Int, 
                 /** the task's browser needs this phone to carry its traffic to sites the sandbox cannot reach ([PhoneTunnel]) */
                 val tunnel: Boolean = false,
     /** what the task does on the web right now (site, step, why); null when it has not been there or the server is older */
-    val web: JsonObject? = null)
+    val web: JsonObject? = null,
+    /** what the task's next request carries: prompt, tools, n (how many tools), used, exact; null when the server is older */
+    val ctx: JsonObject? = null)
 
 /**
  * Something a sandbox task waits for this phone to do: a model call it cannot make itself (it cannot reach the provider; [url] is the
@@ -232,7 +234,7 @@ class CloudClient(
                     val id = j["id"]?.jsonPrimitive?.contentOrNull ?: return@mapNotNull null
                     RelayAsk(id, j["url"]?.jsonPrimitive?.contentOrNull.orEmpty(), j["kind"]?.jsonPrimitive?.contentOrNull ?: "model",
                         j["name"]?.jsonPrimitive?.contentOrNull.orEmpty(), j["args"] as? JsonObject, j["call"]?.jsonPrimitive?.contentOrNull.orEmpty())
-                }, (o["phone"] as? JsonPrimitive)?.booleanOrNull, (o["tunnel"] as? JsonPrimitive)?.booleanOrNull == true, o["web"] as? JsonObject)
+                }, (o["phone"] as? JsonPrimitive)?.booleanOrNull, (o["tunnel"] as? JsonPrimitive)?.booleanOrNull == true, o["web"] as? JsonObject, o["ctx"] as? JsonObject)
         }
     }
 

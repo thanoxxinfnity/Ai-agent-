@@ -155,25 +155,40 @@ object Tokens {
 
 /** How much of the model's context window a chat uses: shown as "12k / 128k" in the chat header. */
 object ContextMeter {
-    /** characters the next request carries: the live (not compacted) messages plus the fixed instructions */
-    fun chars(active: List<com.aura.agent.data.MessageEntity>, systemLength: Int): Int =
-        active.filter { !it.compacted }.sumOf { it.content.length + (it.toolCalls?.length ?: 0) } + systemLength + 3000
+    /** what every request of a chat carries besides its messages: tokens of the instructions (notes included) and of the tools */
+    data class Fixed(val prompt: Int, val tools: Int, val toolCount: Int = 0) { val total get() = prompt + tools }
 
-    fun usedTokens(messages: List<com.aura.agent.data.MessageEntity>): Int =
-        Tokens.estimate(chars(messages.filter { it.role != "switch" }, AgentRunner.SYSTEM.length))
+    /** tokens of the live (not compacted) messages; the "switched to" lines never go to the model */
+    fun messageTokens(messages: List<com.aura.agent.data.MessageEntity>): Int =
+        count(messages.filter { !it.compacted && it.role != "switch" }.sumOf { it.content.length + (it.toolCalls?.length ?: 0) })
 
-    /** What the provider itself counted for the last request of a chat, and how many messages that request carried. */
-    class Real(val tokens: Int, val messageCount: Int)
+    /** like [Tokens.estimate], but nothing is nothing */
+    fun count(chars: Int): Int = if (chars <= 0) 0 else Tokens.estimate(chars)
+
+    /** The count of a chat's last request and how many messages it covers; [exact] = counted by the provider, else by the sandbox. */
+    data class Real(val tokens: Int, val messageCount: Int, val exact: Boolean = true)
 
     /**
-     * (tokens, estimated?). With the provider's own count of the last prompt, only what came after it (the reply, tool results, new messages)
-     * is estimated; without one the whole chat is an estimate and is marked so.
+     * (tokens, estimated?) of the next request: the one number the header and the context page both show. With a count of the last
+     * request only what came after it (the reply, tool results, new messages) is estimated; without one everything is.
      */
-    fun used(messages: List<com.aura.agent.data.MessageEntity>, real: Real?): Pair<Int, Boolean> {
+    fun used(messages: List<com.aura.agent.data.MessageEntity>, real: Real?, fixed: Fixed): Pair<Int, Boolean> {
         val live = messages.filter { it.role != "switch" && !it.compacted }
-        if (real == null || real.messageCount > live.size) return usedTokens(messages) to true
-        val after = live.drop(real.messageCount)
-        return real.tokens + Tokens.estimate(after.sumOf { it.content.length + (it.toolCalls?.length ?: 0) }) to false
+        if (real == null || real.messageCount > live.size) return (fixed.total + messageTokens(live)) to true
+        return (real.tokens + messageTokens(live.drop(real.messageCount))) to !real.exact
+    }
+
+    /** Where a chat's context goes. The parts always add up to [total]. */
+    class Breakdown(val parts: List<Pair<String, Int>>, val total: Int, val estimated: Boolean)
+
+    /** the parts, estimated one by one, stretched to the counted total so that the page never shows two different sums */
+    fun fit(parts: List<Pair<String, Int>>, total: Int): List<Pair<String, Int>> {
+        val sum = parts.sumOf { it.second }
+        if (sum <= 0 || total <= 0) return parts
+        val out = parts.map { it.first to Math.round(it.second.toDouble() * total / sum).toInt().coerceAtLeast(1) }.toMutableList()
+        val big = out.indices.maxByOrNull { out[it].second } ?: return out
+        out[big] = out[big].first to (out[big].second + total - out.sumOf { it.second }).coerceAtLeast(1)
+        return out
     }
 
     fun format(n: Int): String = when {

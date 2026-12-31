@@ -343,6 +343,11 @@ class SandboxWindow(private val app: App) {
                 "error" -> failedText = s("d").let { if (app.store.onAura()) com.aura.agent.net.AuraOne.clean(it) else it }
             }
         }
+        p.ctx?.let { c ->
+            fun n(k: String) = (c[k] as? JsonPrimitive)?.intOrNull ?: 0
+            val count = dao.messagesOnce(chatId).count { it.role != "switch" && !it.compacted }
+            app.runner.sandboxCount(chatId, ContextMeter.Fixed(n("prompt"), n("tools"), n("n")), ContextMeter.Real(n("used"), count, (c["exact"] as? JsonPrimitive)?.booleanOrNull == true))
+        }
         p.web?.let { w -> browsers.update { it + (chatId to LiveBrowser.of(id, w)) } }
         if (p.tunnel && !p.done) tunnel(chatId)
         if (p.asks.isNotEmpty() && !p.done) relay(chatId, id, p.asks)

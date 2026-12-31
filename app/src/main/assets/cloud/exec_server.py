@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "51"
+VERSION = "52"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1829,7 +1829,7 @@ def _sse_to_message(text):
     t = text.strip()
     if t.startswith("{"):
         return json.loads(t)
-    content, reasoning, finish, slots = [], [], None, {}
+    content, reasoning, finish, slots, usage = [], [], None, {}, None
     for line in text.splitlines():
         line = line.strip()
         if not line.startswith("data:"):
@@ -1844,6 +1844,8 @@ def _sse_to_message(text):
         if o.get("error"):
             err = o["error"]
             raise RuntimeError("the provider stopped with an error: %s" % (err.get("message") if isinstance(err, dict) else err))
+        if isinstance(o.get("usage"), dict):
+            usage = o["usage"]
         for ch in o.get("choices") or []:
             delta = ch.get("delta") or ch.get("message") or {}
             if delta.get("content"):
@@ -1873,7 +1875,7 @@ def _sse_to_message(text):
         msg["tool_calls"] = calls
     if reasoning:
         msg["reasoning_content"] = "".join(reasoning)
-    return {"choices": [{"message": msg, "finish_reason": finish}]}
+    return dict({"choices": [{"message": msg, "finish_reason": finish}]}, **({"usage": usage} if usage else {}))
 
 
 # ---------- model calls through the phone ----------
@@ -7903,6 +7905,46 @@ def _forge_review_due(task):
         and task.get("reviews", 0) < FORGE_MAX_REVIEWS
 
 
+def _ctx_chars(msgs):
+    """How many characters of a conversation the model reads (a photo counts as about 1000 tokens, not as its base64 text)."""
+    n = 0
+    for m in msgs:
+        c = m.get("content")
+        if isinstance(c, list):
+            n += sum(len(p.get("text") or "") if p.get("type") == "text" else 3500 for p in c if isinstance(p, dict))
+        else:
+            n += len(c or "")
+        n += sum(len((tc.get("function") or {}).get("name") or "") + len((tc.get("function") or {}).get("arguments") or "") for tc in m.get("tool_calls") or [])
+    return n
+
+
+def _ctx_now(task):
+    """What the next request of a task carries, for the app's context meter: tokens of the instructions and of the tools, and the whole.
+    With the provider's own count of the last prompt only what came after it is estimated."""
+    c = task.get("ctx")
+    if not c:
+        return None
+    msgs, tok = list(c["msgs"]), lambda n: int(n / 3.5)
+    real = c.get("real")
+    used = real + tok(_ctx_chars(msgs[c["at"]:])) if real else c["prompt"] + c["tools"] + tok(_ctx_chars(msgs))
+    return {"prompt": c["prompt"], "tools": c["tools"], "n": c["n"], "used": used, "exact": bool(real)}
+
+
+def _work_note(task):
+    """Every chat works in the same folder, so what other chats made there is named: a new request is not one of them."""
+    try:
+        names = [n for n in os.listdir(AGENT_WORK) if not n.startswith(".") and n not in ("uploads", "images")
+                 and (os.path.isdir(os.path.join(AGENT_WORK, n)) or n.endswith((".html", ".zip", ".apk")))]
+        names.sort(key=lambda n: -os.path.getmtime(os.path.join(AGENT_WORK, n)))
+    except OSError:
+        return ""
+    if not names:
+        return ""
+    return ("\n\nALREADY IN ~/aura-work (made in this and other chats): " + ", ".join(names[:30]) + (" and %d more" % (len(names) - 30) if len(names) > 30 else "") +
+            ". When the user asks for something new, leave these alone: do not open, copy or continue one of them, and make a new folder with a name "
+            "that is not in this list. Use one only when this chat made it or the user means it (its name, its link, \"the old one\").")
+
+
 def _agent_run(tid):
     task = AGENTS[tid]
     spec, system, msgs = task["spec"], task["system"] + _keys_note(task), list(task["messages"])
@@ -7910,7 +7952,7 @@ def _agent_run(tid):
     finished = False
     try:
         task["tools"] = _task_tools(task)
-        system += _mcp_note(task) + _disk_note(start=True)
+        system += _mcp_note(task) + _disk_note(start=True) + _work_note(task)
         limit = FORGE_MAX_STEPS if task.get("forge") else AGENT_MAX_STEPS
         while True:
             finished = False
@@ -7920,7 +7962,12 @@ def _agent_run(tid):
                 _drain_inbox(task, msgs, working=step > 0 or tools_used > 0 or task.get("waited", False))
                 _drain_watches(task, msgs)
                 task["live"] = "Thinking" if step == 0 else (task.get("next_live") or "Thinking")
+                ctx = {"prompt": int(len(system) / 3.5), "tools": int(len(json.dumps(task["tools"], ensure_ascii=False)) / 3.5), "n": len(task["tools"]), "msgs": msgs, "at": len(msgs)}
+                task["ctx"] = ctx
                 resp = _llm_call(spec, system, msgs, task)
+                real = (resp.get("usage") or {}).get("prompt_tokens")
+                if isinstance(real, int) and real > 0:
+                    ctx["real"] = real
                 m = (resp.get("choices") or [{}])[0].get("message") or {}
                 text, calls = m.get("content") or "", m.get("tool_calls") or []
                 msgs.append(dict({"role": "assistant", "content": text}, **({"tool_calls": calls} if calls else {})))
@@ -8409,7 +8456,7 @@ class H(BaseHTTPRequestHandler):
                     if t is None:
                         return self._send(404, {"error": "unknown task (the server may have restarted)"})
                     return self._send(200, {"events": t["events"][after:], "done": t["done"], "next": len(t["events"]),
-                                            "live": t.get("live") or "", "web": _web_now(t), "asks": [] if t["done"] else _asks(t), "phone": _needs_phone(t),
+                                            "live": t.get("live") or "", "ctx": _ctx_now(t), "web": _web_now(t), "asks": [] if t["done"] else _asks(t), "phone": _needs_phone(t),
                                             "tunnel": bool(not t["done"] and t.get("relay") and (_tun_wanted() or TUN_NEW)), "unread": [x.get("text", "") if isinstance(x, dict) else x for x in (t.get("inbox") or [])] if t["done"] else []})
             if u.path == "/agent/screen":
                 # the live view: the browser's page now, and whether the user has it

@@ -80,10 +80,12 @@ class RealUsageTest {
 
     @Test fun the_providers_own_count_is_used_and_only_what_came_after_is_estimated() {
         val msgs = listOf(msg("user", 100), msg("assistant", 100), msg("user", 3500))
-        val (est, e1) = ContextMeter.used(msgs, null); assertTrue(e1); assertEquals(ContextMeter.usedTokens(msgs), est)
-        val (t, e2) = ContextMeter.used(msgs, ContextMeter.Real(5000, 2)); assertFalse(e2)
+        val fixed = ContextMeter.Fixed(300, 200)
+        val (est, e1) = ContextMeter.used(msgs, null, fixed); assertTrue(e1); assertEquals(500 + ContextMeter.messageTokens(msgs), est)
+        assertTrue("the sandbox's own count is marked as an estimate", ContextMeter.used(msgs, ContextMeter.Real(5000, 2, exact = false), fixed).second)
+        val (t, e2) = ContextMeter.used(msgs, ContextMeter.Real(5000, 2), fixed); assertFalse(e2)
         assertEquals("5000 plus the 3500 new characters", 5000 + com.aura.agent.agent.Tokens.estimate(3500), t)
-        assertTrue("a count from a longer history is not trusted", ContextMeter.used(msgs, ContextMeter.Real(5000, 9)).second)
+        assertTrue("a count from a longer history is not trusted", ContextMeter.used(msgs, ContextMeter.Real(5000, 9), fixed).second)
     }
 
     @Test fun a_streamed_reply_with_a_usage_chunk_reports_the_prompt_tokens() = runBlocking {
@@ -107,8 +109,10 @@ class RealUsageTest {
         val r = Env.run(app, "hello there")
         val real = app.runner.realUsage.value[r.chatId]
         assertNotNull(real); assertEquals(4321, real!!.tokens)
-        val (used, estimated) = ContextMeter.used(runBlocking { app.db.dao().messagesOnce(r.chatId) }, real)
+        val (used, estimated) = ContextMeter.used(runBlocking { app.db.dao().messagesOnce(r.chatId) }, real, ContextMeter.Fixed(1, 1))
         assertFalse(estimated); assertTrue(used >= 4321)
+        val b = runBlocking { app.runner.inspectContext(r.chatId) }
+        assertEquals("the page says what the header says", used, b.total); assertEquals(used, b.parts.sumOf { it.second }); assertFalse(b.estimated)
     }
 }
 
@@ -124,7 +128,7 @@ class ContextRealUiTest : UiBase() {
         val msgs = listOf(MessageEntity("a1", "rc", "user", "hello ".repeat(500), Ids.now()), MessageEntity("a2", "rc", "assistant", "answer ".repeat(300), Ids.now() + 1))
         runBlocking { val dao = app.db.dao(); dao.upsertChat(ChatEntity("rc", "Real ctx", Ids.now(), Ids.now(), titled = true)); msgs.forEach { dao.upsertMessage(it) } }
         rule.runOnUiThread { vm().openChat("rc") }; rule.waitForIdle()
-        val est = ContextMeter.usedTokens(msgs)
+        val est = ContextMeter.used(msgs, null, runBlocking { app.runner.measure("rc") }).first
         assertTrue("estimate with the model's window", text("Context ≈${ContextMeter.format(est)} / 1M"))
         rule.runOnUiThread { vm().runner.realUsage.value = mapOf("rc" to ContextMeter.Real(9000, 2)) }; rule.waitForIdle()
         assertTrue("real count, no mark", text("Context 9k / 1M"))

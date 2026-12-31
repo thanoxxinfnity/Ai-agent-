@@ -24,11 +24,19 @@ class ContextMeterUnitTest {
     }
 
     @Test fun compacted_and_switch_messages_do_not_count_and_tool_calls_do() {
-        val base = ContextMeter.usedTokens(emptyList())
-        assertTrue("the fixed instructions are counted", base > 1000)
-        val used = ContextMeter.usedTokens(listOf(msg("user", "x".repeat(3500)), msg("assistant", "y".repeat(3500), calls = "z".repeat(700))))
+        val fixed = ContextMeter.Fixed(11_000, 13_000, 87)
+        fun usedTokens(m: List<MessageEntity>) = ContextMeter.used(m, null, fixed).first
+        val base = usedTokens(emptyList())
+        assertEquals("instructions and tools are both counted", 24_000, base)
+        val used = usedTokens(listOf(msg("user", "x".repeat(3500)), msg("assistant", "y".repeat(3500), calls = "z".repeat(700))))
         assertTrue("used=$used base=$base", Math.abs(used - (base + 2200)) <= 5)
-        assertEquals(base, ContextMeter.usedTokens(listOf(msg("user", "x".repeat(50_000), compacted = true), msg("switch", "Switched to model B".repeat(100)))))
+        assertEquals(base, usedTokens(listOf(msg("user", "x".repeat(50_000), compacted = true), msg("switch", "Switched to model B".repeat(100)))))
+    }
+
+    @Test fun the_parts_always_add_up_to_the_number_in_the_header() {
+        val parts = listOf("a" to 11_000, "b" to 13_000, "c" to 10, "d" to 3)
+        for (total in listOf(24_013, 7_200, 61_234)) { val p = ContextMeter.fit(parts, total); assertEquals(total, p.sumOf { it.second }); assertEquals(parts.map { it.first }, p.map { it.first }); assertTrue(p.all { it.second > 0 }) }
+        assertEquals("nothing is not one token", 0, ContextMeter.messageTokens(listOf(msg("assistant", ""), msg("tool", ""))))
     }
 }
 
@@ -45,7 +53,8 @@ class ContextMeterUiTest : UiBase() {
             val dao = app.db.dao(); dao.upsertChat(ChatEntity("ctx", "Context chat", Ids.now(), Ids.now(), titled = true)); msgs.forEach { dao.upsertMessage(it) }
         }
         rule.runOnUiThread { vm().openChat("ctx") }; rule.waitForIdle()
-        val used = ContextMeter.usedTokens(msgs)
+        val used = ContextMeter.used(msgs, null, runBlocking { app.runner.measure("ctx") }).first
+        assertTrue("the tools are in it: $used", used > 20_000)
         val expected = "Context ≈${ContextMeter.format(used)} / 32k"
         assertTrue("shows $expected", text(expected))
         rule.onNodeWithTag("context-meter").assertExists()

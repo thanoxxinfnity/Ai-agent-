@@ -51,7 +51,9 @@ import com.aura.agent.data.Attachment
 import com.aura.agent.data.Attachments
 import com.aura.agent.data.ChatEntity
 import com.aura.agent.data.MessageEntity
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.util.Calendar
 
 @Composable
@@ -325,8 +327,13 @@ fun ChatHost(vm: MainVM) {
                         val ctxExplicit by vm.store.contextExplicit.collectAsState()
                         val realMap by vm.runner.realUsage.collectAsState()
                         val ctxLimit = remember(providers, activeProvider, activeModel, ctxSetting, ctxExplicit) { vm.store.contextLimit() }
-                        val (used, estimated) = remember(messages, realMap, currentId) { com.aura.agent.agent.ContextMeter.used(messages, realMap[currentId]) }
-                        ContextGauge(used, ctxLimit, estimated, Modifier.padding(top = 2.dp))
+                        val fixedMap by vm.runner.fixedSize.collectAsState()
+                        val busy = currentId in vm.runner.active.collectAsState().value
+                        LaunchedEffect(currentId, activeProvider, activeModel, busy) { currentId?.let { id -> withContext(Dispatchers.Default) { runCatching { vm.runner.measure(id) } } } }
+                        fixedMap[currentId]?.let { fixed ->
+                            val (used, estimated) = remember(messages, realMap, fixed, currentId) { com.aura.agent.agent.ContextMeter.used(messages, realMap[currentId], fixed) }
+                            ContextGauge(used, ctxLimit, estimated, Modifier.padding(top = 2.dp))
+                        }
                     }
             }
             val findOpen by vm.findOpen.collectAsState()
