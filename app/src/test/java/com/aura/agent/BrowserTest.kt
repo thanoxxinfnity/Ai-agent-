@@ -202,6 +202,8 @@ class BrowserUiTest : UiBase() {
             app.window.browsers.value = mapOf("b-chat" to SandboxWindow.LiveBrowser("t1", "Please sign in to example.com"))
             assertTrue(text("Aura needs you in the browser"))
             rule.onNodeWithTag("browser-strip").performClick(); rule.waitForIdle()
+            val endShown = System.currentTimeMillis() + 15000   // the page is read over the network: slow while the whole suite runs
+            while (!text("https://example.com/login") && System.currentTimeMillis() < endShown) step()
             assertTrue("the address shows", text("https://example.com/login"))
             rule.onNodeWithTag("browser-ask").assertExists()
             // an unchanged page is not downloaded again, and the picture stays on the screen
