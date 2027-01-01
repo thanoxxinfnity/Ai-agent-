@@ -15,7 +15,7 @@
 # No finished game is handed out here: a game whose code comes from an example or from an older project is refused, also by aura-apk.
 # Model packs come from public repositories, each tied to one commit: Kenney's starter kits (code MIT, models and sounds CC0) and the
 # KayKit packs by Kay Lousberg (CC0). They are kept in ~/aura-studio/kits. The last line is AURA_GAME_OK or AURA_GAME_FAILED.
-AURA_GAME_VERSION=5
+AURA_GAME_VERSION=6
 set -u
 S="$HOME/aura-studio"; KITS="$S/kits"; export PATH="$S/bin:$PATH"
 say() { echo "[game] $*"; }
@@ -101,11 +101,24 @@ extends SceneTree
 func _init():
 	var a := OS.get_cmdline_user_args(); var one := Image.load_from_file(a[1]); var w := 640; var h := maxi(1, one.get_height() * w / one.get_width())
 	var out := Image.create(w * 2, h * 3, false, Image.FORMAT_RGB8)
+	var before: Image; var black := 0; var moves := 0
 	for i in 6:
 		var p := Image.load_from_file(a[i + 1]); p.convert(Image.FORMAT_RGB8); p.resize(w, h); out.blit_rect(p, Rect2i(0, 0, w, h), Vector2i(i % 2 * w, i / 2 * h))
-	out.save_png(a[0]); quit()
+		# what numbers can see: a black screen, and a game that stands still
+		p.resize(64, 36); var dark := 0; var diff := 0.0
+		for y in 36:
+			for x in 64:
+				var c := p.get_pixel(x, y); dark += int(maxf(c.r, maxf(c.g, c.b)) < 0.07)
+				if before: var b := before.get_pixel(x, y); diff += absf(c.r - b.r) + absf(c.g - b.g) + absf(c.b - b.b)
+		black += int(dark > 64 * 36 * 0.55)
+		if i > 0 and diff / (64 * 36 * 3) > 0.004: moves = i
+		before = p
+	out.save_png(a[0])
+	if black >= 3: print("SEE WARNING: ", black, " of 6 pictures are mostly black. Give the world a sky, light and fog, a ground that goes on to the horizon, and turn the camera to what matters.")
+	if moves < 4: print("SEE WARNING: after picture ", moves + 1, " nothing changes any more: the game ended, froze, or the hero stands still. Look why; the first ten seconds must be safe for a new player.")
+	quit()
 GD
-  timeout 60 godot --headless --script "$d/sheet.gd" -- "$S/out/$(basename "$p")-play.tmp.png" "${pick[@]}" >/dev/null 2>&1
+  timeout 60 godot --headless --script "$d/sheet.gd" -- "$S/out/$(basename "$p")-play.tmp.png" "${pick[@]}" 2>/dev/null | grep '^SEE ' | cut -c5-
   [ -s "$S/out/$(basename "$p")-play.tmp.png" ] && mv -f "$S/out/$(basename "$p")-play.tmp.png" "$S/out/$(basename "$p")-play.png"
   rm -f "$d"/f*.png "$d"/f*.wav
   say "six pictures from $secs seconds of play, on one sheet: $S/out/$(basename "$p")-play.png"
@@ -153,6 +166,7 @@ var title := str(ProjectSettings.get_setting("application/config/name"))
 var _scene: Node
 var _ours := true
 var _direct := false
+var _auto := false      # test pictures without "hold=": somebody plays, so the pictures show movement
 var _test := false
 var _hold: PackedStringArray = []
 var _save := ConfigFile.new()
@@ -177,7 +191,7 @@ func _ready():
 	if _save.load("user://save.cfg") == OK:
 		level = _save.get_value("game", "level", 1); best = _save.get_value("game", "best", 0)
 	for a in OS.get_cmdline_user_args():     # "-- play hold=forward,left level=2" starts at once and holds keys: for test pictures
-		if a == "play": _direct = true
+		if a == "play": _direct = true; _auto = not OS.get_cmdline_user_args().has("still")
 		if a == "test" and ResourceLoader.exists("res://game/test.gd"): _test = true; add_child(load("res://game/test.gd").new())
 		if a.begins_with("hold="): _hold = a.substr(5).split(",")
 		if a.begins_with("level="): level = int(a.substr(6))
@@ -207,8 +221,15 @@ func _button(b: Button, text: String, back: Color, ink: Color):
 
 ## What the rules use
 
-func goal(text: String): _goal.text = text
-func score(text: String): _score.text = text
+func goal(text: String): _goal.text = text; _place()
+func score(text: String): _score.text = text; _place()
+
+## the goal stands left of the score; where that is too narrow (a phone held upright) it goes under it
+func _place():
+	var wide := get_viewport().get_visible_rect().size.x; var left := (wide - _score.get_minimum_size().x) / 2 - 56
+	var beside := _score.text == "" or left >= minf(300, _goal.get_theme_font("font").get_string_size(_goal.text, 0, -1, 26).x + 12)
+	_goal.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART; _goal.position = Vector2(28, 20 if beside else 82)
+	_goal.size = Vector2(minf(left, 560) if beside and _score.text != "" else wide - 160, 10)
 
 ## a big word in the middle for a moment (3, 2, 1, GO)
 func flash(text: String, seconds := 0.8):
@@ -270,6 +291,10 @@ func _process(_d):
 		else: show_panel(title, "%s\nLevel %d" % [rules.ABOUT, level], [["Play", _play]])
 	if running:
 		for a in _hold: Input.action_press(a)
+		if _auto and _hold.is_empty() and Engine.get_process_frames() % 12 == 0:
+			var keys := _actions(); var n := Engine.get_process_frames() / 12
+			for a in keys: Input.action_release(a)
+			for i in keys.size(): if keys[i] in ["forward", "up"] and n % 6 < 5 or keys[i] not in ["forward", "up", "back", "down", "left", "right"] and n % 4 < 2 or keys[i] in ["left", "right"] and (n / 3 + i) % 5 == 0: Input.action_press(keys[i])
 	_pads.visible = running; _pause.visible = running; _pads.queue_redraw()
 
 ## Touch controls: PAD = {stick = [left, right, up, down], steer = [left, right], buttons = [[text, action], ...], look = true}
@@ -331,8 +356,8 @@ func _draw_pads():
 			var k := -1.0 if b[0] == "<" else 1.0
 			_pads.draw_colored_polygon(PackedVector2Array([b[2] + Vector2(34 * k, 0), b[2] + Vector2(-20 * k, -32), b[2] + Vector2(-20 * k, 32)]), Color(1, 1, 1, 0.95))
 		else:
-			var w := f.get_string_size(b[0], HORIZONTAL_ALIGNMENT_CENTER, -1, 28).x
-			_pads.draw_string(f, b[2] + Vector2(-w / 2, 10), b[0], HORIZONTAL_ALIGNMENT_LEFT, -1, 28, Color.WHITE)
+			var w := f.get_string_size(b[0], HORIZONTAL_ALIGNMENT_CENTER, -1, 28).x; var z := clampi(int(28 * (b[3] * 2 - 22) / maxf(w, 1)), 15, 28); w *= z / 28.0      # long words stay inside the circle
+			_pads.draw_string(f, b[2] + Vector2(-w / 2, z * 0.36), b[0], HORIZONTAL_ALIGNMENT_LEFT, -1, z, Color.WHITE)
 	if rules.PAD.has("stick"):
 		var c := _from if _stick >= 0 else Vector2(175, _pads.size.y - 165)
 		var k := c + ((_at - _from).limit_length(95) if _stick >= 0 else Vector2.ZERO)
@@ -888,6 +913,16 @@ func _ready(): process_mode = Node.PROCESS_MODE_ALWAYS; rng.seed = 11; screen = 
 
 func check(good: bool, what: String): print("TEST ", "ok " if good else "bad ", what)
 
+## a hero made of a pill, or of a few bare blocks, is a stand-in that was forgotten
+func _hero():
+	var h: Node
+	for n in ["hero", "player", "car"]: if h == null and n in Shell.rules and Shell.rules.get(n) is Node3D: h = Shell.rules.get(n)
+	if h == null: h = Shell.rules.find_children("*", "CharacterBody3D", true, false).front() if Shell.rules.find_children("*", "CharacterBody3D", true, false) else null
+	if h == null: return
+	var all := h.find_children("*", "MeshInstance3D", true, false).filter(func(m): return m.mesh and m.is_visible_in_tree()); var bare := all.filter(func(m): return m.mesh is PrimitiveMesh and not m.mesh is SphereMesh)
+	var pill := all.any(func(m): return m.mesh is CapsuleMesh)
+	if all.size() == bare.size() and bare and (pill or bare.size() < 6): check(false, "the hero is only a plain %s, a stand-in. Put in a real figure or vehicle with its own animations (aura-game models heroes, then aura-game add <project> heroes <name>; or make one in Blender), and play run, jump and idle" % ("pill" if pill else "block"))
+
 func tap(p: Vector2, down: bool, i := 0):
 	var e := InputEventScreenTouch.new(); e.index = i; e.pressed = down; e.position = get_viewport().get_screen_transform() * p; Input.parse_input_event(e)
 
@@ -922,6 +957,7 @@ func _levels():
 		level += 1; begun = f; far = 0; from = Vector3.INF; Shell.level = level; Shell.again(); return
 	if f - begun < 10: return
 	if f - begun == 10: nodes.append(int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)))
+	if f - begun == 40 and level == 1: _hero()
 	if not Shell.running:
 		if Shell._panel.visible: ends += 1; Shell.level = level; Shell.again()
 		return
@@ -1002,7 +1038,7 @@ known() {
 
 fresh() {
   local name="$1" p="$2"
-  if grep -qs '^const EMPTY_FRAME' "$p/game/rules.gd"; then fail "game/rules.gd is still the empty frame: write the game first"; fi
+  if grep -qsE '^const EMPTY_FRAME *:?= *true' "$p/game/rules.gd"; then fail "game/rules.gd is still the empty frame: write the game first"; fi
   python3 -I - "$0" "$S" "$name" "$p" <<'PY' || fail "this is not a new game. Design and write the one the user asked for: its own world, movement, camera, goal and levels. Example games that lie in the project unused are taken out. A newer version of an old game is made in that game's own project, not in a copy."
 import glob, os, re, sys
 me, S, name, p = sys.argv[1:]
@@ -1324,6 +1360,8 @@ tests() {
   wait "$a"
   grep -h '^TEST ' "$l" "$l.touch" | sort -u
   bugs="$(grep -hE '^TEST bad|SCRIPT ERROR|SHADER ERROR|Parse Error|Compile Error|Failed to load|^ERROR: ' "$l" "$l.touch" | grep -vE 'resources still in use|ObjectDB|RID allocations|Compatibility renderer|only (available|supported)|leaked|V-Sync|Pages in use|never freed|Unreferenced static string' | sort | uniq -c | sort -rn | head -12)"
+  ! grep -q 'played three levels, 0 times to an end' "$l" || grep -v '^[[:space:]]*#' "$p/game/rules.gd" "$p"/scripts/*.gd 2>/dev/null | grep -qE 'Shell\.(win|lose)\(' || bugs="$bugs
+the game never ends: nothing calls Shell.win(text, points) or Shell.lose(text, points), so the player can neither win nor lose"
   grep -q 'TEST ok played three levels' "$l" || bugs="$bugs
 the game did not get through three levels"
   if [ -n "$bugs" ]; then echo "$bugs"; grep -hE -A2 'SCRIPT ERROR' "$l" "$l.touch" | grep 'at:' | sort -u | head -8; fail "the test player found bugs (above). Repair them and run: aura-game test $name"; fi

@@ -332,6 +332,9 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     /** A short message above the message box, for example "key saved". */
     val notice = MutableStateFlow("")
 
+    /** the Ultra Game Dev opening plays: switched on, or a chat where a game was just asked for the first time */
+    val gameIntro = MutableStateFlow(false)
+
     fun send(text: String) {
         val t0 = text.trim()
         val atts = pending.value
@@ -384,6 +387,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 runner.enqueue(id, t, Attachments.toJson(atts)); pending.value = emptyList(); a.extras.resetChain(id)
                 return@launch
             }
+            if (com.aura.agent.agent.GameDev.wants(t) && !com.aura.agent.agent.GameDev.active(a, id)) gameIntro.value = true
             pending.value = emptyList()
             dao.upsertMessage(MessageEntity(Ids.id(), id, "user", t, Ids.now(), attachments = Attachments.toJson(atts)))
             dao.touch(id, Ids.now())

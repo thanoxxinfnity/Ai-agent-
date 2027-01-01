@@ -181,6 +181,27 @@ class Store(ctx: Context) {
      * CoreCode switched on (it works while the model in use is one of the strongest: agent.CoreCode). It was called Code Forge: a choice
      * saved under that name ("codeForge") still counts, and is moved to the new name the first time it changes.
      */
+    /** Game Dev ([com.aura.agent.agent.GameDev]): the AI works like a game studio; switched on in the model sheet */
+    private val _gameDev = MutableStateFlow(prefs.getBoolean("gameDev", false))
+    val gameDev = _gameDev.asStateFlow()
+    fun setGameDev(on: Boolean) { _gameDev.value = on; prefs.edit().putBoolean("gameDev", on).apply() }
+
+    /** what the user liked or disliked in games made for them: every later game is made with it in mind (newest last) */
+    private val _gameLessons = MutableStateFlow(prefs.getString("gameLessons", "").orEmpty().lines().filter { it.isNotBlank() })
+    val gameLessons = _gameLessons.asStateFlow()
+    @Synchronized fun addGameLesson(text: String) {
+        val t = text.replace(Regex("\\s+"), " ").trim().take(240)
+        if (t.length < 8) return
+        saveGameLessons(_gameLessons.value.filterNot { it.equals(t, true) } + t)
+    }
+    @Synchronized fun removeGameLesson(text: String) = saveGameLessons(_gameLessons.value - text)
+    private fun saveGameLessons(l: List<String>) { _gameLessons.value = l.takeLast(40); prefs.edit().putString("gameLessons", _gameLessons.value.joinToString("\n")).apply() }
+
+    /** how hard the AI thinks while it makes games: Core Killer until the user picks another level */
+    private val _gameEffort = MutableStateFlow(com.aura.agent.agent.ThinkMode.fromId(prefs.getString("gameEffort", "killer")))
+    val gameEffort = _gameEffort.asStateFlow()
+    fun setGameEffort(m: com.aura.agent.agent.ThinkMode) { _gameEffort.value = m; prefs.edit().putString("gameEffort", m.id).apply() }
+
     private val _coreCode = MutableStateFlow(if (prefs.contains("coreCode")) prefs.getBoolean("coreCode", false) else prefs.getBoolean("codeForge", false))
     val coreCode = _coreCode.asStateFlow()
     fun setCoreCode(on: Boolean) { _coreCode.value = on; prefs.edit().putBoolean("coreCode", on).remove("codeForge").apply() }

@@ -130,6 +130,8 @@ if Input.is_action_just_pressed("swing"): if not rope.grab(way): show_no_hold() 
 if Input.is_action_just_released("swing") and rope.on: rope.let_go(); hero.velocity += way * 4.0 + Vector3.UP * 5.0    # the leap at the end
 rope.step(way, delta); hero.move_and_slide()
 ```
+**At night** the haze must be dark too, or white towers stand before a black sky: `city.haze(env, Color(0.07, 0.09, 0.16)); city.night = 0.6; env.background_energy_multiplier = 1.0; env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; env.ambient_light_color = Color(0.45, 0.55, 0.85); env.ambient_light_energy = 0.55`, a cool DirectionalLight3D as the moon (energy 0.5, shadows), glow on, and warm OmniLight3D only near the hero (at most six). The player must still see the ground, the next house and the hero clearly.
+
 Houses are in the group `building`, so walls to climb or break can ask for it. `RealCity.crossing(p)` gives a free place to start. The hero needs a model with animations for running, jumping, hanging and landing.
 
 What players called bad in a city game, and what to do instead:

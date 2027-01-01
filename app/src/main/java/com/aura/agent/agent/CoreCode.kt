@@ -48,13 +48,16 @@ object CoreCode {
     }
 
     /** Core Killer picked in the effort row: it works with any model and is stricter than CoreCode, so it wins when both are on */
-    fun killer(store: Store): Boolean = store.thinkMode.value == ThinkMode.KILLER
+    fun killer(store: Store, game: Boolean = store.gameDev.value): Boolean = picked(store, game) == ThinkMode.KILLER
+
+    /** the level the user picked for what is being done: games have a level of their own */
+    private fun picked(store: Store, game: Boolean): ThinkMode = if (game) GameDev.level(store) else store.thinkMode.value
 
     /** the effort a run uses: Core Killer when it is picked, else CoreCode while it is on, else the level the user picked */
-    fun mode(app: App): ThinkMode = if (killer(app.store)) ThinkMode.KILLER else if (on(app)) ThinkMode.CORE else app.store.thinkMode.value
+    fun mode(app: App, game: Boolean = app.store.gameDev.value): ThinkMode = if (killer(app.store, game)) ThinkMode.KILLER else if (on(app)) ThinkMode.CORE else picked(app.store, game)
 
     /** the same for a run on the sandbox, where the team lead's model decides CoreCode */
-    fun mode(store: Store, team: AiTeam?): ThinkMode = if (killer(store)) ThinkMode.KILLER else if (on(store, team)) ThinkMode.CORE else store.thinkMode.value
+    fun mode(store: Store, team: AiTeam?, game: Boolean = store.gameDev.value): ThinkMode = if (killer(store, game)) ThinkMode.KILLER else if (on(store, team)) ThinkMode.CORE else picked(store, game)
 
     /** whether a run in this mode is guarded (backups, rollback, hard brakes, lessons, a review) */
     fun guarded(mode: ThinkMode): Boolean = mode == ThinkMode.CORE || mode == ThinkMode.KILLER

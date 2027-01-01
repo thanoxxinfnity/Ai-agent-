@@ -142,7 +142,7 @@ class AgentRunner(private val app: App) {
         val activeRepo = dao.chat(chatId)?.repo.orEmpty()
         val extraRepos = dao.chat(chatId)?.allRepos().orEmpty().filter { it != activeRepo }
         // CoreCode while it is on and the model can do it: no step limit but hard brakes, backups, rollback, lessons and a review before the end
-        val mode = CoreCode.mode(app)
+        val mode = CoreCode.mode(app, GameDev.active(app, chatId))
         state.core = CoreCode.guard(mode, CoreCode.lessonsFile(app, Handoff.keyFor(app, activeRepo, chatId)))
         val plan = app.extras.planOn(chatId)
         fun mk(emit: (String) -> Unit): ToolCtx {
@@ -536,9 +536,10 @@ class AgentRunner(private val app: App) {
         var lastEmit = 0L
         val tsb = StringBuilder(); val sig = StringBuilder()
         var tStart = 0L; var tEnd = 0L; var lastThinkEmit = 0L
+        val gameMode = CoreCode.mode(app, GameDev.active(app, chatId))
         val streamed = try {
             LlmRouter.stream(
-                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), CoreCode.mode(app), memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId), Teams.active(app)) + skillHint(chatId), llm, toolDefs(chatId),
+                store, systemPrompt(dao.chat(chatId)?.allRepos().orEmpty(), CoreCode.mode(app, GameDev.active(app, chatId)), memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(dao.chat(chatId)?.allRepos().orEmpty()) + sessionNotes(chatId), app.extras.planOn(chatId), Teams.active(app), GameDev.active(app, chatId)) + skillHint(chatId), llm, toolDefs(chatId),
                 LlmRouter.Hooks(
                     onSwitch = { msg -> dao.upsertMessage(MessageEntity(Ids.id(), chatId, "switch", msg, placeholder.createdAt - 1)) },
                     onWait = { sec -> status.value = "Rate limited, retrying in ${sec}s" },
@@ -556,7 +557,7 @@ class AgentRunner(private val app: App) {
                         runCatching { app.extras.addUsage(chatId, t.prompt, t.completion, p.prices[model], t.estimated, free = model in p.free) }
                     },
                 ),
-                effort = CoreCode.mode(app).effort, think = CoreCode.mode(app),
+                effort = gameMode.effort, think = gameMode,
                 lead = Teams.leadModel(app) ?: Company.ceoModel(app),
             ) { chunk ->
                 if (tStart > 0L && tEnd == 0L) { tEnd = System.currentTimeMillis(); liveThink.update { it + (id to ThinkLive(tsb.toString(), tStart)) } }
@@ -628,7 +629,7 @@ class AgentRunner(private val app: App) {
     suspend fun measure(chatId: String): ContextMeter.Fixed {
         val f = toldBySandbox[chatId]?.takeIf { app.window.enabled() } ?: run {
             val repos = dao.chat(chatId)?.allRepos().orEmpty()
-            val prompt = systemPrompt(repos, CoreCode.mode(app), memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(repos) + sessionNotes(chatId), app.extras.planOn(chatId), Teams.active(app)) + skillHint(chatId)
+            val prompt = systemPrompt(repos, CoreCode.mode(app, GameDev.active(app, chatId)), memoryBlock(chatId), app.extras.longAnswers.value, projectNotes(repos) + sessionNotes(chatId), app.extras.planOn(chatId), Teams.active(app), GameDev.active(app, chatId)) + skillHint(chatId)
             val tools = toolDefs(chatId)
             ContextMeter.Fixed(ContextMeter.count(prompt.length), ContextMeter.count(tools.sumOf { it.name.length + it.description.length + it.params.toString().length }), tools.size)
         }
@@ -751,9 +752,9 @@ class AgentRunner(private val app: App) {
         ?.let { com.aura.agent.data.SkillLibrary.fitNote(com.aura.agent.data.SkillLibrary.entries(app), it.content) }.orEmpty()
 
     /** Window mode: the same instructions Zauric always has, plus which tools exist when the sandbox itself runs the task. */
-    fun windowPrompt(github: Boolean = false, team: com.aura.agent.data.AiTeam? = null, tasks: String = "", tandem: String = ""): String = systemPrompt(team = team, mode = CoreCode.mode(store, team)) + (if (tasks.isNotBlank()) "\n\n" + tasks else "") + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
-        "Your tools here are exactly: bash, read_file, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check, watch, watch_stop, send_file, ask_user, use_skill, " + (if (app.extras.skillLibrary.value) "find_skills, " else "") + "task_create, task_update, task_list, browser_open, browser_handoff, ${Tools3d.SEARCH}, ${Tools3d.GET}, ${Tools3d.MAKE}" + (if (tandem.isNotBlank()) ", $tandem" else "") + (if (team != null) ", ${Teams.TOOL}" else "") + (if (Company.on(app)) ", ${Company.RUN}, ${Company.STATUS}" else "") +
-        (if (CoreCode.guarded(CoreCode.mode(store, team))) ", restore_file, lesson_save" else "") +
+    fun windowPrompt(github: Boolean = false, team: com.aura.agent.data.AiTeam? = null, tasks: String = "", tandem: String = "", game: Boolean = store.gameDev.value): String = systemPrompt(team = team, mode = CoreCode.mode(store, team, game), game = game) + (if (tasks.isNotBlank()) "\n\n" + tasks else "") + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
+        "Your tools here are exactly: bash, read_file, view_image, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check, watch, watch_stop, send_file, ask_user, use_skill, " + (if (app.extras.skillLibrary.value) "find_skills, " else "") + "task_create, task_update, task_list, browser_open, browser_handoff, ${Tools3d.SEARCH}, ${Tools3d.GET}, ${Tools3d.MAKE}" + (if (tandem.isNotBlank()) ", $tandem" else "") + (if (team != null) ", ${Teams.TOOL}" else "") + (if (Company.on(app)) ", ${Company.RUN}, ${Company.STATUS}" else "") +
+        (if (CoreCode.guarded(CoreCode.mode(store, team, game))) ", restore_file, lesson_save" else "") +
         (if (github) ", plus github_list_runs, github_wait_run, github_run_logs, github_latest_release, github_run_workflow and github_api" else "") + ". " +
         "For current facts, news, prices or versions call research (free live search across the web, news, Wikipedia and developer sites that also reads the best pages). " +
         "Anything that keeps running or takes long (a dev server, a watcher, a long build) goes to bash with background true; then job_output reads it and can wait for a line like 'ready', and job_stop ends it. " +
@@ -767,7 +768,7 @@ class AgentRunner(private val app: App) {
         "(git, curl, python, node) and never pretend to have called a tool you do not have. Never write a tool result yourself: results only come from real tool calls. Work in ~/aura-work unless told otherwise. " +
         "Secrets: never print or save a key; the sandbox has no access to the phone's key vault."
 
-    private fun systemPrompt(repos: List<String> = emptyList(), mode: ThinkMode = ThinkMode.DEFAULT, memory: String = "", long: Boolean = false, notes: String = "", plan: Boolean = false, team: com.aura.agent.data.AiTeam? = null): String {
+    private fun systemPrompt(repos: List<String> = emptyList(), mode: ThinkMode = ThinkMode.DEFAULT, memory: String = "", long: Boolean = false, notes: String = "", plan: Boolean = false, team: com.aura.agent.data.AiTeam? = null, game: Boolean = store.gameDev.value): String {
         val skills = store.enabledSkills()
         val repo = repos.firstOrNull().orEmpty()
         val others = repos.drop(1)
@@ -775,15 +776,16 @@ class AgentRunner(private val app: App) {
         val company = if (Company.on(app)) app.extras.company.value else null
         val answering = Teams.leadOf(team, store) ?: company?.let { Company.ceoOf(it, store) } ?: store.current()
         val base = SYSTEM + identityLine(answering?.second.orEmpty(), answering?.first?.name.orEmpty()) + "\n\nThe user's selected app language is ${com.aura.agent.ui.AppLocale.aiName(app.extras.language.value)}; reply in that language unless the user writes in another one (Hinglish stays Hinglish)." + (if (long) "\n\n" + LONG_ANSWERS else "") + (com.aura.agent.data.ReplyStyles.of(app.extras.replyStyle.value)?.let { "\n\n" + it.prompt } ?: "") + (if (mode.prompt.isNotBlank()) "\n\n" + mode.prompt else "") + (if (memory.isNotBlank()) "\n\n" + memory else "") + (if (notes.isNotBlank()) "\n\n" + notes else "") + (if (plan) "\n\n" + PLAN_MODE else "") + ToolsVault.promptBlock(app.extras.vault.value).let { if (it.isBlank()) "" else "\n\n" + it } + (if (app.extras.hasSandbox()) SandboxKeys.promptNote(SandboxKeys.of(app)).let { if (it.isBlank()) "" else "\n\nOn the sandbox (the cloud_* tools): " + it } else "") + (if (repo.isNotBlank()) "\n\nActive repository for this chat: $repo. Repo tools use it by default and the codespace opens it automatically. Other repositories can be cloned with cloud_clone." + (if (others.isNotEmpty()) "\nAlso attached to this chat: ${others.joinToString(", ")}. The user connected them on purpose: pass repo to a tool to work in one of them (for example repo=\"${others.first()}\"), and use cloud_clone to bring one into the codespace." else "") else "\n\nNo repository is attached to this chat. If the user wants code written, ask in their language where it should go: a GitHub repository (an existing one or a new one with github_create_repo) or their phone (the phone workspace). Do not push anything to GitHub unless they choose it.")
+        val studio = if (game) "\n\n" + GameDev.prompt(store) else ""
         val withTeam = when {
             team != null -> base + "\n\n" + Teams.leadPrompt(team, store)
             company != null -> base + "\n\n" + Company.leadPrompt(company, store)
             else -> base
         }
         val library = if (app.extras.skillLibrary.value) com.aura.agent.data.SkillLibrary.PROMPT else ""
-        if (skills.isEmpty()) return withTeam + library
+        if (skills.isEmpty()) return withTeam + studio + library
         return withTeam + "\n\nAvailable skills (call use_skill with the name to load the full instructions when the task matches):\n" +
-            skills.joinToString("\n") { "- ${it.name}: ${it.description}" } + (if (skills.any { it.name == "game-dev" }) com.aura.agent.data.StudioSkills.GAME_RULE else "") + library
+            skills.joinToString("\n") { "- ${it.name}: ${it.description}" } + (if (skills.any { it.name == "game-dev" }) com.aura.agent.data.StudioSkills.GAME_RULE else "") + studio + library
     }
 
     private fun toLlm(history: List<MessageEntity>): List<LlmMsg> {

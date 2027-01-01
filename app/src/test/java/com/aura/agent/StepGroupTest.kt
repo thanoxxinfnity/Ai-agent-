@@ -31,9 +31,16 @@ class StepGroupTest {
         assertEquals("Ran 5 commands", com.aura.agent.agent.StepSummary.title(steps.map { it.toolName.orEmpty() to it.toolArgs }))
         // an empty turn that is streaming or thinking right now is shown, and so splits the run
         assertEquals(listOf("u1", "steps-a", "x2", "steps-b", "t"), ChatRow.build(msgs, setOf("x2")).map { it.key })
-        // a turn with its reasoning shows the reasoning card
+        // reasoning between steps belongs to the run: one line in the chat, and the reasoning is read in its sheet
         val thought = msgs.map { if (it.id == "x3") it.copy(thinking = "checking the folder") else it }
-        assertEquals(listOf("u1", "steps-a", "x3", "steps-c", "t"), ChatRow.build(thought, emptySet()).map { it.key })
+        assertEquals(listOf("u1", "steps-a", "t"), ChatRow.build(thought, emptySet()).map { it.key })
+        assertEquals(listOf("a", "b", "x3", "c", "d", "e"), (ChatRow.build(thought, emptySet())[1] as ChatRow.Steps).steps.map { it.id })
+        // while it is being written it is on screen, and a turn that only reasoned, with no step, keeps its card
+        assertEquals(listOf("u1", "steps-a", "x3", "steps-c", "t"), ChatRow.build(thought, setOf("x3")).map { it.key })
+        assertEquals(listOf("u1", "x3"), ChatRow.build(listOf(user("u1"), thought.first { it.id == "x3" }), emptySet()).map { it.key })
+        // every step with its reasoning: still one line, with the same key before and after the first step came
+        val each = (1..4).flatMap { listOf(call("y$it").copy(thinking = "step $it"), bash("z$it")) }
+        assertEquals(listOf("steps-z1"), ChatRow.build(each, emptySet()).map { it.key })
     }
 
     @Test fun runningStepStaysOutsideTheGroup() {

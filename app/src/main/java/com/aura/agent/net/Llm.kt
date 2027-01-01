@@ -547,6 +547,7 @@ object Llm {
             put("url", url); put("model", if (WireBodies.detect(p) == WireBodies.GEMINI) model.removePrefix("models/") else model)
             putJsonArray("fallbacks") { fallbackModels(p, model).forEach { add(it) } }
             putJsonObject("headers") { for ((n, v) in h) put(n, v) }
+            if (supportsEffort(p)) put("thinks", true)   // it has a setting for how deeply it thinks; the task says the level
         }
     }
 

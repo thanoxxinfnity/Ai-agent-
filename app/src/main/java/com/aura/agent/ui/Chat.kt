@@ -217,6 +217,12 @@ fun ChatHost(vm: MainVM) {
     val chat = chats.firstOrNull { it.id == currentId }
     val auto by vm.store.autoMode.collectAsState()
     val thinkMode by vm.store.thinkMode.collectAsState()
+    val gameOn by vm.store.gameDev.collectAsState()
+    val gameEffort by vm.store.gameEffort.collectAsState()
+    val gameLessons by vm.store.gameLessons.collectAsState()
+    var lessonsDialog by remember { mutableStateOf(false) }
+    // on for everything, or only here because a game was asked for in this chat
+    val gameActive = gameOn || remember(messages) { com.aura.agent.agent.GameDev.asked(messages) }
     val planOn by vm.planOn.collectAsState()
     val activeTeam by vm.extras.activeTeam.collectAsState()
     val myTeams by vm.extras.teams.collectAsState()
@@ -238,7 +244,7 @@ fun ChatHost(vm: MainVM) {
         com.aura.agent.agent.CoreCode.available(vm.store, com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store))
     }
     // Core Killer, when picked, wins over CoreCode (it is the stricter one and works with any model)
-    val runMode = if (thinkMode == com.aura.agent.agent.ThinkMode.KILLER) thinkMode else if (coreOn && coreReady) com.aura.agent.agent.ThinkMode.CORE else thinkMode
+    val runMode = if ((if (gameActive) gameEffort else thinkMode) == com.aura.agent.agent.ThinkMode.KILLER) com.aura.agent.agent.ThinkMode.KILLER else if (coreOn && coreReady) com.aura.agent.agent.ThinkMode.CORE else if (gameActive) gameEffort else thinkMode
 
     BackHandler0(drawer.isOpen) { scope.launch { drawer.close() } }
 
@@ -469,7 +475,7 @@ fun ChatHost(vm: MainVM) {
                 onPickImages = { pickImages.launch("image/*") }, onPickFiles = { pickFiles.launch("*/*") },
                 mode = runMode, plan = planOn, onPlan = { vm.setPlan(it) },
                 team = teamLabel, onTeam = { teamSheet = true },
-                onModel = { picker = true },
+                onModel = { picker = true }, gameDev = gameActive,
                 // sending while the mic listens ends listening and takes the words still being heard along; nothing is ever sent without this tap
                 onSend = { val rest = vm.dictation.endForSend(); vm.send(if (rest.isBlank()) input else (input.trimEnd() + " " + rest).trim()); input = "" }, onStop = { if (remoteBusy && !running) vm.cloudStopWaiting() else vm.stop() },
                 micState = dState, partial = dPartial, level = dLevel,
@@ -482,6 +488,10 @@ fun ChatHost(vm: MainVM) {
             )
         }
     }
+
+    val intro by vm.gameIntro.collectAsState()
+    if (intro && !picker) GameDevIntro { vm.gameIntro.value = false }
+    if (lessonsDialog) GameLessonsDialog(gameLessons, { vm.store.removeGameLesson(it) }) { lessonsDialog = false }
 
     if (repoPicker) RepoPicker(vm, attach = addRepoMode, createFirst = newRepoFirst, attached = vm.repoList(chat)) { repoPicker = false; addRepoMode = false; newRepoFirst = false }
     if (foldersSheet) FoldersSheet(vm) { foldersSheet = false }
@@ -501,8 +511,8 @@ fun ChatHost(vm: MainVM) {
         providers = providers, activeProvider = activeProvider, activeModel = activeModel, auto = auto,
         onAuto = { vm.store.setAuto(true); picker = false },
         priceFilter = priceFilter, onPriceFilter = { vm.extras.setPriceFilter(it) },
-        mode = thinkMode, onMode = { vm.store.setThinkMode(it) }, plan = planOn, onPlan = { vm.setPlan(it) },
-        core = coreOn, coreReady = coreReady, onCore = { vm.store.setCoreCode(it) },
+        mode = if (gameActive) gameEffort else thinkMode, onMode = { if (gameActive) vm.store.setGameEffort(it) else vm.store.setThinkMode(it) }, gameChat = gameActive, plan = planOn, onPlan = { vm.setPlan(it) },
+        core = coreOn, coreReady = coreReady, onCore = { vm.store.setCoreCode(it) }, game = gameOn, onGame = { vm.store.setGameDev(it); if (it) vm.gameIntro.value = true }, lessons = gameLessons.size, onLessons = { lessonsDialog = true },
         team = teamLabel, teamSize = remember(activeTeam, myTeams, providers, company) {
             if (activeTeam == com.aura.agent.agent.Company.ID) company.seats.size else com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store)?.members?.size ?: 0
         },
@@ -1031,7 +1041,8 @@ private fun ToolStep(m: MessageEntity, live: State<Map<String, String>>, onShare
 /** Chat rows: a single message, or a folded run of finished tool steps. */
 internal sealed class ChatRow(val key: String) {
     class One(val m: MessageEntity) : ChatRow(m.id)
-    class Steps(val steps: List<MessageEntity>) : ChatRow("steps-" + steps.first().id)
+    /** [steps] holds the tool steps and the reasoning written between them; the key is the first tool's, so the row stays the same row */
+    class Steps(val steps: List<MessageEntity>) : ChatRow("steps-" + steps.first { it.role == "tool" }.id)
     companion object {
         const val MIN_GROUP = 1
         fun build(all: List<MessageEntity>, live: Set<String>): List<ChatRow> {
@@ -1042,14 +1053,14 @@ internal sealed class ChatRow(val key: String) {
             var i = 0
             while (i < messages.size) {
                 val m = messages[i]
-                if (!isStep(m)) { out += One(m); i++; continue }
+                if (!isStep(m) && !isThought(m, live)) { out += One(m); i++; continue }
                 var j = i
-                while (j < messages.size && isStep(messages[j])) j++
+                while (j < messages.size && (isStep(messages[j]) || isThought(messages[j], live))) j++
                 var run = messages.subList(i, j)
                 // the step that is running right now stays on its own so its output is visible
                 val tail = if (run.last().id in live) run.last() else null
                 if (tail != null) run = run.dropLast(1)
-                if (run.size >= MIN_GROUP) out += Steps(run) else run.forEach { out += One(it) }
+                if (run.count { it.role == "tool" } >= MIN_GROUP) out += Steps(run) else run.forEach { out += One(it) }
                 if (tail != null) out += One(tail)
                 i = j
             }
@@ -1057,6 +1068,9 @@ internal sealed class ChatRow(val key: String) {
         }
         private fun isStep(m: MessageEntity) = m.role == "tool" && m.toolName != "suggest_actions" && (m.toolName != com.aura.agent.agent.Ask.TOOL || m.isError || m.content.startsWith("ERROR")) && Attachments.parse(m.attachments).isEmpty() &&
             (m.toolName != com.aura.agent.agent.Tandem.HAND || m.isError || m.content.startsWith("ERROR"))
+        /** a finished turn that only reasoned before its next step: it is read in the run's sheet, not as a line of its own after every step */
+        private fun isThought(m: MessageEntity, live: Set<String>) = m.id !in live && m.role == "assistant" && !m.isError && m.content.isBlank() &&
+            !m.thinking.isNullOrBlank() && Attachments.parse(m.attachments).isEmpty()
         private fun hidden(m: MessageEntity, live: Set<String>) = m.id !in live && (m.role == "note" ||
             (m.role == "assistant" && !m.isError && m.content.isBlank() && m.thinking.isNullOrBlank() && Attachments.parse(m.attachments).isEmpty()))
     }
@@ -1067,7 +1081,8 @@ internal sealed class ChatRow(val key: String) {
  * (or what a single step did) and an arrow. Tap it for that run's steps, each with its output and the files it changed.
  */
 @Composable
-private fun ToolGroup(steps: List<MessageEntity>, onOpen: () -> Unit) {
+private fun ToolGroup(all: List<MessageEntity>, onOpen: () -> Unit) {
+    val steps = all.filter { it.role == "tool" }
     val failed = steps.count { it.isError }
     val title = remember(steps.map { it.id }) { com.aura.agent.agent.StepSummary.title(steps.map { it.toolName.orEmpty() to it.toolArgs }) }
     val (added, removed) = remember(steps.map { it.id }) {
@@ -1450,7 +1465,7 @@ internal fun dropDictated(text: String, gone: String): String {
 private fun Composer(
     value: String, onValue: (String) -> Unit, running: Boolean, modelLabel: String,
     attachments: List<Attachment>, onRemoveAttachment: (Attachment) -> Unit, onPickImages: () -> Unit, onPickFiles: () -> Unit,
-    mode: com.aura.agent.agent.ThinkMode, plan: Boolean = false, onPlan: (Boolean) -> Unit = {},
+    mode: com.aura.agent.agent.ThinkMode, gameDev: Boolean = false, plan: Boolean = false, onPlan: (Boolean) -> Unit = {},
     team: String? = null, onTeam: () -> Unit = {},
     onModel: () -> Unit, onSend: () -> Unit, onStop: () -> Unit,
     micState: com.aura.agent.agent.DictationState = com.aura.agent.agent.DictationState.Idle, partial: String = "", onMic: () -> Unit = {},
@@ -1517,6 +1532,11 @@ private fun Composer(
                     Text(label, color = A.dim, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false).testTag("model-label"))
                     Spacer(Modifier.width(2.dp))
                     AIcon(R.drawable.ic_chevron_down, tint = A.dim, size = 14.dp)
+                }
+                // Game Dev too: a small gamepad; tapping it opens the model sheet
+                if (gameDev) {
+                    Spacer(Modifier.width(6.dp))
+                    GameDevChip(running, onModel)
                 }
                 // plan mode stays in sight while it is on; tapping it turns it off
                 if (plan) {
@@ -1952,7 +1972,7 @@ internal fun auraSpent(onAura: Boolean): Boolean {
 private fun ModelPicker(
     providers: List<com.aura.agent.data.Provider>, activeProvider: String, activeModel: String, auto: Boolean, onAuto: () -> Unit, priceFilter: String, onPriceFilter: (String) -> Unit,
     mode: com.aura.agent.agent.ThinkMode, onMode: (com.aura.agent.agent.ThinkMode) -> Unit, plan: Boolean, onPlan: (Boolean) -> Unit,
-    core: Boolean = false, coreReady: Boolean = false, onCore: (Boolean) -> Unit = {},
+    core: Boolean = false, coreReady: Boolean = false, onCore: (Boolean) -> Unit = {}, game: Boolean = false, onGame: (Boolean) -> Unit = {}, gameChat: Boolean = false, lessons: Int = 0, onLessons: () -> Unit = {},
     team: String? = null, teamSize: Int = 0, teamLead: String? = null, onTeam: () -> Unit = {},
     onPick: (String, String) -> Unit, onDismiss: () -> Unit, onSetup: () -> Unit,
 ) {
@@ -1967,7 +1987,7 @@ private fun ModelPicker(
             if (providers.isEmpty()) {
                 BuiltInRow("Auto", "Switches to another provider when one is busy or rate limited. Only active while selected.", R.drawable.ic_bolt, auto, "auto-row", onAuto)
                 BuiltInRow(com.aura.agent.net.AuraOne.MODEL, AURA_ONE_SUB, R.drawable.ic_sparkle, !auto, "aura-one") { onPick(com.aura.agent.net.AuraOne.ID, com.aura.agent.net.AuraOne.MODEL) }
-                EffortSection(mode, onMode, plan, onPlan, core, coreReady, onCore)
+                EffortSection(mode, onMode, plan, onPlan, core, coreReady, onCore, game, onGame, gameChat, lessons, onLessons)
                 Spacer(Modifier.height(16.dp))
                 PillButton("Use my own API key", onSetup, primary = false)
                 return@Column
@@ -1990,7 +2010,7 @@ private fun ModelPicker(
                 item(key = "aura-one") {
                     BuiltInRow(com.aura.agent.net.AuraOne.MODEL, AURA_ONE_SUB, R.drawable.ic_sparkle, !auto && providers.none { it.id == activeProvider }, "aura-one") { onPick(com.aura.agent.net.AuraOne.ID, com.aura.agent.net.AuraOne.MODEL) }
                 }
-                item(key = "effort") { EffortSection(mode, onMode, plan, onPlan, core, coreReady, onCore) }
+                item(key = "effort") { EffortSection(mode, onMode, plan, onPlan, core, coreReady, onCore, game, onGame, gameChat, lessons, onLessons) }
                 item(key = "team") { TeamRow(team, teamSize, teamLead, onTeam) }
                 item(key = "price-filter") { PriceFilterRow(priceFilter, onPriceFilter, Modifier.padding(top = 6.dp)) }
                 providers.forEach { p ->
@@ -2032,13 +2052,13 @@ private fun ModelPicker(
 @Composable
 private fun EffortSection(
     mode: com.aura.agent.agent.ThinkMode, onMode: (com.aura.agent.agent.ThinkMode) -> Unit, plan: Boolean, onPlan: (Boolean) -> Unit,
-    core: Boolean = false, coreReady: Boolean = false, onCore: (Boolean) -> Unit = {},
+    core: Boolean = false, coreReady: Boolean = false, onCore: (Boolean) -> Unit = {}, game: Boolean = false, onGame: (Boolean) -> Unit = {}, gameChat: Boolean = false, lessons: Int = 0, onLessons: () -> Unit = {},
 ) {
     Column(Modifier.fillMaxWidth().padding(top = 14.dp).testTag("effort")) {
         Row(Modifier.padding(start = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             AIcon(R.drawable.ic_brain, tint = A.dim, size = 15.dp)
             Spacer(Modifier.width(6.dp))
-            Text("EFFORT", color = A.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+            Text(if (gameChat) "EFFORT FOR GAMES" else "EFFORT", color = A.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
         }
         Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.bubble).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             com.aura.agent.agent.ThinkMode.PICKER.forEach { m ->
@@ -2079,6 +2099,25 @@ private fun EffortSection(
             }
             Spacer(Modifier.width(8.dp))
             if (coreReady) AuraSwitch(core, "corecode-toggle") { onCore(it) }
+        }
+        Row(
+            Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp))
+                .background(if (gameChat) A.bubble else androidx.compose.ui.graphics.Color.Transparent)
+                .border(1.dp, if (gameChat) A.accent else A.border, RoundedCornerShape(14.dp))
+                .clickable { onGame(!game) }.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp).testTag("gamedev"),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            AIcon(R.drawable.ic_gamepad, tint = A.accent, size = 18.dp)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text(com.aura.agent.agent.GameDev.NAME, color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                Text(com.aura.agent.agent.GameDev.BLURB, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+                if (gameChat && !game) Text("On in this chat, because you asked for a game.", color = A.accent, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.testTag("gamedev-auto"))
+                if (lessons > 0) Text(if (lessons == 1) "Learned 1 thing from you · View" else "Learned $lessons things from you · View", color = A.accent, fontSize = 12.sp, lineHeight = 17.sp,
+                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onLessons).padding(vertical = 4.dp).testTag("gamedev-lessons"))
+            }
+            Spacer(Modifier.width(8.dp))
+            AuraSwitch(game, "gamedev-toggle") { onGame(it) }
         }
         Row(
             Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp)).border(1.dp, A.border, RoundedCornerShape(14.dp))

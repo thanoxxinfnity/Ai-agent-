@@ -152,8 +152,10 @@ private fun TimelineRow(m: MessageEntity, liveText: String?, first: Boolean, las
                 }
                 diffs.firstOrNull()?.let { d -> DiffPreview(d, Modifier.padding(top = 10.dp)) }
             } else {
+                val thought = m.content.isBlank()
+                if (thought) Text("Thought process", color = A.dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 2.dp).testTag("summary-thought"))
                 Text(
-                    m.content.replace(Regex("[*_`#>]+"), "").trim(), color = A.text, fontFamily = HeadFont, fontSize = 17.sp, lineHeight = 25.sp,
+                    (if (thought) m.thinking.orEmpty() else m.content).replace(Regex("[*_`#>]+"), "").trim(), color = if (thought) A.dim else A.text, fontFamily = HeadFont, fontSize = 17.sp, lineHeight = 25.sp,
                     maxLines = 2, overflow = TextOverflow.Ellipsis,
                 )
             }
@@ -197,14 +199,14 @@ private fun DiffLine(l: StepView.Line, wrap: Boolean) {
 private fun StepDetail(m: MessageEntity, liveText: String?, onBack: () -> Unit) {
     val tool = m.role == "tool"
     val running = liveText != null
-    val title = remember(m.id, running) { if (tool) StepView.title(m.toolName.orEmpty(), m.toolArgs, running) else "Message" }
+    val title = remember(m.id, running) { if (tool) StepView.title(m.toolName.orEmpty(), m.toolArgs, running) else if (m.content.isBlank()) "Thought process" else "Message" }
     val status = when { !tool -> null; running -> "Running"; m.isError -> "Failed"; else -> "Completed" }
     SheetHeader(title, status, R.drawable.ic_back, onBack, "summary-back")
     Box(Modifier.fillMaxWidth().height(1.dp).background(A.border))
     val diffs = remember(m.id) { if (tool) StepView.diffs(m.toolName.orEmpty(), m.toolArgs) else emptyList() }
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).testTag("summary-detail")) {
         when {
-            !tool -> SelectionContainer { Markdown(m.content, Modifier.padding(20.dp)) }
+            !tool -> SelectionContainer { Markdown(m.content.ifBlank { m.thinking.orEmpty() }, Modifier.padding(20.dp)) }
             diffs.isNotEmpty() -> diffs.forEach { d ->
                 Row(Modifier.fillMaxWidth().background(A.surface).padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(d.path, color = A.dim, fontFamily = FontFamily.Monospace, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))

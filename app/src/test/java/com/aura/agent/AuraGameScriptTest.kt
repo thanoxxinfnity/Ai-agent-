@@ -127,6 +127,10 @@ class AuraGameScriptTest {
         game("test", "ride").let { assertTrue(it, it.trim().endsWith("AURA_GAME_OK the test player found no bug")) }
         plays("TEST ok played three levels, 2 times to an end\\nSCRIPT ERROR: Invalid call. Nonexistent function jump_high\\n   at: _bite (res://game/rules.gd:144)\\n")
         game("test", "ride").let { assertTrue(it, "jump_high" in it && "rules.gd:144" in it && "AURA_GAME_FAILED the test player found bugs" in it) }
+        plays("TEST ok played three levels, 0 times to an end\\n")
+        game("test", "ride").let { assertTrue(it, "the game never ends" in it && "AURA_GAME_FAILED" in it) }
+        plays("TEST bad the hero is only a plain pill, a stand-in\\nTEST ok played three levels, 2 times to an end\\n")
+        game("test", "ride").let { assertTrue(it, "plain pill" in it && "AURA_GAME_FAILED" in it) }
         plays("TEST ok a tap on Play starts the game\\n")
         game("test", "ride").let { assertTrue(it, "did not get through three levels" in it && "AURA_GAME_FAILED" in it) }
     }

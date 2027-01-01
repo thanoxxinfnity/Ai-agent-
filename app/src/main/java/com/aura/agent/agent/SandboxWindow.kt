@@ -185,12 +185,16 @@ class SandboxWindow(private val app: App) {
             put("spec", spec)
             // CoreCode: on the sandbox no step limit but hard brakes, backups and rollback, LESSONS.md, and a review before the end
             // Core Killer: the same guard with the 2-strike rollback
-            val mode = CoreCode.mode(app.store, team)
+            val game = GameDev.active(app, chatId)
+            val mode = CoreCode.mode(app.store, team, game)
             if (CoreCode.guarded(mode)) put("corecode", true)
             if (mode == ThinkMode.KILLER) put("killer", true)
+            mode.effort?.let { put("effort", it) }
+            // Game Dev: a game is not handed over before it was played and looked at
+            if (game) put("gamedev", true)
             val tasks = app.tasks.of(chatId)
             val tandem = Tandem.toolFor(app, chatId)
-            put("system", app.runner.windowPrompt(github = ghToken.isNotBlank(), team = team, tandem = tandem,
+            put("system", app.runner.windowPrompt(github = ghToken.isNotBlank(), team = team, tandem = tandem, game = game,
                 tasks = listOf(Tandem.prompt(app, chatId), Canvas.prompt(app, chatId), com.aura.agent.data.TaskList.promptBlock(tasks)).filter { it.isNotBlank() }.joinToString("\n\n")) + app.runner.skillHint(chatId))
             if (tandem.isNotBlank()) put("tandem", tandem)
             // the chat's task list: the sandbox keeps its own copy while it works and sends back each task it changes
@@ -345,6 +349,7 @@ class SandboxWindow(private val app: App) {
                         ?.let { dao.upsertMessage(it.copy(toolName = null)) }
                 }
                 "switch" -> dao.upsertMessage(MessageEntity("w-$id-$i", chatId, "switch", s("d"), ++t))
+                "game_lesson" -> app.store.addGameLesson(s("d"))
                 "summary" -> app.extras.addWorkLog(chatId, s("d"))
                 "company" -> (ev["d"] as? JsonObject)?.let { Company.update(chatId, it) }
                 "browser" -> {

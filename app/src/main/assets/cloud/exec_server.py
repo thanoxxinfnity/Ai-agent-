@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "54"
+VERSION = "55"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1134,7 +1134,7 @@ def child_env(data):
 AGENTS = {}
 AGENTS_LOCK = threading.Lock()
 AGENT_TTL_SEC = 6 * 3600
-AGENT_MAX_STEPS = 200   # a long job is not cut off half way; a call that repeats itself is stopped much earlier (SAME_CALL_END)
+AGENT_MAX_STEPS = 1000   # a long job is not cut off half way; a call that repeats itself is stopped much earlier (SAME_CALL_END)
 SAME_CALL_NOTE, SAME_CALL_END = 4, 10
 MAX_WAKES = 60
 # CoreCode (the app's strongest coding mode; called "forge" by phones from before): no step limit, the work decides how long it
@@ -1160,6 +1160,9 @@ AGENT_TOOLS = [
         {"command": {"type": "string"}, "timeout_seconds": {"type": "integer"}, "background": {"type": "boolean"},
          "check": {"type": "boolean", "description": "true when this command is the project's build, compile, lint or test run"}}, ["command"]),
     _fn("read_file", "Read a text file from this machine.", {"path": {"type": "string"}}, ["path"]),
+    _fn("view_image", "Look at a picture on this machine with your own eyes: a screenshot, a render, the six-picture sheet of a game, a texture. The picture "
+        "comes with the next message. Use it every time you judge how something looks; never say how a picture looks without it.",
+        {"path": {"type": "string"}, "question": {"type": "string", "description": "what you want to know about it"}}, ["path"]),
     _fn("write_file", "Write (replace) a text file on this machine; folders are created as needed.",
         {"path": {"type": "string"}, "content": {"type": "string"}}, ["path", "content"]),
     _fn("edit_file", "Change a text file by replacing one exact piece of text with another (old_text must occur exactly once unless replace_all is true).",
@@ -1256,6 +1259,10 @@ def _kill(p):
             pass
 
 
+# a model whose thoughts are streamed says something within seconds; when nothing at all comes for this long, it will not answer
+SILENT_FOR = float(os.environ.get("AURA_SILENT_FOR") or 90)
+
+
 def _stream_post(url, headers, payload, timeout, task=None, on_data=None):
     """POST and read a streamed answer line by line as it arrives. Each "data:" line goes to on_data at once (the live status the
     phone shows), and Stop ends the request at once instead of after the model has finished. Returns the whole body."""
@@ -1278,6 +1285,7 @@ def _stream_post(url, headers, payload, timeout, task=None, on_data=None):
         fd1, cfg = tempfile.mkstemp(prefix="aura-cfg-")
         fd2, bodyf = tempfile.mkstemp(prefix="aura-body-")
         p = None
+        silent = []
         try:
             with os.fdopen(fd1, "w") as f:
                 f.write("url = %s\n" % _curlq(url))
@@ -1289,8 +1297,17 @@ def _stream_post(url, headers, payload, timeout, task=None, on_data=None):
                                   "-w", "\n__AURA_HTTP__%{http_code}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE, start_new_session=True)
             if task is not None:
                 task["proc"] = p
+            quiet = None
+            if "extra_body" in payload:
+                quiet = threading.Timer(SILENT_FOR, lambda: (silent.append(1), _kill(p)))
+                quiet.daemon = True
+                quiet.start()
             for raw in iter(p.stdout.readline, b""):
+                if quiet is not None:
+                    quiet.cancel()
                 feed(raw)
+            if quiet is not None:
+                quiet.cancel()
             p.wait(timeout=30)
             err = p.stderr.read().decode("utf-8", "replace")
         except Cancelled:
@@ -1307,6 +1324,8 @@ def _stream_post(url, headers, payload, timeout, task=None, on_data=None):
         if task is not None and task.get("cancel"):
             raise Cancelled()
         out = "\n".join(lines)
+        if silent and not out.strip():
+            raise ProviderHTTPError(504, "the model gave no sign of life for %d seconds" % SILENT_FOR)   # the next backup model takes over
         at = out.rfind("__AURA_HTTP__")
         if at < 0:
             raise IOError("curl could not reach the provider: " + (err or out)[:300].strip())
@@ -1439,8 +1458,10 @@ class _Live:
             r = delta.get("reasoning_content") or delta.get("reasoning")
             if isinstance(r, str):
                 self.reason.append(r)
-            if isinstance(delta.get("content"), str):
-                self.content.append(delta["content"])
+            if _is_thought(delta):
+                self.reason.append(_THOUGHT_TAG.sub("", delta["content"]))
+            elif isinstance(delta.get("content"), str):
+                self.content.append(re.sub(r"^\s*</thought>\s*", "", delta["content"]) if self.reason and not self.content else delta["content"])
             for tc in delta.get("tool_calls") or []:
                 name = (tc.get("function") or {}).get("name")
                 if name:
@@ -1469,7 +1490,7 @@ class _Live:
             self.task["live"] = live
 
 
-_TOOL_WORDS = {"bash": "a command", "write_file": "a file", "edit_file": "an edit", "read_file": "to read a file", "list_dir": "to look at a folder",
+_TOOL_WORDS = {"bash": "a command", "write_file": "a file", "edit_file": "an edit", "read_file": "to read a file", "view_image": "to look at a picture", "list_dir": "to look at a folder",
                "search_files": "a search in the files", "web_search": "a web search", "research": "web research", "fetch_url": "to read a page"}
 
 
@@ -1481,8 +1502,8 @@ def _activity(name, a):
         return x if len(x) <= n else x[:n - 3] + "..."
     if name == "bash":
         return "Running " + short(a.get("command"))
-    if name in ("write_file", "edit_file", "read_file"):
-        verb = {"write_file": "Writing", "edit_file": "Editing", "read_file": "Reading"}[name]
+    if name in ("write_file", "edit_file", "read_file", "view_image"):
+        verb = {"view_image": "Looking at", "write_file": "Writing", "edit_file": "Editing", "read_file": "Reading"}[name]
         return verb + " " + (os.path.basename(str(a.get("path") or "")) or "a file")
     if name == "list_dir":
         return "Looking in " + short(a.get("path") or "the work folder", 40)
@@ -1561,6 +1582,8 @@ def _explain(code, body):
                 "provider; install curl on the sandbox (apt-get install -y curl), or switch window mode off so the phone calls it." % (code, body.strip()[:120]))
     if code == 401:
         return "the provider rejected the API key (HTTP 401). Check the key in the app's provider settings."
+    if _used_up(code, body):
+        return _used_up(code, body)
     if _no_money(code, body):
         return "the balance or quota of this provider is used up (HTTP %d: %s). Add credit there, or pick another model." % (code, body.strip()[:160])
     if "missing or invalid authorization header" in b:
@@ -1581,6 +1604,24 @@ def _no_money(code, body):
     return code == 402 or (code in (400, 403, 429) and any(w in b for w in (
         "insufficient balance", "insufficient_balance", "insufficient_quota", "insufficient_user_quota", "insufficient credit", "insufficient funds",
         "exceeded your current quota", "please recharge", "out of credit", "credit balance is too low")))
+
+
+def _retry_after(body):
+    """the seconds a provider asks to wait, or None"""
+    m = re.search(r'"retryDelay"\s*:\s*"([0-9.]+)s"', body or "") or re.search(r"(?:retry|try again) in ([0-9.]+)\s*s\b", body or "", re.I)
+    return float(m.group(1)) if m else None
+
+
+def _used_up(code, body):
+    """what to tell the user when a key's limit for the day is reached (or the plan does not include the model), else None: waiting does not help"""
+    b = (body or "").lower()
+    if code != 429 or not ("perday" in b or "per day" in b or (_retry_after(body) or 0) > 1800):
+        return None
+    if re.search(r"limit: 0\b", b):
+        return "this API key's plan does not include this model. Pick another model, or add billing at the provider."
+    n, wait = re.search(r'"quotavalue"\s*:\s*"(\d+)"', b) or re.search(r"limit: (\d+)", b), _retry_after(body)
+    return ("this API key has used up today's requests for this model%s.%s Pick another model and send \"continue\": the work is kept and goes on from here." % (
+        " (%s a day)" % n.group(1) if n else "", " It works again in about %d hours." % max(1, round(wait / 3600.0)) if wait and wait > 1800 else ""))
 
 
 def _busy_error(code, body):
@@ -1824,6 +1865,15 @@ def _use_text_calls(out, tools):
     return out
 
 
+_THOUGHT_TAG = re.compile(r"</?thought>")
+
+
+def _is_thought(delta):
+    """Google marks the pieces of a streamed answer that are the model's thoughts"""
+    g = (delta.get("extra_content") or {}).get("google") if isinstance(delta.get("extra_content"), dict) else None
+    return isinstance(g, dict) and g.get("thought") is True and isinstance(delta.get("content"), str)
+
+
 def _sse_to_message(text):
     """A streamed answer (server-sent events) put back together as one chat completion; a plain JSON answer as it is."""
     t = text.strip()
@@ -1849,7 +1899,11 @@ def _sse_to_message(text):
         for ch in o.get("choices") or []:
             delta = ch.get("delta") or ch.get("message") or {}
             if delta.get("content"):
-                content.append(delta["content"])
+                if _is_thought(delta):
+                    reasoning.append(_THOUGHT_TAG.sub("", delta["content"]))
+                else:
+                    # the closing tag of the thoughts comes with the first piece of the answer
+                    content.append(re.sub(r"^\s*</thought>\s*", "", delta["content"]) if reasoning and not content else delta["content"])
             if delta.get("reasoning_content") or delta.get("reasoning"):
                 r = delta.get("reasoning_content") or delta.get("reasoning")
                 if isinstance(r, str):
@@ -4012,7 +4066,8 @@ def _llm_call(spec, system, messages, task=None, tools=True):
         try:
             return ask(s, True)
         except ModelDown as e:
-            down[k] = time.time() + (DOWN_SOON if e.soon else DOWN_HARD)
+            # a silent model cost minutes to find out: it is not asked first again at every step
+            down[k] = time.time() + (DOWN_HARD if not e.soon else 900 if "no sign of life" in str(e) else DOWN_SOON)
             if "HTTP 404" in str(e) and not e.blind:
                 MODEL_GONE[k] = time.time() + 6 * 3600
             failed.append((s, "%s gave no answer: %s" % (name, str(e)[:160]), e.soon, name, e.blind))
@@ -4068,6 +4123,13 @@ def _llm_once(spec, system, messages, task=None, tools=True, quick=False):
             "messages": ([{"role": "system", "content": system}] if system else []) + messages}
     if tools:
         body["tools"] = (task or {}).get("tools") or AGENT_TOOLS
+    effort = _root(task).get("effort") if task is not None and tools and spec.get("thinks") else None
+    if effort and not spec.get("plain"):   # how deeply the user wants it to think; a server that refuses this is asked without it
+        if "generativelanguage.googleapis.com" in spec["url"]:
+            # its thoughts are streamed too: minutes of thinking are seen, and the connection is never silent so long that it is cut
+            body["extra_body"] = {"google": {"thinking_config": {"include_thoughts": True, "thinking_level": effort}}}
+        else:
+            body["reasoning_effort"] = effort
     if openrouter and len(models) > 1:
         body["models"] = models   # OpenRouter switches to the next one by itself when the first is down or busy
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream, application/json", "User-Agent": UA}
@@ -4084,6 +4146,7 @@ def _llm_once(spec, system, messages, task=None, tools=True, quick=False):
     while True:
         attempt += 1
         offline = False
+        asked_wait = None
         waiting = False   # this failure is the provider saying it is busy: wait for it much longer than for other failures
         try:
             payload = {k: v for k, v in body.items() if k not in dropped}
@@ -4100,7 +4163,7 @@ def _llm_once(spec, system, messages, task=None, tools=True, quick=False):
             b = e.body.lower()
             if e.code in (400, 404, 415, 422) and re.search(r"image|vision|multimodal", b) and any(_has_picture(m) for m in messages):
                 users = [m for m in messages if m.get("role") == "user"]
-                if quick and _has_picture(users[-1]):   # the picture is what the user asks about: a model that can see goes first
+                if quick and _has_picture(users[-1]) and not _own_picture(users[-1]):   # the picture is what the user asks about: a model that can see goes first
                     raise ModelDown("it cannot see pictures", False, True)
                 # an older picture is no reason to lose the model: it goes on with the words
                 spec["blind"] = True
@@ -4115,6 +4178,11 @@ def _llm_once(spec, system, messages, task=None, tools=True, quick=False):
                 if cut:
                     body["messages"] = ([{"role": "system", "content": system}] if system else []) + messages
                     continue
+            if e.code in (400, 404, 422) and ("extra_body" in body or "reasoning_effort" in body) and re.search(r"reason|think|thought|effort|budget|extra_body|unknown|unrecognized|unsupported", b):
+                spec["plain"] = True
+                body.pop("extra_body", None)
+                body.pop("reasoning_effort", None)
+                continue
             refused = e.code in (400, 422) and ("unknown" in b or "unsupported" in b or "unrecognized" in b or "not support" in b or "not allowed" in b)
             # a server that refuses one optional field by name gets the same request without it
             if refused and "tools" not in dropped and "tools" in b:
@@ -4138,8 +4206,12 @@ def _llm_once(spec, system, messages, task=None, tools=True, quick=False):
             if not openrouter and which + 1 < len(models):
                 which += 1
                 continue
+            if _used_up(e.code, e.body):
+                hard = True
+                break
             busy += 1
-            waiting = _busy_error(e.code, e.body)
+            asked_wait = _retry_after(e.body)   # a limit per minute: over soon, and the provider says when
+            waiting = _busy_error(e.code, e.body) or asked_wait is not None
         except Cancelled:
             raise
         except RelayError as e:
@@ -4165,12 +4237,16 @@ def _llm_once(spec, system, messages, task=None, tools=True, quick=False):
         # a busy provider is asked again and again, at most once a minute after the first ten minutes, with the wait shown
         long_wait = busy_until is not None and time.time() > busy_until - (BUSY_FOR - 600) * RETRY_SCALE
         wait = min(2 * (2 ** min(attempt, 5)), 60 if long_wait else 30) * RETRY_SCALE
+        if asked_wait:
+            wait = max(wait, min(asked_wait + 1, 120) * RETRY_SCALE)
         if task is not None and busy:
             task["live"] = ("The connection to the model is away, trying again" if offline else "The model is busy, trying again") + (" in %ds (try %d)" % (max(1, round(wait)), attempt + 2))
         for _ in range(max(1, int(wait * 4))):
             if task is not None and task.get("cancel"):
                 raise Cancelled()
             time.sleep(0.25)
+        if task is not None and busy:
+            task["live"] = "Thinking (try %d)" % (attempt + 2)   # asked again: no longer waiting
     raise ModelDown(last or "the provider did not answer", not hard)
 
 
@@ -4895,6 +4971,10 @@ def _tandem_tool(task, name, a):
     return "The user sees it on the card. End your turn now, without repeating it.", False
 
 
+GAME_LESSON_TOOL = _fn("game_lesson", "Remember what the user liked or disliked in a game, for every later game. One general sentence, only from what the user "
+                       "really said, nothing private.", {"lesson": {"type": "string"}}, ["lesson"])
+
+
 def _task_tools(task):
     # the MCP servers' tools this machine reached itself; the phone keeps only the ones it could not
     mcp = _mcp_setup(task)
@@ -4911,6 +4991,8 @@ def _task_tools(task):
         tools.append(TEAM_TOOL)
     if task.get("company"):
         tools += COMPANY_TOOLS
+    if task.get("gate") is not None:
+        tools.append(GAME_LESSON_TOOL)
     if task.get("cc") is not None:
         tools += [RESTORE_TOOL, LESSON_TOOL]
     if task.get("tandem") in TANDEM_TOOLS:
@@ -5021,8 +5103,8 @@ def _extra_tool(name, a, task):
 TEAM_MAX = 6
 TEAM_STEPS = 14
 TEAM_PARALLEL = 3
-TEAM_READ_TOOLS = {"read_file", "list_dir", "search_files", "web_search", "research", "fetch_url", "use_skill", "find_skills"}
-TEAM_NEVER = {"ask_user", "hand_off", "report_back", "team_assign", "aurion_run", "aurion_status", "company_run", "company_status", "schedule_check", "watch", "watch_stop", "send_file", "task_create", "task_update", "browser_open", "browser_handoff"}
+TEAM_READ_TOOLS = {"read_file", "view_image", "list_dir", "search_files", "web_search", "research", "fetch_url", "use_skill", "find_skills"}
+TEAM_NEVER = {"ask_user", "game_lesson", "hand_off", "report_back", "team_assign", "aurion_run", "aurion_status", "company_run", "company_status", "schedule_check", "watch", "watch_stop", "send_file", "task_create", "task_update", "browser_open", "browser_handoff"}
 
 
 class _MemberTask(dict):
@@ -5175,6 +5257,7 @@ def _member_run(task, m, text, role="", writes=None):
                 out, _err = _agent_tool(name, fn.get("arguments"), task)
                 out = _hide(out, _task_secrets(task))
             msgs.append({"role": "tool", "tool_call_id": cid, "content": out[:3500]})
+        _show_pictures(task, msgs)
     return ("%s ran out of steps. Last notes: %s" % (m["name"], _split_think(last)[0].strip()))[:2500]
 
 
@@ -5688,6 +5771,122 @@ class WorkGuard(object):
                        "the last test failed" if self.failed else "nothing was run"))
 
 
+def _game_tools():
+    """what this machine has for games, so that no step is spent on looking for it"""
+    path = os.path.expanduser("~/aura-studio/bin") + os.pathsep + os.environ.get("PATH", "")
+    if not shutil.which("aura-game", path=path):
+        return ""
+    return ("\n\nReady on this machine (do not look for them): godot, aura-game and aura-apk" + (" (first: export PATH=\"$HOME/aura-studio/bin:$PATH\")" if not shutil.which("aura-game") else "") +
+            ". Projects are in ~/aura-studio/projects, finished files in ~/aura-studio/out. Every 3D game with Godot, and every 2D one too, starts with aura-game new <project> \"<Title>\" and ends with aura-game test, "
+            "aura-game look and aura-apk. Other kits are only for reading. Several calls that do not wait for each other (skills, tasks, files) go out together in one turn: requests can be limited.")
+
+
+_GAME_FILE = re.compile(r"\.(apk|aab|html?|zip)$", re.I)
+
+
+class GameGate(object):
+    """Game Dev: a game is not handed over before it was played by the test player and looked at, in rounds. It only watches and asks."""
+    ROUNDS, ASKS, HOLDS = 3, 12, 6
+    LAST = ("[Game Dev, not written by the user] The last check, as the player who gets this game on a phone. Go through every point with a real tool call, "
+            "repair what fails, and test again after a repair: 1. It starts, and a second start works too. 2. In ten seconds it is clear what to do. 3. Every button "
+            "does what it says, with a finger, and none covers another or the hero. 4. Upright or sideways, small and large screen: nothing is cut off. 5. It can be "
+            "won and lost; after the end, play again starts clean. 6. Pause, leaving and coming back keep the game alive. 7. Nobody gets stuck, falls out of the world "
+            "or sees through a wall. 8. It stays fun: it gets harder, and there is always a next goal in sight. 9. Every action has a sound, and the sound can be switched "
+            "off. 10. No errors in the log, smooth movement. 11. The file you hand over is packed from this last version. Then write your answer: how to play, what "
+            "you checked with its result, and honestly what you could not check here. Your last answer was not shown, so a short mark like (done) is not enough.")
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.n, self.tested, self.seen, self.rounds, self.asks, self.asked = 0, 0, 0, 0, 0, None
+        self.web, self.holds, self.last = False, 0, None
+        self.read, self.stops, self.ugly = set(), 0, []   # ugly: what the last pictures showed by numbers (black, nothing moves)
+
+    def first(self, name, a, task):
+        """Before the first line of a game: the know-how is loaded and the ready frame taken, or the step is sent back. None: go on.
+        Many models skip this, and then the game is grey boxes."""
+        if name not in ("write_file", "edit_file", "bash", "studio_shell") or self.stops >= 3 or self.n:
+            return None
+        path, cmd = str(a.get("path") or ""), str(a.get("command") or "")
+        text = str(a.get("content") or a.get("new_text") or "") + cmd
+        made = [path] if path else re.findall(r"(?:>|\btee)\s*['\"]?([^\s'\";|&<>]+)", cmd)
+        godot = [f for f in made if re.search(r"(\.(gd|tscn|tres|gdshader)|project\.godot)$", f)]
+        web = [f for f in made if re.search(r"\.(html?|js)$", f)]
+        if not godot and not web or "aura-game" in cmd:
+            return None
+        asked = " ".join(str(m.get("content")) for m in (task.get("messages") or []) if m.get("role") == "user")
+        have = {x.get("name") for x in task.get("skills") or []}
+        need = ["game-maker"] + (["godot-games"] if godot else []) + (["realistic-graphics"] if re.search(r"3 ?-?d\b|3डी|three\.?js|realistic", asked + text, re.I) else [])
+        need = [x for x in need if x in have and x not in self.read]
+        frame = None
+        if godot and not (os.path.isfile(os.path.expanduser(made[0])) and path):
+            d = os.path.dirname(os.path.abspath(os.path.expanduser(godot[0])))
+            while len(d) > 1 and not os.path.isfile(os.path.join(d, "project.godot")):
+                d = os.path.dirname(d)
+            if len(d) <= 1 and shutil.which("aura-game", path=os.path.expanduser("~/aura-studio/bin") + os.pathsep + os.environ.get("PATH", "")):
+                frame = ("start the project with `aura-game new <project> \"<Title>\"` (menu, pause, touch buttons, sounds and the test player are in it) and write your own "
+                         "game into it, instead of an empty project by hand")
+        if not need and not frame:
+            return None
+        self.stops += 1
+        return ("ERROR: not written yet. First " + "; then ".join(([("call use_skill for " + ", ".join(need) + " (all in one turn) and follow them")] if need else []) + ([frame] if frame else [])) +
+                ". Games made without this come out as grey boxes. Then write the file.")
+
+    def saw(self, name, a, out, err):
+        with self.lock:
+            cmd = str(a.get("command") or "")
+            if name == "use_skill" and not err:
+                self.read.add(str(a.get("name") or "").strip())
+            if not err and name in ("write_file", "edit_file") and re.search(r"\.(gd|tscn|tres|gdshader|godot|html?|js|css)$", str(a.get("path") or ""), re.I):
+                self.n += 1
+                self.web = not re.search(r"\.(gd|tscn|tres|gdshader|godot)$", str(a["path"]), re.I)
+            elif name in ("bash", "studio_shell", "studio_godot", "job_output"):
+                if "six pictures from" in (out or ""):
+                    self.ugly = [re.sub(r"^.*WARNING: ", "", ln).strip() for ln in out.splitlines() if "SEE WARNING" in ln or ln.startswith("WARNING: ")]
+                if "AURA_GAME_OK the test player" in (out or "") or (self.web and not err and re.search(r"playwright|\btest", cmd)):
+                    self.tested = self.n
+                elif not err and re.search(r"(>|\btee|sed -i|\bpython3? )[^|]*", cmd) and re.search(r"\.(gd|tscn|gdshader|html|js)\b", cmd) and "aura-game" not in cmd:
+                    self.n += 1
+            elif name.startswith("browser_") and self.web and not err:
+                self.tested = self.n
+            elif name in ("view_image", "read_file") and not err and _PICTURE.search(str(a.get("path") or "")):
+                if self.seen != self.n:   # a new look counts as a round only when something was changed since the last
+                    self.rounds += 1
+                self.seen = self.n
+
+    def hold(self, name):
+        """why this file may not go to the user yet, or None"""
+        with self.lock:
+            if not self.n or not _GAME_FILE.search(name) or (self.tested == self.n and not self.ugly) or self.holds >= self.HOLDS:
+                return None
+            self.holds += 1
+            if self.tested == self.n:
+                return "ERROR: not sent. The last pictures of the game: " + " ".join(self.ugly) + " Repair that, look again (aura-game look <project> 20), pack it again, then send it."
+            return ("ERROR: not sent. The game was changed after it was last played, so nobody knows whether this version works. Play it first (" +
+                    ("browser_open, and press every control" if self.web else "aura-game test <project>, until it says AURA_GAME_OK") + "), repair what it finds, pack it again, then send it.")
+
+    def note(self, no_eyes=False):
+        with self.lock:
+            look = bool(self.ugly) or not no_eyes and (self.seen != self.n or self.rounds < self.ROUNDS)
+            if self.n and self.tested == self.n and not look and self.last is None:
+                self.last = self.n   # once: everything a player would stumble over
+                return self.LAST
+            if not self.n or (self.tested == self.n and not look) or self.asks >= self.ASKS or self.asked == (self.n, self.tested, self.seen, self.rounds):
+                return None
+            self.asks += 1
+            self.asked = (self.n, self.tested, self.seen, self.rounds)
+            want = []
+            if self.tested != self.n:
+                want.append("play it after your last change (" + ("open it with browser_open and press every control" if self.web else "aura-game test <project>, until it says AURA_GAME_OK") + ")")
+            if self.ugly:
+                want.append("repair what the last pictures showed: " + " ".join(self.ugly).rstrip("."))
+            if look:
+                want.append("look at it being played (" + ("take screenshots while it is played" if self.web else "aura-game look <project> 20") + ", then view_image on the picture), name the three "
+                            "weakest things you see, repair them and look again: round %d of %d" % (min(self.rounds + 1, self.ROUNDS), self.ROUNDS))
+            return ("[Game Dev, not written by the user] The game is not ready to hand over. Still to do: " + "; and ".join(want) + ". Judge it like a strict player who paid "
+                    "for it: the hero and how it moves, light and depth, empty places, the camera, text on the screen, what to do in the first ten seconds. Go on with real tool "
+                    "calls. Your last answer was not shown, so write it again at the end.")
+
+
 def _send_file(task, a):
     """The file goes where the user keeps files (Settings > Files Zauric sends): uploaded from here to their GitHub, Google Drive, storage
     or a free file host, so the phone keeps only a link; or, the default, a copy is kept apart (so a later build or clean-up cannot
@@ -5699,6 +5898,10 @@ def _send_file(task, a):
         path = os.path.join(AGENT_WORK, path)
     if not os.path.isfile(path):
         return "ERROR: no such file: " + path, True
+    gate = _root(task).get("gate")
+    bad = gate.hold(path) if gate is not None else None
+    if bad:
+        return bad, True
     bad = _web_gate(task, path, os.path.basename(str(a.get("name") or "").strip()) or None)
     if bad:
         return bad, True
@@ -6118,7 +6321,7 @@ CORE_RERUNS = 3
 CORE_AFTER_STOP = 3
 CORE_DIR = os.path.join(HOME, ".aura", "corecode")
 CORE_CHANGERS = ("write_file", "edit_file")
-CORE_READERS = ("read_file", "list_dir", "search_files", "web_search", "research", "fetch_url", "use_skill", "find_skills", "task_list",
+CORE_READERS = ("read_file", "view_image", "list_dir", "search_files", "web_search", "research", "fetch_url", "use_skill", "find_skills", "task_list",
                 "task_create", "task_update", "job_output", "job_list", "job_stop", "restore_file", "lesson_save")
 _CORE_CHECK = re.compile(
     r"(gradlew?\b[^|;&]*\b(assemble|build|test|check|compile|lint|bundle)\w*|\b(npm|yarn|pnpm|bun)\s+(run\s+)?(build|test|lint|typecheck|check)\b"
@@ -6677,7 +6880,9 @@ class CoreGuard(object):
                     self.passed_last = False
             out, err = raw(name, json.dumps(a), task)
             if a.get("check") is True or _CORE_CHECK.search(cmd):
-                out = out + "\n\n" + self.on_check(cmd, out, err)
+                # Godot ends with 0 even when a script did not load, and "|| echo" hides any failure: its own error lines decide
+                broken = err or (re.search(r"\bgodot", cmd) is not None and re.search(r"^(SCRIPT |USER )?ERROR:|Parse Error|Compile Error", out or "", re.M) is not None)
+                out = out + "\n\n" + self.on_check(cmd, out, broken)
             return out, err
         return raw(name, args_json, task)
 
@@ -6703,9 +6908,9 @@ COMPANY_WORKER_TRIES = 2
 COMPANY_STEPS = 16
 COMPANY_CHECK_TIMEOUT = 300
 COMPANY_CTX_MAX = 60000
-COMPANY_TOOL_NAMES = {"bash", "read_file", "write_file", "edit_file", "list_dir", "search_files", "web_search", "research", "fetch_url",
+COMPANY_TOOL_NAMES = {"bash", "read_file", "view_image", "write_file", "edit_file", "list_dir", "search_files", "web_search", "research", "fetch_url",
                       "use_skill", "find_skills", "restore_file", "lesson_save"}
-COMPANY_READ_NAMES = {"bash", "read_file", "list_dir", "search_files", "web_search", "research", "fetch_url", "use_skill", "find_skills"}
+COMPANY_READ_NAMES = {"bash", "read_file", "view_image", "list_dir", "search_files", "web_search", "research", "fetch_url", "use_skill", "find_skills"}
 _COMPANY_DANGER = re.compile(
     r"(^|[\s;&|(])(sudo|su|rm|rmdir|unlink|shred|mkfs\S*|dd|shutdown|reboot|halt|poweroff|chown|kill|killall|pkill|crontab)(\s|$)"
     r"|\bgit\s+(push|clean|reset\s+--hard|checkout\s+--|branch\s+-[dD]|rebase|filter-branch|stash\s+(drop|clear))\b"
@@ -7165,6 +7370,7 @@ class _CompanyRun(object):
                 elif out.startswith("BLOCKED"):
                     _company_audit(self.project, ticket=t["id"], agent=seat["name"], event="blocked a risky command", command=str(a.get("command"))[:200])
                 msgs.append({"role": "tool", "tool_call_id": c.get("id") or "s%d" % step, "content": out[:3500]})
+            _show_pictures(sub, msgs)
         return {"status": "failed", "result": "", "error": "ran out of steps. Last notes: " + _split_think(last)[0].strip()[:600]}
 
     def check(self, t):
@@ -7460,6 +7666,108 @@ def _company_status(task, a):
         _company_board_path(project), board.get("state", "?"), board.get("calls", 0), board.get("budget", 0))), False
 
 
+_PICTURE = re.compile(r"\.(png|jpe?g|webp|gif|bmp)$", re.I)
+PICTURE_MARK = "[picture from view_image, not sent by the user] "
+PICTURES_KEPT = 2   # older ones leave the conversation: each costs about as much as a page of text, every step
+
+
+def _picture_data(path):
+    """the picture as a data address, at most 1280 wide when this machine can shrink it. Raises ValueError with a plain reason."""
+    import tempfile
+    with open(path, "rb") as f:
+        head = f.read(16)
+    mime = ("image/png" if head.startswith(b"\x89PNG") else "image/jpeg" if head.startswith(b"\xff\xd8") else
+            "image/webp" if head[:4] == b"RIFF" and head[8:12] == b"WEBP" else "image/gif" if head.startswith(b"GIF8") else "")
+    if not mime:
+        raise ValueError("this is not a PNG, JPEG, WebP or GIF picture")
+    if os.path.getsize(path) > 300 << 10:
+        ff = shutil.which("ffmpeg") or next((x for x in [os.path.expanduser("~/aura-studio/bin/ffmpeg")] if os.access(x, os.X_OK)), None)
+        fd, small = tempfile.mkstemp(prefix="aura-pic-", suffix=".jpg")
+        os.close(fd)
+        try:
+            try:
+                from PIL import Image
+                im = Image.open(path).convert("RGB")
+                im.thumbnail((1280, 1600))
+                im.save(small, "JPEG", quality=82)
+            except Exception:
+                if ff:
+                    subprocess.run([ff, "-y", "-loglevel", "error", "-i", path, "-frames:v", "1", "-vf", "scale='min(1280,iw)':-2", "-q:v", "4", small], timeout=30,
+                                   stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            if os.path.getsize(small) > 0:
+                with open(small, "rb") as f:
+                    return "data:image/jpeg;base64," + base64.b64encode(f.read()).decode()
+        finally:
+            os.remove(small)
+    if os.path.getsize(path) > 5 << 20:
+        raise ValueError("it is %s and this machine has no tool to make it smaller; save it as a JPEG at most 1280 wide first" % _human(os.path.getsize(path)))
+    with open(path, "rb") as f:
+        return "data:%s;base64,%s" % (mime, base64.b64encode(f.read()).decode())
+
+
+def _view_image(task, a):
+    path = os.path.abspath(os.path.expanduser(os.path.join(AGENT_WORK, str(a.get("path") or ""))))
+    if not os.path.isfile(path):
+        return "ERROR: no such picture: " + path, True
+    try:
+        data = _picture_data(path)
+    except ValueError as e:
+        return "ERROR: " + str(e), True
+    root, ask = _root(task), str(a.get("question") or "").strip()
+    spec = root.get("spec") or {}
+    words = "Picture %s." % path + (" What you want to know: " + ask if ask else "")
+    if spec.get("blind"):   # the model in use reads only text: another of the user's models tells it what is there
+        want = [{"role": "user", "content": [{"type": "text", "text": "Describe this picture for someone who cannot see it and has to repair what is wrong with it. "
+                 "Be exact and honest: what is where, what looks broken, flat, empty, hidden, cut off or too small. " + ask},
+                 {"type": "image_url", "image_url": {"url": data}}]}]
+        for b in (spec.get("backups") or [])[:4]:
+            if b.get("blind"):
+                continue
+            try:
+                m = (_llm_once(b, "", want, None, False, True).get("choices") or [{}])[0].get("message") or {}
+                said = _split_think(m.get("content") or "")[0].strip()
+                if said and not b.get("blind"):
+                    root["looked"] = root.get("looked", 0) + 1
+                    return "You cannot see pictures, so another of the user's models looked at %s and says:\n%s" % (path, said[:4000]), False
+            except Exception:
+                continue
+        root["no_eyes"] = True
+        return ("ERROR: you cannot see pictures and none of the user's other models could look either. Check what numbers can tell (aura-game test), and tell the "
+                "user plainly that nobody looked at the picture."), True
+    task.setdefault("pictures", []).append((words, data))
+    root["looked"] = root.get("looked", 0) + 1
+    return "The picture comes with the next message. Look at it closely and name what is wrong before what is right.", False
+
+
+def _show_pictures(task, msgs):
+    """Pictures the AI asked to see go in after the tool results (a tool result itself can only hold text with most providers)."""
+    new = task.pop("pictures", None)
+    if not new:
+        return
+    for words, data in new[-PICTURES_KEPT:]:
+        msgs.append({"role": "user", "content": [{"type": "text", "text": PICTURE_MARK + words}, {"type": "image_url", "image_url": {"url": data}}]})
+    shown = [m for m in msgs if _own_picture(m)]
+    for m in shown[:-PICTURES_KEPT]:
+        m["content"] = m["content"][0]["text"] + " (looked at earlier; call view_image to see it again)"
+
+
+def _clear_old_requests():
+    """a server that was stopped in the middle of a model call leaves that call's files behind (the request and the key it is sent with)"""
+    import tempfile
+    d = tempfile.gettempdir()
+    for f in os.listdir(d):
+        p = os.path.join(d, f)
+        try:
+            if re.fullmatch(r"aura-(cfg|body)-\w+", f) and time.time() - os.path.getmtime(p) > 3600:
+                os.remove(p)
+        except OSError:
+            pass
+
+
+def _own_picture(m):
+    return _has_picture(m) and str(m["content"][0].get("text") or "").startswith(PICTURE_MARK)
+
+
 def _agent_tool(name, args_json, task):
     if name.startswith("browser_") or name in ("fetch_url", "web_search", "research"):
         try:
@@ -7468,9 +7776,24 @@ def _agent_tool(name, args_json, task):
         except Exception:
             pass   # the card is a help for the user, never a reason for a step to fail
     cc = task.get("cc")
+    gate = _root(task).get("gate")
+    if gate is not None:
+        try:
+            a = json.loads(args_json or "{}")
+            stop = gate.first(name, a, _root(task)) if isinstance(a, dict) else None
+        except Exception:
+            stop = None   # the gate helps the work along: it never breaks a step
+        if stop:
+            return stop, True
     if cc is None:
         out, err = _agent_tool_raw(name, args_json, task)
-        wg = _root(task).get("wg")
+        wg, gate = _root(task).get("wg"), _root(task).get("gate")
+        if gate is not None:
+            try:
+                a = json.loads(args_json or "{}")
+                gate.saw(name, a if isinstance(a, dict) else {}, out, err)
+            except Exception:
+                pass
         if wg is not None:
             try:
                 a = json.loads(args_json or "{}")
@@ -7478,7 +7801,15 @@ def _agent_tool(name, args_json, task):
             except Exception:
                 pass   # the guard only asks for a test: it never breaks a step
         return out, err
-    return cc.run(name, args_json, task, _agent_tool_raw)
+    out, err = cc.run(name, args_json, task, _agent_tool_raw)
+    gate = _root(task).get("gate")
+    if gate is not None:
+        try:
+            a = json.loads(args_json or "{}")
+            gate.saw(name, a if isinstance(a, dict) else {}, out, err)
+        except Exception:
+            pass
+    return out, err
 
 
 def _tried_apk(task, a):
@@ -7505,6 +7836,12 @@ def _agent_tool_raw(name, args_json, task):
             return _studio_tool(task, name, a)
         if name.startswith("mcp__") and name in (_root(task).get("mcp_names") or {}):
             return _mcp_tool(task, name, a)
+        if name == "game_lesson":
+            said = " ".join(str(a.get("lesson") or "").split())[:240]
+            if len(said) < 8:
+                return "ERROR: write the lesson as one full sentence", True
+            _agent_event(_root(task), {"t": "game_lesson", "d": said})
+            return "Remembered for every later game.", False
         if name == "generate_image":
             return _gen_image(task, a)
         if name in _phone_tool_names(task):
@@ -7547,6 +7884,8 @@ def _agent_tool_raw(name, args_json, task):
             finally:
                 task["proc"] = task["cmd_proc"] = None
             return tail(out or "") + (DISK_FULL_NOTE if task.get("disk_stop") else "") + "\n[exit %d]" % p.returncode + _disk_note(), p.returncode != 0
+        if name == "view_image" or (name == "read_file" and _PICTURE.search(str(a.get("path") or ""))):
+            return _view_image(task, a)
         if name == "read_file":
             with open(os.path.abspath(os.path.expanduser(a["path"])), "r", errors="replace") as f:
                 return tail(f.read()), False
@@ -8011,8 +8350,10 @@ def _agent_run(tid):
                 premature = not calls and not cut and not quiet and task.get("cc") is not None and task["cc"].end_due() and not task.get("inbox")
                 # the same for every other task, and a page written into the answer is tried before the user sees it
                 wg, test_note = task.get("wg"), None
-                if not calls and not cut and not quiet and not premature and not task.get("inbox") and task.get("test_notes", 0) < 4:
-                    test_note = (wg.note() if wg is not None else None) or _web_artifact(task, _split_think(text)[0])
+                if quiet and task.get("gate") is not None and not cut and not premature and not task.get("inbox") and task.get("test_notes", 0) < 20:
+                    test_note = task["gate"].note(bool(task.get("no_eyes")))   # "it is all done" does not count before the game was played and looked at
+                elif not calls and not cut and not quiet and not premature and not task.get("inbox") and task.get("test_notes", 0) < (20 if task.get("gate") is not None else 4):
+                    test_note = (task["gate"].note(bool(task.get("no_eyes"))) if task.get("gate") is not None and not _ask_menu(_split_think(text)[0]) else None) or (wg.note() if wg is not None else None) or _web_artifact(task, _split_think(text)[0])
                     premature = bool(test_note)
                 if stall and not test_note and task.get("stalls", 0):
                     premature = True   # the same announcement is not shown again and again
@@ -8126,6 +8467,7 @@ def _agent_run(tid):
                     msgs.append({"role": "tool", "tool_call_id": cid, "content": out})
                     if task["cancel"]:
                         raise Cancelled()
+                _show_pictures(task, msgs)
                 if task.get("same", 0) >= SAME_CALL_END and task["same_sig"][0] not in ("job_output", "schedule_check"):
                     _agent_event(task, {"t": "error", "d": "Stopped: the model repeated the same step %d times with the same result. Send \"continue\" with a hint, or pick another model." % SAME_CALL_END})
                     finished = True
@@ -8246,7 +8588,7 @@ def _agent_start(data):
                        "phone_tools": [t for t in (data.get("phone_tools") or []) if isinstance(t, dict) and isinstance(t.get("function"), dict)
                                        and str(t["function"].get("name") or "").startswith(("studio_", "mcp__"))][:200],
                        "studio": _studio_clean_cfg(data.get("studio")), "mcp": _mcp_clean(data.get("mcp")), "image": _image_clean(data.get("image")),
-                       "light": bool(data.get("light")), "forge": bool(data.get("corecode") or data.get("forge")), "company": _company_clean(data.get("company"))}
+                       "light": bool(data.get("light")), "effort": data.get("effort") if data.get("effort") in ("low", "medium", "high") else None, "forge": bool(data.get("corecode") or data.get("forge")), "company": _company_clean(data.get("company"))}
         if data.get("killer"):   # Core Killer: the same guard plus the 2-strike rollback
             AGENTS[tid]["forge"] = True
             AGENTS[tid]["cc"] = CoreGuard(tid, strike=2, name="Core Killer")
@@ -8254,6 +8596,9 @@ def _agent_start(data):
             AGENTS[tid]["cc"] = CoreGuard(tid)
         else:
             AGENTS[tid]["wg"] = WorkGuard()
+        if data.get("gamedev"):
+            AGENTS[tid]["gate"] = GameGate()
+            AGENTS[tid]["system"] += _game_tools()
     threading.Thread(target=_agent_run, args=(tid,), daemon=True).start()
     return tid
 
@@ -8684,4 +9029,5 @@ class H(BaseHTTPRequestHandler):
 if __name__ == "__main__":
     threading.Thread(target=_disk_watch, daemon=True).start()
     # AURA_HOST=127.0.0.1 when the phone reaches this server through a web terminal on the same machine (aura_relay.py)
+    _clear_old_requests()
     ThreadingHTTPServer((os.environ.get("AURA_HOST", "0.0.0.0"), PORT), H).serve_forever()
