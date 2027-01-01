@@ -202,12 +202,12 @@ class VaultUiTest : UiBase() {
         val k = ex.vault.value.single(); assertEquals("vercel", k.name); assertEquals(KEY, k.key)
         assertTrue(text("vercel")); assertTrue(text("api.vercel.com")); assertTrue(text("Key hidden"))
         assertFalse("the key is never drawn on screen", text(KEY) || text("FAKEFAKE"))
-        rule.onNodeWithTag("vault-edit").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("vault-edit").performScrollTo().performClick(); rule.waitForIdle()
         assertTrue(text("leave empty to keep")); assertFalse("the dialog does not show the saved key", text("FAKEFAKE"))
         rule.onNodeWithTag("vault-url").performTextClearance(); rule.onNodeWithTag("vault-url").performTextInput("https://api2.vercel.com")
         rule.onNodeWithTag("vault-save").performClick(); rule.waitForIdle()
         assertEquals("https://api2.vercel.com", ex.vault.value.single().baseUrl); assertEquals("the old key stays", KEY, ex.vault.value.single().key)
-        rule.onNodeWithTag("vault-delete").performClick(); rule.onNodeWithTag("vault-delete-confirm").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("vault-delete").performScrollTo().performClick(); rule.onNodeWithTag("vault-delete-confirm").performClick(); rule.waitForIdle()
         assertTrue(ex.vault.value.isEmpty())
     }
 }

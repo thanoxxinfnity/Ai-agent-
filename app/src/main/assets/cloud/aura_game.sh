@@ -8,14 +8,14 @@
 #   aura-game models <pack> [word]               the models in a pack
 #   aura-game add <project> <pack> <model>...    copies models into the project (res://models/<pack>/) and prints their sizes and animations
 #   aura-game example <kind>                     code to read and learn from: city racing platformer shooter adventure
-#   aura-game look <project> [seconds] [hold=forward,left] [level=2]     a picture of the game while it is played
+#   aura-game look <project> [seconds] [hold=forward,left] [level=2]     six pictures of the game while it is played, on one sheet
 #   aura-game fresh <project>                    is it a game of its own, or an older one under a new name?
 #   aura-game test <project>                     fresh, then a test player presses every button and plays; says what is broken (any Godot game)
 #
 # No finished game is handed out here: a game whose code comes from an example or from an older project is refused, also by aura-apk.
 # Model packs come from public repositories, each tied to one commit: Kenney's starter kits (code MIT, models and sounds CC0) and the
 # KayKit packs by Kay Lousberg (CC0). They are kept in ~/aura-studio/kits. The last line is AURA_GAME_OK or AURA_GAME_FAILED.
-AURA_GAME_VERSION=4
+AURA_GAME_VERSION=5
 set -u
 S="$HOME/aura-studio"; KITS="$S/kits"; export PATH="$S/bin:$PATH"
 say() { echo "[game] $*"; }
@@ -93,9 +93,22 @@ look() {
   timeout 280 xvfb-run -a -s "-screen 0 2400x2400x24" godot --path "$p" --rendering-driver opengl3 --rendering-method gl_compatibility --audio-driver Dummy \
     --write-movie "$d/f.png" --fixed-fps 15 --quit-after $((secs * 15)) -- play "$@" >"$S/work/look-$(basename "$p").log" 2>&1
   grep -E 'SCRIPT ERROR|Parse Error|Compile Error|Failed to load' -A2 "$S/work/look-$(basename "$p").log" | head -20
-  local last; last="$(ls "$d"/f*.png 2>/dev/null | tail -1)"; [ -n "$last" ] || { say "no picture could be taken"; return 1; }
-  mkdir -p "$S/out"; cp -f "$last" "$S/out/$(basename "$p")-play.png"; rm -f "$d"/f*.png "$d"/f*.wav
-  say "picture after $secs seconds of play: $S/out/$(basename "$p")-play.png"
+  local last n all pick=() i; all="$(ls "$d"/f*.png 2>/dev/null)"; last="$(echo "$all" | tail -1)"; [ -n "$last" ] || { say "no picture could be taken"; return 1; }
+  n="$(echo "$all" | wc -l)"; for i in 1 2 3 4 5 6; do pick+=("$(echo "$all" | sed -n "$((n * i / 6 > 0 ? n * i / 6 : 1))p")"); done
+  mkdir -p "$S/out"; cp -f "$last" "$S/out/$(basename "$p")-play.png"
+  cat >"$d/sheet.gd" <<'GD'
+extends SceneTree
+func _init():
+	var a := OS.get_cmdline_user_args(); var one := Image.load_from_file(a[1]); var w := 640; var h := maxi(1, one.get_height() * w / one.get_width())
+	var out := Image.create(w * 2, h * 3, false, Image.FORMAT_RGB8)
+	for i in 6:
+		var p := Image.load_from_file(a[i + 1]); p.convert(Image.FORMAT_RGB8); p.resize(w, h); out.blit_rect(p, Rect2i(0, 0, w, h), Vector2i(i % 2 * w, i / 2 * h))
+	out.save_png(a[0]); quit()
+GD
+  timeout 60 godot --headless --script "$d/sheet.gd" -- "$S/out/$(basename "$p")-play.tmp.png" "${pick[@]}" >/dev/null 2>&1
+  [ -s "$S/out/$(basename "$p")-play.tmp.png" ] && mv -f "$S/out/$(basename "$p")-play.tmp.png" "$S/out/$(basename "$p")-play.png"
+  rm -f "$d"/f*.png "$d"/f*.wav
+  say "six pictures from $secs seconds of play, on one sheet: $S/out/$(basename "$p")-play.png"
 }
 
 wavs() {
@@ -518,7 +531,10 @@ func _next():
 
 func _view(k: float):
 	var f := car.basis.z
-	camera.position = camera.position.lerp(car.position - f * 9.5 + Vector3.UP * 4.6, k); camera.look_at(car.position + f * 6 + Vector3.UP * 1.2); camera.fov = 66 + absf(speed) * 0.5
+	camera.position = camera.position.lerp(car.position - f * 9.5 + Vector3.UP * 4.6, k)
+	var seat := car.position + Vector3.UP * 1.6; var h := get_world_3d().direct_space_state.intersect_ray(PhysicsRayQueryParameters3D.create(seat, camera.position, 0xFFFFFFFF, [car.get_rid()]))
+	if h: camera.position = h.position + (seat - h.position).limit_length(0.5)      # a wall in between: in front of it, never inside
+	camera.look_at(car.position + f * 6 + Vector3.UP * 1.2); camera.fov = 66 + absf(speed) * 0.5
 
 func _physics_process(delta):
 	time -= delta
@@ -902,7 +918,7 @@ func _levels():
 	if f == 5 or f - begun > 1500:
 		if level: check(far > 2.0 or from == Vector3.INF, "level %d: the player can move (%.0f m)" % [level, far])
 		if level == 3:
-			check(nodes.max() < nodes.min() * 3 + 200, "nothing piles up when a level starts again"); print("TEST ok played three levels, %d times to an end" % ends); get_tree().quit(); return
+			check(nodes.max() < nodes.min() * 3 + 200, "nothing piles up when a level starts again"); _tell(); print("TEST ok played three levels, %d times to an end" % ends); get_tree().quit(); return
 		level += 1; begun = f; far = 0; from = Vector3.INF; Shell.level = level; Shell.again(); return
 	if f - begun < 10: return
 	if f - begun == 10: nodes.append(int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT)))
@@ -917,6 +933,7 @@ func _levels():
 			if from != Vector3.INF: far = maxf(far, p.distance_to(from))
 			else: from = p
 			break
+	if f % 15 == 0: _eyes(get_window())
 	if f % 24 == 0:
 		var all: Array = Shell._actions()
 		for a in all: Input.action_release(a)
@@ -943,7 +960,7 @@ new() {
   wavs "$t/sounds" || fail "the sounds could not be made"
   c="$(printf '%s' "$name$title" | cksum | cut -d' ' -f1)"      # no two games start with the same colours
   local inks=(14181f 1b120e 0d1a17 1a1020 101826 20140f 151515 0f1c24) tints=(d8b26a c8452f 6fb98f e07a3f 5fa8d3 b9c4c9 d94f70 a3b86c 8f7fd6 e3c04b c96f4a) rounds=(4 10 18 28)
-  kit_gd shell >"$t/game/shell.gd"; kit_gd test >"$t/game/test.gd"; kit_gd real >"$t/game/real.gd"
+  kit_gd shell >"$t/game/shell.gd"; { kit_gd test; eyes; } >"$t/game/test.gd"; kit_gd real >"$t/game/real.gd"
   kit_gd frame | sed "s/@INK@/${inks[c % 8]}/; s/@TINT@/${tints[c % 11]}/; s/@ROUND@/${rounds[c % 4]}/" >"$t/game/rules.gd"
   local g="$t/project.godot"
   printf 'config_version=5\n\n[application]\n\nconfig/name=""\nrun/main_scene="res://scenes/main.tscn"\n\n[display]\n\nwindow/size/viewport_width=1280\nwindow/size/viewport_height=720\n\n[rendering]\n\nanti_aliasing/quality/msaa_3d=1\n' >"$g"
@@ -989,7 +1006,7 @@ fresh() {
   python3 -I - "$0" "$S" "$name" "$p" <<'PY' || fail "this is not a new game. Design and write the one the user asked for: its own world, movement, camera, goal and levels. Example games that lie in the project unused are taken out. A newer version of an old game is made in that game's own project, not in a copy."
 import glob, os, re, sys
 me, S, name, p = sys.argv[1:]
-SKIP = {"shell.gd", "test.gd", "real.gd", "real_look.gd", "real_road.gd", "terrain.gd", "sfx.gd", "skins.gd"}
+SKIP = {"shell.gd", "test.gd", "real.gd", "real_look.gd", "real_road.gd", "real_city.gd", "terrain.gd", "sfx.gd", "skins.gd"}
 def lines(t):      # what a line does: without notes, names of things in quotes, numbers and spaces
     out = []
     for l in t.splitlines():
@@ -1127,6 +1144,40 @@ PY
 }
 
 # plays the game as a tester would; every "TEST bad" and every error the game prints is a bug
+# what a person would see at once, for both test players: a camera in a wall, a hero who is hidden or tiny, a world that ends
+eyes() { cat <<'GD'
+
+var _seen := {"n": 0, "wall": 0, "hidden": 0, "tiny": 0, "edge": 0}
+func _eyes(top: Window):
+	var c := top.get_camera_3d(); if c == null or top.get_tree().paused: return
+	var space := c.get_world_3d().direct_space_state; if space == null: return
+	_seen.n += 1
+	var q := PhysicsPointQueryParameters3D.new(); q.position = c.global_position
+	for h in space.intersect_point(q): if h.collider is StaticBody3D: _seen.wall += 1; break
+	var hero: Node3D = null
+	for n in top.find_children("*", "CharacterBody3D", true, false) + top.find_children("*", "VehicleBody3D", true, false):
+		if hero == null or n.is_in_group("player") or n.global_position.distance_to(c.global_position) < hero.global_position.distance_to(c.global_position) and not hero.is_in_group("player"): hero = n
+	if hero == null or hero.global_position.distance_to(c.global_position) < 1.0 or hero.global_position.distance_to(c.global_position) > 80.0: return
+	var at := hero.global_position
+	if not c.is_position_behind(at):
+		if absf(c.unproject_position(at).y - c.unproject_position(at + Vector3.UP * 1.8).y) < top.get_visible_rect().size.y * 0.06: _seen.tiny += 1
+		var ray := PhysicsRayQueryParameters3D.create(c.global_position, at + Vector3.UP * 1.2, 0xFFFFFFFF, [hero.get_rid()]); var hit := space.intersect_ray(ray)
+		if not hit.is_empty() and hit.collider is StaticBody3D and hit.position.distance_to(at) > 1.5: _seen.hidden += 1
+	var open := 0
+	for i in 8:
+		var d := at + Vector3.FORWARD.rotated(Vector3.UP, i * TAU / 8) * 45.0
+		if space.intersect_ray(PhysicsRayQueryParameters3D.create(d + Vector3.UP * 150, d + Vector3.DOWN * 150)).is_empty(): open += 1
+	var fog := c.get_world_3d().environment; if open >= 3 and not (fog and fog.fog_enabled): _seen.edge += 1
+
+func _tell():
+	var n := float(maxi(_seen.n, 1)); if _seen.n < 20: return
+	if _seen.wall / n > 0.03: print("TEST bad the camera is inside a wall in %d of 100 pictures: let a ball (cast_motion) feel the way from the hero's head to the camera, or use RealCity.Cam" % (_seen.wall * 100 / n))
+	if _seen.hidden / n > 0.3: print("TEST bad something stands between the camera and the player in %d of 100 pictures" % (_seen.hidden * 100 / n))
+	if _seen.tiny / n > 0.5: print("TEST note the player is very small on the screen most of the time: bring the camera closer")
+	if _seen.edge / n > 0.5: print("TEST note one can see where the ground ends: build on around the player (RealCity does) or hide the end with fog, hills or water")
+GD
+}
+
 player() { cat <<'GD'
 extends SceneTree
 ## A player for any Godot game: it presses every button it finds, holds the game's own actions, drags and taps for a minute of
@@ -1217,7 +1268,9 @@ func _process(_d) -> bool:
 		root.propagate_notification(Node.NOTIFICATION_APPLICATION_PAUSED); root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_OUT)
 	if f == 1830:
 		root.propagate_notification(Node.NOTIFICATION_APPLICATION_RESUMED); root.propagate_notification(Node.NOTIFICATION_APPLICATION_FOCUS_IN)
+	if f % 15 == 0: _eyes(root)
 	if f >= 3600:
+		_tell()
 		var n := int(Performance.get_monitor(Performance.OBJECT_NODE_COUNT))
 		if n > low * 6 + 4000: print("TEST bad things pile up while playing: %d nodes at the start, %d after a minute" % [low, n])
 		if current_scene == null: print("TEST bad the screen is empty after a minute")
@@ -1229,7 +1282,7 @@ func inside_scroll(n: Node) -> bool:
 	else: n = n.get_parent()
 	return false
 GD
-}
+eyes; }
 
 # any Godot game that did not start from aura-game: AURA_ANY_GAME
 play_any() {
@@ -1260,6 +1313,7 @@ the game crashed (exit $code)";;
 tests() {
   local name="$1" p="$2" l="$S/work/test-$1.log" bugs
   [ -f "$p/game/shell.gd" ] || { play_any "$name" "$p"; return; }
+  [ ! -f "$p/game/test.gd" ] || { kit_gd test; eyes; } >"$p/game/test.gd"      # always the newest test player
   if [ ! -f "$p/game/test.gd" ] || ! grep -q 'game/test.gd' "$p/game/shell.gd"; then fail "game/test.gd or its line in game/shell.gd is gone: put them back"; fi
   timeout 900 godot --headless --path "$p" --import >/dev/null 2>&1      # files that came in since the last run
   say "the test player plays three levels and presses every button..."

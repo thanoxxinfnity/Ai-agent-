@@ -109,10 +109,44 @@ Free .hdr skies under CC0 exist on Poly Haven: take the 1K size and note the sou
 
 three.js has most of it built in (names only, look up how to use them): `displacementMap`, `MeshPhysicalMaterial.clearcoat`, an HDR loader with `scene.environment`, `Points` for spray, `BokehPass`, `LUTPass`; for puddles use `K.water` in shapes cut to the puddles.
 
+## 2c. A city, a camera and a rope (Godot 4)
+For every game in a town, and for every hero seen from behind. `real_city.gd` was played by a test hero for minutes in 4.4.1 and 4.8: the camera was never inside a wall, and the rope never held on air. It is a part, not a game: the hero, the moves, the goal and the enemies are yours.
+
+```
+curl -fsSL https://raw.githubusercontent.com/thanoxxinfnity/Ai-agent-/74b4d9a871c40bf0aa20f0d561ae7b088de4b6bc/kits/real_city.gd -o real_city.gd
+echo "737bab5073c48fb57a3ef54363dd4a26f18384e9f0bebbe4b37d0f361d7f4f57  real_city.gd" | sha256sum -c
+```
+```gdscript
+var city := RealCity.new()                       # streets, shops, towers with real windows; it grows around the hero and never ends
+city.follow = hero; city.tall = 1.0              # 0.4 a small town, 1.6 towers; city.radius = 4 on weak phones; city.night = 0.5 lights the windows
+city.cars = [load("res://real/car/car.gltf")]; city.trees = [...]   # your own models, real size
+city.haze(world_environment.environment)         # fog and horizon in one colour: the far end is never seen
+add_child(city)
+var cam := RealCity.Cam.new(); cam.hero = hero; add_child(cam); cam.make_current()    # hero a CharacterBody3D with its feet at 0; cam.turn(drag) for the finger
+var rope := RealCity.Swing.new(); rope.hero = hero; add_child(rope)
+# in _physics_process, way = where the stick points, flat and as the camera looks:
+hero.velocity.y -= 20.0 * delta
+if Input.is_action_just_pressed("swing"): if not rope.grab(way): show_no_hold()       # no house in reach, no rope
+if Input.is_action_just_released("swing") and rope.on: rope.let_go(); hero.velocity += way * 4.0 + Vector3.UP * 5.0    # the leap at the end
+rope.step(way, delta); hero.move_and_slide()
+```
+Houses are in the group `building`, so walls to climb or break can ask for it. `RealCity.crossing(p)` gives a free place to start. The hero needs a model with animations for running, jumping, hanging and landing.
+
+What players called bad in a city game, and what to do instead:
+| They saw | Do |
+|---|---|
+| houses like stretched boxes with yellow stripes | windows in metres, never a picture pulled over the whole wall |
+| a rope that hangs from the sky | hold only where a ray really hits a house |
+| the camera stuck to a wall, a tiny hero | a ball feels the way from the head to the camera; the hero is a quarter to a third of the picture high |
+| the town ends and green ground begins | build around the hero, fog at the end |
+| nothing collected after a minute | the first thing to get is in sight at the start, 15 m away; then an arrow or a beam of light to the next, never more than 20 s apart |
+
 ## 3. Phone budget
 - 60 pictures a second on an ordinary phone, 30 at the very least. Up to about 150 draw calls and 200,000 triangles in view; repeat rocks and grass with InstancedMesh or MultiMesh.
 - Textures 256 px on a phone, 512 on a computer; 1 shadow light, map 1024; mirror 256; pixel ratio at most 1.5.
 - Too slow? Take away in this order: glow, mirror size, pixel ratio, shadow map size. Colours, normal maps, roughness and tone mapping stay: they cost almost nothing.
 
 ## 4. Check with your eyes
+In Godot `aura-game look <project> 20` plays the game and puts six pictures on one sheet: open it, name the worst thing in it, repair that, and look again, at least three rounds. For a browser game take six pictures the same way while it is played. A game nobody has looked at is not finished.
+
 Take a picture from the player's camera and look at it: ground (grain, no tiles), an edge in the light, a corner, the shadow under the car or person, chrome beside rubber, the flag with the sun behind it, the lake from flat above and along the surface, far rocks in the fog, fire, bright areas that are not burnt out. Repair what looks flat, grey or burnt and look again. Then measure the time per frame. A test in a browser without a graphics card says nothing about a phone's speed: tell the user that.
