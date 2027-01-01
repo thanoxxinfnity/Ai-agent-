@@ -112,7 +112,7 @@ class CloudSession(
         return link ?: TerminalLink(c, dir, true).also { link = it }
     }
 
-    /** Idempotent. Retries because a failed stop would waste the user's free core-hours; a sandbox is the user's own machine, so Aura just disconnects. */
+    /** Idempotent. Retries because a failed stop would waste the user's free core-hours; a sandbox is the user's own machine, so Zauric just disconnects. */
     suspend fun stop() = withContext(NonCancellable) {
         // the task is over: the pulled-in key config and any request left in the terminal's task folder are deleted
         link?.let { l -> link = null; runCatching { kotlinx.coroutines.withTimeout(10_000) { l.client.exec("rm -rf ${l.dir}", 10) } } }

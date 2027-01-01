@@ -13,7 +13,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
-/** A real Aura server in a temporary home, with stand-ins for blender and godot, for the studio tests. */
+/** A real Zauric server in a temporary home, with stand-ins for blender and godot, for the studio tests. */
 class StudioRig(env: Map<String, String> = emptyMap()) {
     val home: File = Files.createTempDirectory("studiohome").toFile()
     private val server: Process

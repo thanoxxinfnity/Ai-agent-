@@ -581,7 +581,7 @@ object Llm {
             (code == 404 || code == 405) && at != null && (code == 405 || "cannot post" in b || "not found" in b || b.isBlank() || "<html" in b || "<!doctype" in b) ->
                 "HTTP $code: $at does not accept chat requests. The Base URL of this provider is probably wrong: a website or a gateway address does not work here (the Cloud Agent Gateway goes under Settings > Cloud services). For Google AI use https://generativelanguage.googleapis.com/v1beta, for services with the standard chat API the address that ends in /v1."
             "client_not_allowed" in b || (code == 403 && "permission_error" in b) ->
-                "This provider blocks chat apps like Aura (it only allows its own approved coding clients). The key is fine, but the provider refuses this app. Use a provider that allows API access, such as Google AI or NVIDIA."
+                "This provider blocks chat apps like Zauric (it only allows its own approved coding clients). The key is fine, but the provider refuses this app. Use a provider that allows API access, such as Google AI or NVIDIA."
             "missing or invalid authorization header" in b -> "No API key reached the provider${at?.let { " ($it)" }.orEmpty()}. Add the key in Settings > provider."
             noMoney(code, body) -> "The balance or quota of this provider is used up (HTTP $code). Add credit there, or pick another model."
             code == 401 -> "The provider rejected the API key (401). Check the key in Settings > provider."
@@ -620,7 +620,7 @@ object Llm {
                 val obj = runCatching { AppJsonLenient.parseToJsonElement(trimmed) as? JsonObject }.getOrNull()
                     ?: throw LlmError(
                         if (trimmed.startsWith("<")) "The server answered with a web page, not an AI reply (wrong address, a login or block page?). Check the Base URL. Start of it: ${trimmed.replace(Regex("\\s+"), " ").take(160)}"
-                        else "The server did not answer in a format Aura can read. Start of it: ${trimmed.replace(Regex("\\s+"), " ").take(160)}", resp.code)
+                        else "The server did not answer in a format Zauric can read. Start of it: ${trimmed.replace(Regex("\\s+"), " ").take(160)}", resp.code)
                 acc.full(obj, fmt)
             }
         }
@@ -764,7 +764,7 @@ object Llm {
                 "candidates" in obj || "promptFeedback" in obj -> geminiChunk(obj)
                 obj["content"] is JsonArray -> anthropicFull(obj)
                 obj["type"].str() == "error" -> throw LlmError(((obj["error"] as? JsonObject)?.get("message")).str() ?: obj.toString().take(300))
-                else -> throw LlmError("The server answered, but not in a format Aura knows (hint: $hint). Start of it: ${obj.toString().take(160)}")
+                else -> throw LlmError("The server answered, but not in a format Zauric knows (hint: $hint). Start of it: ${obj.toString().take(160)}")
             }
         }
 

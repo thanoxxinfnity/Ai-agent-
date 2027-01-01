@@ -66,7 +66,7 @@ class LanguageSwitchUiTest : UiBase() {
 class LanguageSettingsUiTest : UiBase() {
     @Test fun the_language_picker_in_settings_switches_titles_and_the_chat_screen() {
         rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
-        assertTrue(text("What should we build today?")); assertTrue(text("Message Aura, type @ for skills"))
+        assertTrue(text("What should we build today?")); assertTrue(text("Message Zauric, type @ for skills"))
         rule.runOnUiThread { vm().go(Route.Settings) }; rule.waitForIdle()
         assertTrue(text("Settings")); rule.onNodeWithTag("settings-list").performScrollToNode(hasText("Model providers")); assertTrue(text("Model providers"))
         rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("lang-hi")); rule.waitForIdle()
@@ -78,7 +78,7 @@ class LanguageSettingsUiTest : UiBase() {
         assertTrue("short privacy text in Settings > GitHub", text("डेटा का बैकअप नहीं होता।"))
         assertTrue(text(HI_TITLE))
         rule.runOnUiThread { vm().go(Route.Chat) }; rule.waitForIdle()
-        assertTrue("chat screen in Hindi", text("आज हम क्या बनाएँ?")); assertTrue(text("Aura को संदेश लिखें"))
+        assertTrue("chat screen in Hindi", text("आज हम क्या बनाएँ?")); assertTrue(text("Zauric को संदेश लिखें"))
         rule.runOnUiThread { vm().go(Route.Settings) }; rule.waitForIdle()
         rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("lang-en")); rule.waitForIdle()
         rule.onNodeWithTag("lang-en").performScrollTo().performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle()
@@ -104,7 +104,7 @@ class LanguageResourcesTest {
 
     @Test fun a_string_missing_in_hindi_falls_back_to_english() {
         val hi = AppLocale.wrap(ctx, "hi")
-        assertEquals("Aura", hi.getString(R.string.app_name))   // app_name has no Hindi entry on purpose
+        assertEquals("Zauric", hi.getString(R.string.app_name))   // app_name has no Hindi entry on purpose
         assertEquals("English", hi.getString(R.string.lang_english))
         assertEquals("हिन्दी", AppLocale.wrap(ctx, "en").getString(R.string.lang_hindi))
     }

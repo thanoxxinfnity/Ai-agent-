@@ -80,7 +80,7 @@ object Gateway {
         else -> null
     }
 
-    /** The body the gateway expects. Only chat roles are sent; the provider key goes to this server for the task and is not stored by Aura anywhere new. */
+    /** The body the gateway expects. Only chat roles are sent; the provider key goes to this server for the task and is not stored by Zauric anywhere new. */
     fun body(messages: List<Pair<String, String>>, p: com.aura.agent.data.Provider, model: String, searchUrl: String, mcpUrl: String, sandboxTools: Boolean = false, env: Map<String, String> = emptyMap()): JsonObject = buildJsonObject {
         putJsonArray("messages") { messages.forEach { (r, c) -> add(buildJsonObject { put("role", r); put("content", c) }) } }
         putJsonObject("provider") {
@@ -147,7 +147,7 @@ object Gateway {
                 if (r.code in 500..599) throw GatewayException(errorOf(o, r.code), network = true)
                 if (!r.isSuccessful) throw GatewayException(errorOf(o, r.code))
                 val t = o?.get("task") as? JsonObject
-                    ?: throw GatewayException(errorOf(o, r.code).takeIf { (o?.get("ok") as? JsonPrimitive)?.booleanOrNull == false } ?: "The gateway sent an answer Aura cannot read.")
+                    ?: throw GatewayException(errorOf(o, r.code).takeIf { (o?.get("ok") as? JsonPrimitive)?.booleanOrNull == false } ?: "The gateway sent an answer Zauric cannot read.")
                 fun s(k: String) = (t[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull
                 fun s(o: JsonObject, k: String) = (o[k] as? JsonPrimitive)?.takeIf { it !is JsonNull }?.contentOrNull.orEmpty()
                 val arts = (t["artifacts"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }.map {
@@ -168,7 +168,7 @@ object Gateway {
     private fun versionOf(o: JsonObject?) = (o?.get("version") as? JsonPrimitive)?.contentOrNull?.toIntOrNull()
 
     /**
-     * When the gateway address is the user's own Aura sandbox (exec_server.py behind a tunnel), the gateway runs next to it as
+     * When the gateway address is the user's own Zauric sandbox (exec_server.py behind a tunnel), the gateway runs next to it as
      * aura_gateway.js. A missing or older one is installed from the copy inside this app and restarted, and an exec_server too old
      * to pass /api/tasks on is updated first. Once per address per app run; any other gateway is left alone.
      */
@@ -183,10 +183,10 @@ object Gateway {
         val gw = get("/api/health") ?: return
         val have = if (gw.first == 200) versionOf(gw.second) else null
         if (have != null && have >= want) { lastInstallNote = "gateway v$have is current"; return }
-        // is this an Aura sandbox at all? exec_server answers /health with its own version
+        // is this a Zauric sandbox at all? exec_server answers /health with its own version
         val ex = get("/health") ?: return
         val exVersion = if (ex.first == 200) versionOf(ex.second) else null
-        if (exVersion == null) { lastInstallNote = "not an Aura sandbox: left alone"; return }
+        if (exVersion == null) { lastInstallNote = "not a Zauric sandbox: left alone"; return }
         val sandbox = CloudClient(url, "", login)
         // an exec_server older than the app's own copy is updated first (it checks the version itself, once per app run)
         sandbox.updateServerIfOld(onStatus = onStatus)

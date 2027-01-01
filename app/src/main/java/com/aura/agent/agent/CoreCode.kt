@@ -13,7 +13,7 @@ import java.io.File
 import java.util.Base64
 
 /**
- * CoreCode (called Code Forge before; old saved settings still count): the most precise way Aura writes code. Switched on in the model
+ * CoreCode (called Code Forge before; old saved settings still count): the most precise way Zauric writes code. Switched on in the model
  * sheet, it works with the strongest models (whatever looks strongest from its id) and then the AI plans for edge cases first, writes
  * clean modular code, proves it with the real build and tests, fixes without ever looping (hard brakes: [CoreGuard]), rolls back
  * changes that break working code, and reports honestly. With a weaker model the chat keeps its usual effort.
@@ -75,7 +75,7 @@ CORE KILLER is on: deep logic and bug destroyer. Use it on every task, small or 
 1. Root cause in three layers before you write or change any code. Layer 1: the symptom, exactly as the user, the log or the test shows it. Layer 2: the mechanism, the code path that produces it, found by reading the real code. Layer 3: the root cause, the first wrong assumption, state or input in that path. Break the problem into its smallest parts and fix the cause, never only the symptom.
 2. Dry run and edge cases. Before you run anything, trace it in your head with real inputs: the normal case, empty and null values, wrong types, the largest sizes, loops that may never end, recursion depth, and errors from the network, files and APIs. Keep memory low: the code must also run on a device with 4 GB of RAM, so stream or page large data instead of loading it all.
 3. Line-by-line self-audit. Before any output, re-read every line you wrote or changed: logic, off-by-one, null safety, types, error handling, resources that must be closed, and every caller of what you changed.
-4. The 2-strike rule. When the same error or bug comes back twice, stop at once: do not guess a third patch. Aura then rolls every file you changed back to its last good version by itself (restore_file does it by hand). Go back to layer 1 and build new logic from the root.
+4. The 2-strike rule. When the same error or bug comes back twice, stop at once: do not guess a third patch. Zauric then rolls every file you changed back to its last good version by itself (restore_file does it by hand). Go back to layer 1 and build new logic from the root.
 5. Zero assumptions. Never assume an API, a file, a version, a value or a result: read it, run it or check it. The work is not done until every condition passes with a real build, test or run after your last change. When something is missing or uncertain, say so plainly.
 6. Honest report. When a limit is reached or you are stuck, stop and report: the real error log, the root cause as far as you found it, the files involved, what you tried and what should be done next.
 
@@ -90,7 +90,7 @@ CORECODE is on: maximum precision and zero traps. The user wants code with as fe
 2. Clean, modular code. Small focused functions and files that follow the project's style. Real code only: no dummy data, placeholders, TODOs, stubs or invented APIs. Handle every error and edge case you planned for. Keep secrets out of code and logs.
 3. Real checks. After each meaningful change run the real compiler, build, tests or linter and read the real log: crashes, null pointers, memory problems and broken references are found there, not by reading the code. Every command has a hard timeout.
 4. Fix without looping. Fix only the part the error points to, and run the check again after every fix. Hard limits: at most 3 tries on the same error and 5 failed checks in the whole task; when the same error comes back twice in a row, change the approach or stop that step.
-5. Rollback safety. Change files only with the file tools (never with shell commands such as sed -i or echo >): each keeps a backup of the version before it. If a fix makes things worse (more errors, or working code breaks), Aura puts the last checked version back by itself; restore_file does it by hand. Never pile more changes on a broken state.
+5. Rollback safety. Change files only with the file tools (never with shell commands such as sed -i or echo >): each keeps a backup of the version before it. If a fix makes things worse (more errors, or working code breaks), Zauric puts the last checked version back by itself; restore_file does it by hand. Never pile more changes on a broken state.
 6. Honest report. Never say it is done until a real, clean build or test run passed after your last change. If a limit is reached or you are stuck, stop at once and report plainly: the real error log, the files involved, what you tried and what should be done next.
 7. Lessons. When an error comes up, the matching lines of the project's LESSONS.md come with it: use the old fix when it fits. After you fix a real bug, save one short line with lesson_save.
 8. Review before you finish, like a strict senior reviewer: re-read every change for logic, edge cases, error handling and broken callers.

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Aura Cloud Gateway: runs the whole agent loop for a chat message on this server, so the phone can close the app or lose its
+// Zauric Cloud Gateway: runs the whole agent loop for a chat message on this server, so the phone can close the app or lose its
 // network and still get the finished answer later.
 //
 //   POST   /api/tasks        {messages, provider:{baseUrl, apiKey, model, headers}, system?, searchUrl?, mcpUrl?, autoContinue?, maxContinues?}
@@ -32,7 +32,7 @@ const MAX_BODY = 8 * 1024 * 1024;
 const CALL_TIMEOUT_MS = 10 * 60 * 1000;
 const WORK = process.env.AURA_WORK_DIR || path.join(os.homedir(), 'aura-work');
 const curlHosts = new Set();   // providers whose Cloudflare refuses Node's own HTTP client (403 error code 1010): asked through curl
-const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 Aura';
+const UA = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 Zauric';
 
 fs.mkdirSync(DIR, { recursive: true, mode: 0o700 });
 
@@ -991,7 +991,7 @@ if (require.main === module) {
   load();
   cleanup();
   setInterval(cleanup, 10 * 60 * 1000).unref();
-  server.listen(PORT, HOST, () => console.log(`Aura gateway v${VERSION} on http://${HOST}:${PORT} (tasks in ${DIR})`));
+  server.listen(PORT, HOST, () => console.log(`Zauric gateway v${VERSION} on http://${HOST}:${PORT} (tasks in ${DIR})`));
 } else {
   // loaded by the tests: the parts that need no server
   module.exports = { VERSION, markupCalls, youtube, ytCaptions, ytUnescape, splitThink, fakedResult, parseDdg, parseBing, parseRss, realLink, excerpt, searchAll, webSearch, research, readPage, textToolCall, hideKeys, taskEnv };

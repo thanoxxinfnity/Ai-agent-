@@ -18,11 +18,11 @@ import java.util.concurrent.atomic.AtomicInteger
 class TermuxResult(val stdout: String, val stderr: String, val exitCode: Int?, val error: String?, val truncated: Boolean)
 
 /**
- * Runs bash and python on the phone through Termux's RUN_COMMAND service. Aura only sends the command and waits for Termux's answer
+ * Runs bash and python on the phone through Termux's RUN_COMMAND service. Zauric only sends the command and waits for Termux's answer
  * (a PendingIntent that comes back to [TermuxResultReceiver]); the command itself runs inside Termux, with Termux's own files and permissions.
  *
  * Setup the user does once: install Termux, add  allow-external-apps = true  to ~/.termux/termux.properties, and allow
- * "Run commands in Termux environment" for Aura in the phone's app permissions.
+ * "Run commands in Termux environment" for Zauric in the phone's app permissions.
  */
 object TermuxBridge {
     const val PACKAGE = "com.termux"
@@ -47,7 +47,7 @@ object TermuxBridge {
     /** What is missing, as instructions the user can follow; null when everything is ready. */
     fun setupProblem(ctx: Context): String? = when {
         !installed(ctx) -> "Termux is not installed. Install Termux from F-Droid (the Play Store version is outdated), open it once, then try again."
-        !permitted(ctx) -> "Aura may not run commands in Termux yet. Open the phone's Settings > Apps > Aura > Permissions > Additional permissions and allow \"Run commands in Termux environment\" (or use Settings > Termux in Aura), then try again."
+        !permitted(ctx) -> "Zauric may not run commands in Termux yet. Open the phone's Settings > Apps > Zauric > Permissions > Additional permissions and allow \"Run commands in Termux environment\" (or use Settings > Termux in Zauric), then try again."
         else -> null
     }
 
@@ -77,7 +77,7 @@ object TermuxBridge {
         } catch (e: TimeoutCancellationException) {
             return TermuxResult("", "", null, "Timed out after $timeoutSec seconds. Termux may still be running it.", false)
         } catch (e: SecurityException) {
-            return TermuxResult("", "", null, "Android refused: Aura does not have the Termux permission yet. ${setupProblem(ctx) ?: ""}".trim(), false)
+            return TermuxResult("", "", null, "Android refused: Zauric does not have the Termux permission yet. ${setupProblem(ctx) ?: ""}".trim(), false)
         } catch (e: IllegalStateException) {
             return TermuxResult("", "", null, "Android would not start Termux from the background: ${e.message}. Open Termux once and try again.", false)
         } finally { waiting.remove(id) }
@@ -124,7 +124,7 @@ object ToolsExec {
     val defs: List<com.aura.agent.net.ToolDef> = listOf(
         com.aura.agent.net.ToolDef(
             "termux_run",
-            "Run a bash or python command on the user's phone through Termux and get its output. Use it for quick scripts, data processing, calculations, file tasks and tools installed in Termux (pkg install ...), when no codespace is needed. The user approves each run. It runs with Termux's own permissions and files, not Aura's. Keep output small (print summaries, not whole files). If Termux is not set up the tool says what the user must do.",
+            "Run a bash or python command on the user's phone through Termux and get its output. Use it for quick scripts, data processing, calculations, file tasks and tools installed in Termux (pkg install ...), when no codespace is needed. The user approves each run. It runs with Termux's own permissions and files, not Zauric's. Keep output small (print summaries, not whole files). If Termux is not set up the tool says what the user must do.",
             buildJsonObject {
                 put("type", "object")
                 putJsonObject("properties") {

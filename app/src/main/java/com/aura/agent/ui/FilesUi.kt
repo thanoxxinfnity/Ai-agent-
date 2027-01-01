@@ -32,7 +32,7 @@ internal val DRIVE_STEPS = listOf(
 internal const val DRIVE_KEYS_URL = "https://console.cloud.google.com/apis/credentials"
 
 /**
- * Settings > Files Aura sends: where files from the sandbox are kept. Outside the phone Aura keeps only a link and downloads a file
+ * Settings > Files Zauric sends: where files from the sandbox are kept. Outside the phone Zauric keeps only a link and downloads a file
  * when it is opened or saved, so the app stays small.
  */
 @Composable
@@ -54,7 +54,7 @@ fun FilesSection(vm: MainVM) {
     @Composable fun Link(text: String, url: String, tag: String) = Text(text, color = A.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium,
         modifier = Modifier.padding(bottom = 8.dp).clip(RoundedCornerShape(8.dp)).clickable { runCatching { uri.openUri(url) } }.padding(horizontal = 2.dp, vertical = 4.dp).testTag(tag))
 
-    Text("Files the AI gives you from a sandbox (an APK, a zip, pictures). Outside the phone, Aura keeps only a link in the chat and downloads a file when you open or save it, so the app stays small.",
+    Text("Files the AI gives you from a sandbox (an APK, a zip, pictures). Outside the phone, Zauric keeps only a link in the chat and downloads a file when you open or save it, so the app stays small.",
         color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
     Text("Where files go", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
     // all five places in view at once: the chips wrap onto a second line instead of hiding off the edge
@@ -66,8 +66,8 @@ fun FilesSection(vm: MainVM) {
     when (cfg.kind) {
         "phone" -> {
             val used by produceState<Long?>(null) { value = withContext(Dispatchers.IO) { vm.phoneFilesBytes() } }
-            Note("Files are saved inside Aura, so big files (APKs, videos) make the app bigger. Pick another place to keep only links." +
-                (used?.let { "\nFiles in Aura now: " + Attachments.human(it) + "." } ?: ""), "files-phone-note")
+            Note("Files are saved inside Zauric, so big files (APKs, videos) make the app bigger. Pick another place to keep only links." +
+                (used?.let { "\nFiles in Zauric now: " + Attachments.human(it) + "." } ?: ""), "files-phone-note")
         }
         "github" -> {
             if (ghToken.isBlank()) Note("Connect GitHub first (Settings > GitHub, above). Until then files go to the phone.", "files-github-missing", danger = true)
@@ -83,7 +83,7 @@ fun FilesSection(vm: MainVM) {
             }
             val owner = ghUser.ifBlank { "you" }
             Note("Each file becomes a release download in github.com/" + (if ('/' in cfg.repo) cfg.repo else "$owner/${cfg.repo}") +
-                " (made on first use; it is never made public afterwards by Aura), up to 2 GB each. APKs you build land there too.", "files-github-note")
+                " (made on first use; it is never made public afterwards by Zauric), up to 2 GB each. APKs you build land there too.", "files-github-note")
         }
         "drive" -> DriveSetup(vm, cfg, { t, g, d -> Note(t, g, d) }, { t, u, g -> Link(t, u, g) }, clipboard, uri)
         "s3" -> {
@@ -141,7 +141,7 @@ private fun DriveSetup(
             Spacer(Modifier.width(10.dp))
             Column(Modifier.weight(1f)) {
                 Text("Google Drive is signed in", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text((if (cfg.driveEmail.isNotBlank()) cfg.driveEmail + ". " else "") + "Files go into the Aura folder; Aura can see only the files it put there.", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp)
+                Text((if (cfg.driveEmail.isNotBlank()) cfg.driveEmail + ". " else "") + "Files go into one folder there; Zauric can see only the files it put there.", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp)
             }
             PillButton("Sign out", { vm.extras.updateFileStore { it.copy(driveRefresh = "", driveFolder = "", driveEmail = "") }; code = null }, primary = false, danger = true, modifier = Modifier.testTag("files-drive-signout"))
         }
@@ -181,7 +181,7 @@ private fun DriveSetup(
             Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(A.surface).border(1.dp, A.accent, RoundedCornerShape(16.dp)).padding(16.dp).testTag("files-drive-code"),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("On Google's page, enter this code and allow Aura:", color = A.dim, fontSize = 13.sp)
+            Text("On Google's page, enter this code and allow Zauric:", color = A.dim, fontSize = 13.sp)
             Text(c.user, color = A.text, fontSize = 26.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Medium, modifier = Modifier.testTag("files-drive-user-code"))
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 PillButton("Open the page", { runCatching { uri.openUri(c.url) } }, modifier = Modifier.testTag("files-drive-open"))

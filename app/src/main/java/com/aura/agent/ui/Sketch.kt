@@ -41,7 +41,7 @@ fun drawnLook(vm: com.aura.agent.MainVM): Boolean {
 }
 
 /**
- * The drawn look: Tandem always wears it, the whole app when it is chosen in Settings > Appearance. Everything looks like Aura's own drawings. Paper behind everything, edges and lines as if
+ * The drawn look: Tandem always wears it, the whole app when it is chosen in Settings > Appearance. Everything looks like Zauric's own drawings. Paper behind everything, edges and lines as if
  * drawn by hand, headings in handwriting and drawn icons. The screens do not know about it: they use [RoundedCornerShape], [border],
  * [HeadFont] and [AIcon] of this package, which draw the usual look or this one depending on the theme.
  */

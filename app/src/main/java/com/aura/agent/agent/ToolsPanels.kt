@@ -2,7 +2,7 @@ package com.aura.agent.agent
 
 import kotlinx.serialization.json.*
 
-/** The AI builds, changes, lists and removes the user's panels (small apps shown in Aura). */
+/** The AI builds, changes, lists and removes the user's panels (small apps shown in Zauric). */
 object ToolsPanels {
     val NAMES = setOf("create_panel", "update_panel", "list_panels", "delete_panel", "read_panel")
 
@@ -15,7 +15,7 @@ object ToolsPanels {
     val defs: List<com.aura.agent.net.ToolDef> = listOf(
         com.aura.agent.net.ToolDef(
             "create_panel",
-            "Build a small app for the user from their description (a tracker, a calculator, a splitter, a timer, a checklist ...) and save it in Aura as a Panel they can open any time. Write ONE complete, self-contained HTML page: its own CSS and JavaScript inline, a mobile layout (large tap targets, works at 360px wide), readable on a dark background, no external libraries, fonts or network calls (the panel has no internet). Keep what the user enters with localStorage so it is still there next time. Keep it under 150 KB and make it look clean and finished.",
+            "Build a small app for the user from their description (a tracker, a calculator, a splitter, a timer, a checklist ...) and save it in Zauric as a Panel they can open any time. Write ONE complete, self-contained HTML page: its own CSS and JavaScript inline, a mobile layout (large tap targets, works at 360px wide), readable on a dark background, no external libraries, fonts or network calls (the panel has no internet). Keep what the user enters with localStorage so it is still there next time. Keep it under 150 KB and make it look clean and finished.",
             obj("title" to "Short name of the panel", "html" to "The complete HTML page", required = listOf("title", "html")),
         ),
         com.aura.agent.net.ToolDef("update_panel", "Replace the page of an existing panel (give its id or exact title) with a new complete HTML page, for example after the user asks for a change. Read it first with read_panel so you keep what already works.", obj("panel" to "Panel id or exact title", "html" to "The complete new HTML page", "title" to "New title (optional)", required = listOf("panel", "html"))),

@@ -24,7 +24,7 @@
   "out": ""
  },
  {
-  "in": "[Aura log: tools that already ran in this chat, results shortened. The user did not write this.\n- bash {\"command\":\"ls\"} -> x\n]\nDone, bro.",
+  "in": "[Zauric log: tools that already ran in this chat, results shortened. The user did not write this.\n- bash {\"command\":\"ls\"} -> x\n]\nDone, bro.",
   "out": "Done, bro."
  },
  {

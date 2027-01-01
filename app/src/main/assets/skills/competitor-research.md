@@ -30,4 +30,4 @@ Use public pages only: no logins under a false name, no asking them as a pretend
 A comparison in public needs proof for each word; a false one can bring legal trouble. After the user's yes, save the useful part with save_memory as
 business_rivals.
 
-_Adapted from Madison (https://github.com/zernio-dev/madison), Copyright 2026 ZERNIO SOFTWARE SL, Apache License 2.0; changed for Aura._
+_Adapted from Madison (https://github.com/zernio-dev/madison), Copyright 2026 ZERNIO SOFTWARE SL, Apache License 2.0; changed for Zauric._

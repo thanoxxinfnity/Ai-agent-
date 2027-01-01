@@ -1,4 +1,4 @@
-// Opens Aura's 3D viewer (app/src/main/assets/viewer3d) in a real browser, served the way the app serves it (/assets/viewer3d/ and
+// Opens Zauric's 3D viewer (app/src/main/assets/viewer3d) in a real browser, served the way the app serves it (/assets/viewer3d/ and
 // /model/), loads every test model, and prints one JSON line: per model its status, error, counts and how much of the screen it covers.
 // Usage: node viewer3d_check.js <assets/viewer3d dir> <models dir> [screenshot dir]
 const http = require('http'), fs = require('fs'), path = require('path');

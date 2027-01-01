@@ -150,7 +150,7 @@ private fun PlaceDialog(vm: MainVM, onClose: () -> Unit) {
         vm.store.weatherSpot = ""; vm.store.setWeatherOn(true); WeatherRefresh.again(vm); onClose()
     }
     val ask = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { got ->
-        if (got.values.any { it }) usePhone() else why = "Aura may not use the location. Allow it in the phone's settings for Aura, or type your town."
+        if (got.values.any { it }) usePhone() else why = "Zauric may not use the location. Allow it in the phone's settings for Zauric, or type your town."
     }
     AlertDialog(
         onDismissRequest = onClose, containerColor = A.surface,

@@ -16,7 +16,7 @@ import java.io.File
 
 /**
  * An image or file in a message. The bytes live in the app's private storage ([path]), or, for a file kept outside the phone
- * (Settings > Files Aura sends), only a link: [url] to open, [where] it is ("github", "drive", "s3", "host"), [ref] what the app
+ * (Settings > Files Zauric sends), only a link: [url] to open, [where] it is ("github", "drive", "s3", "host"), [ref] what the app
  * downloads it with (GitHub's API address, the Drive file id, the storage key, or how a free host hands it out), [label] for the card.
  * A picture kept outside can still have a small copy in [path], to show in the chat.
  */

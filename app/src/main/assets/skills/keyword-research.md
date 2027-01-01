@@ -32,4 +32,4 @@ words, and "alternative to" a competitor. People mix languages and spell by ear:
 
 For a website without ads, load skill seo next. For the ad texts, skill ad-copy.
 
-_Adapted from Madison (https://github.com/zernio-dev/madison), Copyright 2026 ZERNIO SOFTWARE SL, Apache License 2.0; changed for Aura._
+_Adapted from Madison (https://github.com/zernio-dev/madison), Copyright 2026 ZERNIO SOFTWARE SL, Apache License 2.0; changed for Zauric._

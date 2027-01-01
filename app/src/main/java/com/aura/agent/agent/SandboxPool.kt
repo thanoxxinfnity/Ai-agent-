@@ -126,7 +126,7 @@ class SandboxPool(private val app: App) {
         // the chat says it waits before the question shows, so it never reads "Sending..." next to the question
         onStatus(PICKING)
         ask.value = Ask(Ids.id(), chatId, title, shown)
-        app.notifyApproval(chatId, summary(shown), heading = "Which sandbox should Aura use?")
+        app.notifyApproval(chatId, summary(shown), heading = "Which sandbox should Zauric use?")
         try {
             val choice = withTimeoutOrNull(askTimeoutMs) { d.await() } ?: FREE
             // the answer can come minutes later: which one is free is asked again
@@ -171,7 +171,7 @@ class SandboxPool(private val app: App) {
     companion object {
         const val FREE = "free"
         const val PICKING = "Choose a sandbox for this task"
-        /** a web terminal is opened (and Aura's server started in it) at the first look, which can take a while */
+        /** a web terminal is opened (and Zauric's server started in it) at the first look, which can take a while */
         const val PROBE_MS = 25_000L
 
         private fun bestFree(opts: List<Option>): SandboxConn =

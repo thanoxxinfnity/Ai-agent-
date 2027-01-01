@@ -88,7 +88,7 @@ class App : Application() {
             online = { runCatching { net.getNetworkCapabilities(net.activeNetwork)?.hasCapability(android.net.NetworkCapabilities.NET_CAPABILITY_INTERNET) == true }.getOrDefault(true) })
         com.aura.agent.net.AuraRouter.shared = router
         runner = AgentRunner(this)
-        // "Aura 1.0 connecting..." under the status while it looks for an answer
+        // "Zauric 1.0 connecting..." under the status while it looks for an answer
         appScope.launch { var mine = false; router.note.collect { n -> if (n.isNotBlank() && runner.active.value.isNotEmpty()) { runner.statusDetail.value = n; mine = true } else if (mine) { runner.statusDetail.value = ""; mine = false } } }
         appScope.launch { kotlinx.coroutines.delay(8_000); if (updateRoutes) runCatching { router.update() } }
         voice = com.aura.agent.agent.VoiceEngine(this, store, base = { geminiBase }, style = { extras.voiceStyle.value })
@@ -157,7 +157,7 @@ class App : Application() {
     )
 
     private val refreshing = AtomicBoolean(false)
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> android.util.Log.e("Aura", "background error", e) })
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e -> android.util.Log.e("Zauric", "background error", e) })
 
     /** Work that should finish even when the screen that asked for it is closed (titles, summaries). */
     fun background(block: suspend () -> Unit) { appScope.launch { block() } }
@@ -187,7 +187,7 @@ class App : Application() {
         }
     }
 
-    fun notifyApproval(chatId: String, title: String, heading: String = "Aura needs your approval") {
+    fun notifyApproval(chatId: String, title: String, heading: String = "Zauric needs your approval") {
         if (foreground) return
         if (android.os.Build.VERSION.SDK_INT >= 33 &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
@@ -212,7 +212,7 @@ class App : Application() {
         val pi = PendingIntent.getActivity(this, chatId.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val n = NotificationCompat.Builder(this, CH_DONE)
             .setSmallIcon(R.drawable.ic_sparkle)
-            .setContentTitle(title.ifBlank { "Aura" })
+            .setContentTitle(title.ifBlank { "Zauric" })
             .setContentText(text.replace('\n', ' ').take(140))
             .setStyle(NotificationCompat.BigTextStyle().bigText(text.take(600)))
             .setContentIntent(pi).setAutoCancel(true).build()

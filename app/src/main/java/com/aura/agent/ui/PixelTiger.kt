@@ -20,7 +20,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
 /**
- * Aura's loading mark: a small pixel tiger that walks on the spot, swishes its striped tail and now and then blinks. It is drawn
+ * Zauric's loading mark: a small pixel tiger that walks on the spot, swishes its striped tail and now and then blinks. It is drawn
  * from a few tiny frames of pixels on one canvas (no pictures), so it costs next to nothing on a slow phone. Shown wherever
  * something loads or the AI works.
  */

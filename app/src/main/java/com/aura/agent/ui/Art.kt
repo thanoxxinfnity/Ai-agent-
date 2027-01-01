@@ -22,7 +22,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import com.aura.agent.R
 
-/** Aura's own drawings are made for warm paper, so they always lie on it, in the dark look on a slightly deeper one. */
+/** Zauric's own drawings are made for warm paper, so they always lie on it, in the dark look on a slightly deeper one. */
 internal val paper: Color @Composable get() = if (A.dark) Color(0xFFE6D2B8) else Color(0xFFF3E3CD)
 
 /** a small drawing on its piece of paper */
@@ -44,7 +44,7 @@ internal fun WheelTile(size: Dp, modifier: Modifier = Modifier) {
 @Composable
 private fun turning(ms: Int): State<Float> = rememberInfiniteTransition(label = "wheel").animateFloat(0f, 360f, infiniteRepeatable(tween(ms, easing = LinearEasing)), label = "turn")
 
-/** Two on one bicycle: the user in front, Aura pedalling along. The wheels turn and the bicycle rolls a little. */
+/** Two on one bicycle: the user in front, Zauric pedalling along. The wheels turn and the bicycle rolls a little. */
 @Composable
 internal fun TandemHero(modifier: Modifier = Modifier) {
     val turn = turning(3200)
@@ -162,5 +162,5 @@ internal fun PagePointer(kind: String, x: Float, y: Float, n: Int, size: Dp = 34
     Box(Modifier.size(size).graphicsLayer { translationX = x - this.size.width / 2; translationY = y - this.size.height / 2; val s = 0.4f + 1.5f * ring.value; scaleX = s; scaleY = s; alpha = 1f - ring.value }) {
         Image(painterResource(R.drawable.cursor_ripple), null, Modifier.fillMaxSize())
     }
-    Image(painterResource(p.id), "Where Aura is on the page", contentScale = ContentScale.Fit, modifier = Modifier.size(size).graphicsLayer { translationX = ax - p.hx * this.size.width; translationY = ay - p.hy * this.size.height }.testTag(tag))
+    Image(painterResource(p.id), "Where Zauric is on the page", contentScale = ContentScale.Fit, modifier = Modifier.size(size).graphicsLayer { translationX = ax - p.hx * this.size.width; translationY = ay - p.hy * this.size.height }.testTag(tag))
 }

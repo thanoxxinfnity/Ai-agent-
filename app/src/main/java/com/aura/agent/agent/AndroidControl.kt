@@ -65,7 +65,7 @@ object AndroidControl {
     /** text that looks like a key or a token is replaced, so the screen never carries a secret to the model */
     fun mask(text: String): String = if (SecretScan.find(text) != null) "[hidden: looks like a secret]" else text
 
-    /** apps the AI may never control: the phone's security and install screens and Aura itself */
+    /** apps the AI may never control: the phone's security and install screens and Zauric itself */
     private val BLOCKED = listOf("com.android.settings", "com.google.android.packageinstaller", "com.android.packageinstaller", "com.android.permissioncontroller", "com.google.android.permissioncontroller", "com.aura.agent", "com.android.vending")
     fun blocked(pkg: String) = BLOCKED.any { pkg == it }
 }

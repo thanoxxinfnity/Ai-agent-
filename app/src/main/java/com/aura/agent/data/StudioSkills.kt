@@ -26,7 +26,7 @@ object StudioSkills {
         Meta("godot-pixel-25d", "Make a 2.5D pixel-art Godot game where characters look like little 3D models seen from above (sprite stacking): voxel models made in GDScript, outlines, cel shading, shadows, sway and bounce. Load it with godot-games."),
         Meta("create-pixel-art-video", "Create a pixel-art video (Reels, Shorts, a story, an intro) with voxel characters, effects, camera moves, a title and a soundtrack made in code, rendered on the sandbox with ply2d and ffmpeg, and always given to the user as an .mp4.", needsStudio = false),
         Meta("agent-reach", "Search and read content from many platforms with the read-only Agent Reach tool on the sandbox: web pages, YouTube subtitles, GitHub, Reddit, X, Bilibili, LinkedIn jobs, stock quotes and more, with install steps and what each error means. Load it when your own web tools fail or miss what the user needs.", needsStudio = false),
-        // adapted from ECC (MIT, see assets/licenses-ecc.txt); every text was read and cut to what Aura can do
+        // adapted from ECC (MIT, see assets/licenses-ecc.txt); every text was read and cut to what Zauric can do
         Meta("frontend-design-direction", "Give a website, dashboard or app screen a clear design direction instead of a generic look: purpose, tone, hierarchy, content states, and a check of the rendered page. Load it before building or restyling UI.", needsStudio = false),
         Meta("make-interfaces-feel-better", "Small details that make a UI feel polished: radius, alignment, shadows, text wrapping, motion, touch targets. Load it when a UI feels flat, cramped or unfinished.", needsStudio = false),
         Meta("compose-multiplatform-patterns", "Jetpack Compose and Compose Multiplatform: screen state, navigation, theming, recomposition and performance. Load it for Compose UI work.", needsStudio = false),
@@ -48,7 +48,7 @@ object StudioSkills {
         Meta("html-email", "Designed emails that hold up in real mail programs: tables, inline styles, dark mode, a plain text version, checked before sending.", needsStudio = false),
         Meta("print-document", "Flyers, posters, menus, certificates, letters and resumes for paper or PDF, with right sizes, margins and picture quality.", needsStudio = false),
         Meta("writing-voice", "Write mails, messages and posts the way the user writes: learn their style from their own texts, then draft, cut and get a yes.", needsStudio = false),
-        // adapted from Madison (Apache-2.0, see assets/licenses-madison.txt), rewritten for what Aura can do without an ad account
+        // adapted from Madison (Apache-2.0, see assets/licenses-madison.txt), rewritten for what Zauric can do without an ad account
         Meta("business-profile", "Learn the user's business once (what they sell, to whom, prices, proof, voice, competitors) and remember it, so every later text and plan fits it. Load it when they want their business known, or before marketing work when nothing is saved.", needsStudio = false),
         Meta("ad-copy", "Headlines, hooks, taglines and full ad texts for Google, Facebook, Instagram or a poster: many lines by named techniques, true claims only, counted to each platform's limits.", needsStudio = false),
         Meta("ad-creative-brief", "Plan an ad picture, carousel or video: one idea, the exact words on it, sizes, layout and a shot list, then make it when a tool for it is there.", needsStudio = false),

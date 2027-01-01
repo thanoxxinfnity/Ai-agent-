@@ -48,7 +48,7 @@ class H(BaseHTTPRequestHandler):
             task = next(m["content"] for m in msgs if m["role"] == "user").split("TASK-")[1].split()[0]
             n = sum(1 for m in msgs if m["role"] == "assistant")
             calls[task] = calls.get(task, 0) + 1
-            asked[task] = [m["content"] for m in msgs if m["role"] == "user" and "[Aura test]" in str(m["content"])]
+            asked[task] = [m["content"] for m in msgs if m["role"] == "user" and "[Zauric test]" in str(m["content"])]
             step = play(task, n, msgs[-1])
         d = {"content": step} if isinstance(step, str) else {"tool_calls": [{"index": 0, "id": "c%d" % len(msgs), "function": {"name": step[0], "arguments": json.dumps(step[1])}}]}
         self.wfile.write(("data: " + json.dumps({"choices": [{"delta": d, "finish_reason": "stop" if isinstance(step, str) else "tool_calls"}]}) + "\n\ndata: [DONE]\n\n").encode())

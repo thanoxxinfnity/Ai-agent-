@@ -102,7 +102,7 @@ fun FilePreviewDialog(
             Box(Modifier.weight(1f).fillMaxWidth()) {
                 val why = failed
                 when {
-                    editing -> EditorBody(file, onSaved = { editing = false; version++; note = "Saved. The changes are in this copy inside Aura; download or share it to take it out."; onEdited(file) }, onCancel = { editing = false })
+                    editing -> EditorBody(file, onSaved = { editing = false; version++; note = "Saved. The changes are in this copy inside Zauric; download or share it to take it out."; onEdited(file) }, onCancel = { editing = false })
                     !local -> CannotPreview(att.name, label, size, "", null)
                     why != null -> CannotPreview(att.name, label, size, why, openWith)
                     else -> when (kind) {
@@ -127,7 +127,7 @@ fun FilePreviewDialog(
                 PillButton(androidx.compose.ui.res.stringResource(R.string.file_share), onShare, primary = false)
                 // the panel for a file that can't be shown has its own Open with button
                 if (openWith != null && kind != null && failed == null && !canEdit) PillButton("Open with", openWith, primary = false, modifier = Modifier.testTag("file-preview-open-with"))
-                if (canEdit) PillButton("Ask Aura", onAsk, primary = false, modifier = Modifier.testTag("file-ask"))
+                if (canEdit) PillButton("Ask Zauric", onAsk, primary = false, modifier = Modifier.testTag("file-ask"))
             }
         }
     }
@@ -214,7 +214,7 @@ private fun EditorBody(file: File, onSaved: () -> Unit, onCancel: () -> Unit) {
     if (original == null) { Spinner(); return }
     if (original.length > Previewable.MAX_TEXT) {
         Column(Modifier.padding(20.dp)) {
-            Text("This file is too big to edit here. Download it, or tap Ask Aura to have it changed.", color = A.dim)
+            Text("This file is too big to edit here. Download it, or tap Ask Zauric to have it changed.", color = A.dim)
             PillButton("Back", onCancel, primary = false, modifier = Modifier.padding(top = 12.dp))
         }
         return

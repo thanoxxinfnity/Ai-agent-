@@ -35,7 +35,7 @@ class YouTubeAgentTest {
         val msgs = Json.parseToJsonElement(b[0]).jsonObject["messages"]!!.jsonArray.map { it.jsonObject }
         val note = msgs.last()
         assertEquals("the video goes to the model as part of the user's turn", "user", note["role"]!!.jsonPrimitive.content)
-        assertTrue(note.toString(), note.toString().contains("Aura read the YouTube link") && note.toString().contains("In space there is no air"))
+        assertTrue(note.toString(), note.toString().contains("Zauric read the YouTube link") && note.toString().contains("In space there is no air"))
         assertTrue("no tool call the model never made", msgs.none { it["role"]?.jsonPrimitive?.content == "tool" })
         assertEquals("It explains how rockets work.", r.lastAssistant.content)
     }
@@ -105,7 +105,7 @@ class YouTubeAgentTest {
         val h = SandboxWindow.history(listOf(u, step), resume = false)
         assertEquals(listOf("user", "user"), h.map { it.jsonObject["role"]!!.jsonPrimitive.content })
         assertTrue(h[1].toString().contains("Rockets push gas"))
-        assertFalse("not squeezed into the step list", h.toString().contains("Aura log"))
+        assertFalse("not squeezed into the step list", h.toString().contains("Zauric log"))
         // a message sent while the sandbox works carries the video text too
         val c = SandboxWindow.withExtra(buildJsonArray { add(buildJsonObject { put("type", "text"); put("text", "hi") }); add(buildJsonObject { put("type", "image_url") }) }, "VIDEO")
         assertEquals("hi\n\nVIDEO", c!!.jsonArray[0].jsonObject["text"]!!.jsonPrimitive.content)

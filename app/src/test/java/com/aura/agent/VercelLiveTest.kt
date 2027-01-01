@@ -32,7 +32,7 @@ class VercelLiveTest {
         app.store.setVercel(token, "live-check", team)
         val project = "aura-live-check-" + System.currentTimeMillis().toString(36)
         val ctx = ToolCtx(app, "c", "t", app.newCloudSession(), File(app.filesDir, "cloud_out"), approve = { _, _ -> true })
-        val marker = "Aura live check " + System.nanoTime()
+        val marker = "Zauric live check " + System.nanoTime()
         try {
             val out = runBlocking { Tools.execute(ctx, "vercel_deploy", """{"name":"$project","framework":"static","production":true,"files":[{"path":"index.html","content":"<!doctype html><title>t</title><h1>$marker</h1>"}]}""") }
             println("LIVE vercel_deploy result: " + out.lines().take(6).joinToString(" | ").replace(token, "[token]"))

@@ -32,4 +32,4 @@ If the user has them: results divided by clicks, same days, same source. Under a
 
 If the page is in a connected project, offer to make the fixes, and show each before and after first.
 
-_Adapted from Madison (https://github.com/zernio-dev/madison), Copyright 2026 ZERNIO SOFTWARE SL, Apache License 2.0; changed for Aura._
+_Adapted from Madison (https://github.com/zernio-dev/madison), Copyright 2026 ZERNIO SOFTWARE SL, Apache License 2.0; changed for Zauric._

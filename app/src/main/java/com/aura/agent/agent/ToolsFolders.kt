@@ -82,7 +82,7 @@ object ToolsFolders {
         if (ctx.readOnly && name !in READ_ONLY) return "ERROR: workers are read-only and cannot use $name."
         if (name == "folder_list" && a.s("folder").isNullOrBlank()) {
             val all = ctx.app.extras.folders.value
-            return "- ${Workspace.NAME}: built-in space inside Aura on this phone, always available (use it when the user wants work kept on the phone)\n" +
+            return "- ${Workspace.NAME}: built-in space inside Zauric on this phone, always available (use it when the user wants work kept on the phone)\n" +
                 if (all.isEmpty()) "No other phone folder is connected. The user can add one in Settings > Phone folders." else
                     all.joinToString("\n") { "- ${it.name}: " + if (it.enabled) "connected" else "disconnected by the user" }
         }
@@ -143,7 +143,7 @@ object ToolsFolders {
         } catch (e: IllegalArgumentException) { "ERROR: ${e.message}"
         } catch (e: IllegalStateException) { "ERROR: ${e.message}"
         } catch (e: java.io.IOException) { "ERROR: ${e.message ?: "could not read or write the folder"}"
-        } catch (e: SecurityException) { "ERROR: Aura lost access to this folder. Ask the user to connect it again in Settings > Phone folders." }
+        } catch (e: SecurityException) { "ERROR: Zauric lost access to this folder. Ask the user to connect it again in Settings > Phone folders." }
     }
 
     private fun walk(fs: FolderBackend, path: String, depth: Int = 0, out: MutableList<String> = ArrayList(), limit: Int = 2000): List<String> {

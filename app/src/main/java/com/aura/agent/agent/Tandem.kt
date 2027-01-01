@@ -16,7 +16,7 @@ import kotlinx.serialization.json.*
 import java.util.Calendar
 
 /**
- * Tandem: the user hands work over and Aura carries it in a chat of its own while they go on with something else. Every piece of work
+ * Tandem: the user hands work over and Zauric carries it in a chat of its own while they go on with something else. Every piece of work
  * is one item with one state: working, needs you (a question only the user can answer), ready (done, to be looked at) or done. The user
  * closes an item, never the AI. The AI hands work over itself with hand_off when a request is bigger than one reply, and the chat that
  * does the work says how it ended with report_back; when it forgets to, the end of the run is read instead ([ended]).
@@ -43,7 +43,7 @@ object Tandem {
         "- Answer here when the work is over once you reply: a question, a lookup, a short text, a small fix, or anything the user is following step by step with you.\n" +
         "- Hand it over when it takes a while and they do not need to watch, when they will come back to it later, or when they give several separate jobs (one item each). Also when they say so (\"hand this over\", \"do it in the background\").\n" +
         "- One goal, one item. Look at the open items below first: a change, an answer or a question about one of them goes to that item (give its id), never to a second item.\n" +
-        "- The brief is read by an Aura that has not seen this chat. Say what the user wants, what is already known and where it was found, the limits they set, and what to bring back. Do not add limits, numbers or names of your own, and do not write a guess as a fact. Their own message is attached for you.\n" +
+        "- The brief is read by a Zauric that has not seen this chat. Say what the user wants, what is already known and where it was found, the limits they set, and what to bring back. Do not add limits, numbers or names of your own, and do not write a guess as a fact. Their own message is attached for you.\n" +
         "- After handing over, tell them in one short sentence and stop. Do not do the same work here as well.\n" +
         "- Asked how something is going, answer from the list below. An item is finished only when the user marks it done.\n" + RULES
 
@@ -127,7 +127,7 @@ object Tandem {
             put("type", "object")
             putJsonObject("properties") {
                 putJsonObject("title") { put("type", "string"); put("description", "What will be done, 3 to 8 plain words, in the user's language") }
-                putJsonObject("brief") { put("type", "string"); put("description", "What an Aura that never saw this chat needs: the goal, what is known and from where, limits the user set, what to bring back") }
+                putJsonObject("brief") { put("type", "string"); put("description", "What a Zauric that never saw this chat needs: the goal, what is known and from where, limits the user set, what to bring back") }
                 putJsonObject("item") { put("type", "string"); put("description", "Only to add to an open item: its id from the list") }
             }
             putJsonArray("required") { add("brief") }

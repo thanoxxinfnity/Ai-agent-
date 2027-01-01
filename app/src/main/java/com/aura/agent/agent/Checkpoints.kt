@@ -81,7 +81,7 @@ git read-tree HEAD 2>/dev/null || true
 git add -A >/dev/null 2>&1
 tree=${'$'}(git write-tree) || exit 1
 parent=""; git rev-parse -q --verify HEAD >/dev/null && parent="-p HEAD"
-c=${'$'}(GIT_AUTHOR_NAME=Aura GIT_AUTHOR_EMAIL=aura@local GIT_COMMITTER_NAME=Aura GIT_COMMITTER_EMAIL=aura@local git commit-tree ${'$'}tree ${'$'}parent -m "aura checkpoint ${'$'}AURA_CP_ID") || exit 1
+c=${'$'}(GIT_AUTHOR_NAME=Zauric GIT_AUTHOR_EMAIL=aura@local GIT_COMMITTER_NAME=Zauric GIT_COMMITTER_EMAIL=aura@local git commit-tree ${'$'}tree ${'$'}parent -m "aura checkpoint ${'$'}AURA_CP_ID") || exit 1
 git update-ref refs/aura/cp-${'$'}AURA_CP_ID ${'$'}c
 rm -f "${'$'}GIT_INDEX_FILE"
 echo "CP ${'$'}c"

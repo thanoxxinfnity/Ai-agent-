@@ -136,7 +136,7 @@ fun McpEntry(vm: MainVM) {
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text("Connected tools (MCP)", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text((if (servers.isEmpty()) "Connect MCP servers so Aura can use their tools. Browse or add your own." else "${servers.size} added, $connected connected. Tap to manage.") +
+            Text((if (servers.isEmpty()) "Connect MCP servers so Zauric can use their tools. Browse or add your own." else "${servers.size} added, $connected connected. Tap to manage.") +
                 " ${com.aura.agent.agent.LocalTools.all.size} tools run on this phone with no server.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
         }
         AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 20.dp)
@@ -163,7 +163,7 @@ fun McpScreen(vm: MainVM) {
         }
         LazyColumn(Modifier.weight(1f).testTag("mcp-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
             item {
-                Text("MCP servers give Aura extra tools (search, docs, databases, your own services). Tokens you enter are kept encrypted on this phone and never put in a repository. With \"Run tasks on the sandbox\" on, a task gives them to your sandbox for its run only, so it uses these servers itself while your phone is offline.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp, start = 2.dp))
+                Text("MCP servers give Zauric extra tools (search, docs, databases, your own services). Tokens you enter are kept encrypted on this phone and never put in a repository. With \"Run tasks on the sandbox\" on, a task gives them to your sandbox for its run only, so it uses these servers itself while your phone is offline.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp, start = 2.dp))
             }
             items(servers, key = { it.id }) { s ->
                 val st = status[s.id]
@@ -209,7 +209,7 @@ fun McpScreen(vm: MainVM) {
             // tools that need no server at all: they run inside the app
             item {
                 Text("On this phone", color = A.text, fontSize = 17.sp, fontFamily = HeadFont, modifier = Modifier.padding(top = 26.dp, bottom = 4.dp, start = 2.dp))
-                Text("Built in and always available: they run inside Aura, with no server and no internet except where they need it.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+                Text("Built in and always available: they run inside Zauric, with no server and no internet except where they need it.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
             }
             items(com.aura.agent.agent.LocalTools.all, key = { "local-" + it.name }) { t ->
                 CardRow(Modifier.testTag("local-tool")) {
@@ -256,7 +256,7 @@ fun McpAddDialog(initial: RegistryEntry?, onDismiss: () -> Unit, onSave: (McpSer
                     Field("Address (Streamable HTTP)", url, { url = it; err = "" }, placeholder = "https://example.com/mcp", mono = true, tag = "mcp-url")
                 } else if (initial.description.isNotBlank()) Text(initial.description, color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
                 needed.forEach { h ->
-                    Field(h.name + if (h.description.startsWith("Bearer ")) " (paste only your token, Aura adds Bearer)" else if (h.description.isNotBlank()) " (${h.description.take(60)})" else "", values[h.name].orEmpty(), { values[h.name] = it; err = "" }, secret = true, mono = true, tag = "mcp-secret-${h.name}")
+                    Field(h.name + if (h.description.startsWith("Bearer ")) " (paste only your token, Zauric adds Bearer)" else if (h.description.isNotBlank()) " (${h.description.take(60)})" else "", values[h.name].orEmpty(), { values[h.name] = it; err = "" }, secret = true, mono = true, tag = "mcp-secret-${h.name}")
                 }
                 Field("Other headers (optional: Name: value per line, or JSON)", extra, { extra = it; err = "" }, singleLine = false, minLines = 2, secret = true, mono = true, tag = "mcp-headers")
                 if (err.isNotBlank()) Text(err, color = A.danger, fontSize = 13.sp)
@@ -348,7 +348,7 @@ fun McpBrowseScreen(vm: MainVM) {
             if (featured.isNotEmpty()) {
                 item { Text("Featured", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(vertical = 6.dp)) }
                 items(featured, key = { it.name }) { card(it, "mcp-featured") }
-                item { Text("Servers that only offer a browser sign-in (Notion, Sentry, Vercel, Supabase, Figma, Canva ...) are not listed: Aura cannot sign in for you yet.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)) }
+                item { Text("Servers that only offer a browser sign-in (Notion, Sentry, Vercel, Supabase, Figma, Canva ...) are not listed: Zauric cannot sign in for you yet.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 4.dp, bottom = 8.dp)) }
             }
             if (category == "All") {
                 item { Text("From the public MCP registry", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp, bottom = 2.dp)) }
@@ -372,7 +372,7 @@ fun FoldersSection(vm: MainVM) {
     var removing by remember { mutableStateOf<LocalFolder?>(null) }
     var msg by remember { mutableStateOf("") }
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri -> if (uri != null) msg = vm.addFolder(uri) }
-    Text("Give Aura a folder on your phone to work in or keep backups in. Pick it with your file manager. Nothing is sent to GitHub unless you ask for it.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    Text("Give Zauric a folder on your phone to work in or keep backups in. Pick it with your file manager. Nothing is sent to GitHub unless you ask for it.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
     CardRow(Modifier.testTag("workspace-row").clickable { vm.openFolder(com.aura.agent.agent.Workspace.folder) }) {
         AIcon(R.drawable.ic_file, tint = A.accent)
         Spacer(Modifier.width(12.dp))
@@ -400,7 +400,7 @@ fun FoldersSection(vm: MainVM) {
         AlertDialog(
             onDismissRequest = { removing = null }, containerColor = A.surface,
             title = { Text("Remove ${f.name}?", fontFamily = HeadFont) },
-            text = { Text("Aura stops using this folder. The files in it are not deleted.", color = A.dim, fontSize = 14.sp) },
+            text = { Text("Zauric stops using this folder. The files in it are not deleted.", color = A.dim, fontSize = 14.sp) },
             confirmButton = { TextButton({ vm.extras.removeFolder(f.id); removing = null }, Modifier.testTag("folder-remove-confirm")) { Text("Remove", color = A.danger) } },
             dismissButton = { TextButton({ removing = null }) { Text("Cancel", color = A.dim) } },
         )
@@ -464,7 +464,7 @@ fun VaultSection(vm: MainVM) {
     var editing by remember { mutableStateOf<com.aura.agent.data.VaultKey?>(null) }
     var adding by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<com.aura.agent.data.VaultKey?>(null) }
-    Text("Keys saved here stay on this phone, encrypted. Aura's AI never sees them: it can only ask the app to send a request that uses a key, and only to the address you lock that key to.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    Text("Keys saved here stay on this phone, encrypted. Zauric's AI never sees them: it can only ask the app to send a request that uses a key, and only to the address you lock that key to.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
     keys.forEach { k ->
         CardRow(Modifier.testTag("vault-row")) {
             AIcon(R.drawable.ic_key, tint = A.accent)
@@ -485,7 +485,7 @@ fun VaultSection(vm: MainVM) {
         AlertDialog(
             onDismissRequest = { deleting = null }, containerColor = A.surface,
             title = { Text("Delete ${d.name}?", fontFamily = HeadFont) },
-            text = { Text("The key is erased from this phone. Aura can no longer use it.", color = A.dim, fontSize = 14.sp) },
+            text = { Text("The key is erased from this phone. Zauric can no longer use it.", color = A.dim, fontSize = 14.sp) },
             confirmButton = { TextButton({ vm.extras.removeVault(d.id); deleting = null }, Modifier.testTag("vault-delete-confirm")) { Text("Delete", color = A.danger) } },
             dismissButton = { TextButton({ deleting = null }) { Text("Cancel", color = A.dim) } },
         )
@@ -505,7 +505,7 @@ private fun VaultDialog(existing: com.aura.agent.data.VaultKey?, taken: List<Str
         title = { Text(if (existing == null) "Add an API key" else "Edit ${existing.name}", fontFamily = HeadFont) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Field("Name (what Aura calls it)", name, { name = it; err = "" }, placeholder = "vercel", tag = "vault-name")
+                Field("Name (what Zauric calls it)", name, { name = it; err = "" }, placeholder = "vercel", tag = "vault-name")
                 Field("Address it may be sent to", url, { url = it; err = "" }, placeholder = "https://api.example.com", mono = true, tag = "vault-url")
                 Field(if (existing == null) "Key" else "Key (leave empty to keep the saved one)", key, { key = it; err = "" }, secret = true, mono = true, tag = "vault-key")
                 Column {
@@ -544,7 +544,7 @@ fun PushConsentSection(vm: MainVM) {
     CardRow {
         Column(Modifier.weight(1f)) {
             Text("Ask before pushing to GitHub", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text("Aura asks first: push to GitHub, or keep the files on your phone. Nothing is pushed without your yes.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+            Text("Zauric asks first: push to GitHub, or keep the files on your phone. Nothing is pushed without your yes.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
         }
         AuraSwitch(on, "ask-push") { vm.extras.setAskBeforePush(it) }
     }
@@ -592,7 +592,7 @@ fun SecretKeyDialog(ask: com.aura.agent.agent.SecretAsk, onSave: (com.aura.agent
         title = { Text("Secure key box", fontFamily = HeadFont) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()).testTag("secret-dialog"), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("Aura needs the key \"${ask.name}\"." + if (ask.reason.isNotBlank()) " ${ask.reason}" else "", color = A.text, fontSize = 14.sp, lineHeight = 20.sp)
+                Text("Zauric needs the key \"${ask.name}\"." + if (ask.reason.isNotBlank()) " ${ask.reason}" else "", color = A.text, fontSize = 14.sp, lineHeight = 20.sp)
                 Field("Address this key is for", url, { url = it; err = "" }, mono = true, tag = "secret-url")
                 Field("Key", key, { key = it; err = "" }, secret = true, mono = true, tag = "secret-key")
                 Text("The AI cannot see this key. It is stored encrypted on this phone and is only ever sent to $host. It is never pushed to GitHub.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
@@ -648,15 +648,15 @@ fun DictationSection(vm: MainVM) {
             modifier = Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(if (on) A.accent else A.surface).border(1.dp, if (on) A.accent else A.border, androidx.compose.foundation.shape.CircleShape)
                 .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 8.dp).testTag(tag))
     }
-    Text("Tap the mic in the message box and speak. The words appear in the box while you speak, and pauses do not stop it. Nothing is sent until you tap Send; tap the mic again to stop listening. No beep: Aura keeps the system sounds quiet while you speak. Only the words are ever sent to a model, never your voice.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    Text("Tap the mic in the message box and speak. The words appear in the box while you speak, and pauses do not stop it. Nothing is sent until you tap Send; tap the mic again to stop listening. No beep: Zauric keeps the system sounds quiet while you speak. Only the words are ever sent to a model, never your voice.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
     Text("Who listens", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Chip("Aura Speech-to-Text (online)", engine == "online", "dictation-engine-online") { vm.extras.setDictationEngine("online") }
+        Chip("Zauric Speech-to-Text (online)", engine == "online", "dictation-engine-online") { vm.extras.setDictationEngine("online") }
         Chip("On this phone (offline)", engine == "device", "dictation-engine-device") { vm.extras.setDictationEngine("device") }
     }
     Text(
-        if (engine == "online") "Aura Speech-to-Text, online: the most accurate, free, no key. Your voice is turned into words by the phone's online speech service; without internet the phone's offline model is used."
-        else "Aura Speech-to-Text with the phone's offline model first: your voice stays on the phone, and it works without internet once the language pack is downloaded (in phone Settings, search for \"offline speech recognition\"). Less accurate.",
+        if (engine == "online") "Zauric Speech-to-Text, online: the most accurate, free, no key. Your voice is turned into words by the phone's online speech service; without internet the phone's offline model is used."
+        else "Zauric Speech-to-Text with the phone's offline model first: your voice stays on the phone, and it works without internet once the language pack is downloaded (in phone Settings, search for \"offline speech recognition\"). Less accurate.",
         color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(start = 2.dp, bottom = 10.dp).testTag("dictation-engine-note"),
     )
     Text("Language you speak", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
@@ -715,7 +715,7 @@ fun FolderBrowserScreen(vm: MainVM) {
 /**
  * Three optional addresses, all empty by default and filled only by the user: a Cloud Agent Gateway (answers are made in the cloud, even when the
  * phone goes offline), a web search service and a browser MCP server. With a gateway address, chat messages go to the gateway together with the
- * other two; without it, Aura asks the provider directly and uses the search address for web search.
+ * other two; without it, Zauric asks the provider directly and uses the search address for web search.
  */
 @Composable
 fun CloudServicesSection(vm: MainVM) {
@@ -741,23 +741,23 @@ fun CloudServicesSection(vm: MainVM) {
     var bad by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
-    Text("Optional, and empty until you fill them: every address is your own. With a Cloud Agent Gateway address your messages are answered in the cloud: it keeps working if your hotspot drops or the app is closed, and the answer is saved in the chat when you are online again. Leave it empty and Aura asks the provider directly from the phone.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 8.dp, start = 2.dp))
-    Text("Only use servers you trust: the gateway receives your messages and your provider key for the task (it forgets the key when the task ends). The gateway runs the whole task itself, with web search and page reading, and continues long answers on its own. Your own Aura sandbox works as a gateway too: enter its address (the sandbox login below is used), and Aura installs the gateway there by itself. Another login can be put in the address: https://user:pass@host. Aura's phone tools (GitHub, files, codespace) are not used in this mode.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    Text("Optional, and empty until you fill them: every address is your own. With a Cloud Agent Gateway address your messages are answered in the cloud: it keeps working if your hotspot drops or the app is closed, and the answer is saved in the chat when you are online again. Leave it empty and Zauric asks the provider directly from the phone.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 8.dp, start = 2.dp))
+    Text("Only use servers you trust: the gateway receives your messages and your provider key for the task (it forgets the key when the task ends). The gateway runs the whole task itself, with web search and page reading, and continues long answers on its own. Your own Zauric sandbox works as a gateway too: enter its address (the sandbox login below is used), and Zauric installs the gateway there by itself. Another login can be put in the address: https://user:pass@host. Zauric's phone tools (GitHub, files, codespace) are not used in this mode.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Field("Cloud Agent Gateway URL", gw, { gw = it; note = "" }, placeholder = "https://your-gateway-name.workers.dev", mono = true, tag = "gateway-url")
         Field("Cloud Web Search URL", search, { search = it; note = "" }, placeholder = "https://your-search-api.workers.dev", mono = true, tag = "search-url")
         Field("Header for the search address, if it needs one (optional)", headers, { headers = it; note = "" }, placeholder = "Authorization: Bearer ...", secret = true, mono = true, tag = "search-headers")
         Field("Cloud Browser MCP URL", mcp, { mcp = it; note = "" }, placeholder = "https://your-browser-mcp.workers.dev/sse", mono = true, tag = "mcp-url")
-        Text("The browser server is used by the gateway and by Aura on this phone too: its tools appear in Settings > MCP as \"Cloud browser\", where you can switch it off.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+        Text("The browser server is used by the gateway and by Zauric on this phone too: its tools appear in Settings > MCP as \"Cloud browser\", where you can switch it off.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
         Text("The search service must answer JSON with a list of results (title, url, snippet). Use {q} where the words go, or leave it out and q= is added.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
         // with more than one sandbox, the first gets a name too, so the question "which sandbox?" can tell them apart
         if (moreSandboxes.isNotEmpty()) Field("Name of this sandbox (optional)", sandboxName, { sandboxName = it; note = "" }, placeholder = "Sandbox 1", tag = "sandbox-name")
         Field("Your sandbox (tunnel URL)", sandbox, { sandbox = it; note = "" }, placeholder = "https://your-tunnel.example.com", mono = true, tag = "sandbox-url")
         Field("Sandbox username (optional)", sandboxUser, { sandboxUser = it; note = "" }, placeholder = "username", mono = true, tag = "sandbox-user")
         Field("Sandbox password (optional)", sandboxPass, { sandboxPass = it; note = "" }, placeholder = "password", secret = true, mono = true, tag = "sandbox-pass")
-        Text("Any sandbox address works, in any form (with or without https://, with user:pass@ in it, or a link copied from the browser): Aura's own server behind a tunnel (ngrok, cloudflared, localtunnel, pinggy and others), or a web terminal the host gives you (ttyd as on Daytona, GoTTY, or a Jupyter link with its token). For a web terminal Aura types in its own server by itself and works through it; it needs python3 there and a terminal that can be typed into.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
-        Text("If you have your own server or VPS: run app/src/main/assets/cloud/exec_server.py on it, open a tunnel with ngrok or cloudflared, and enter the https address here. No GitHub Codespace is needed then; the cloud_* tools use this sandbox directly. If the tunnel has a login (for example ngrok --basic-auth user:pass), enter the same username and password here (the username is case-sensitive); nobody who guesses the tunnel address can then use it. Both are stored encrypted on this phone. Left empty, Aura uses a GitHub Codespace as before.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
-        // more machines: each chat works on one of them, and with more than one Aura asks which (or takes a free one)
+        Text("Any sandbox address works, in any form (with or without https://, with user:pass@ in it, or a link copied from the browser): Zauric's own server behind a tunnel (ngrok, cloudflared, localtunnel, pinggy and others), or a web terminal the host gives you (ttyd as on Daytona, GoTTY, or a Jupyter link with its token). For a web terminal Zauric types in its own server by itself and works through it; it needs python3 there and a terminal that can be typed into.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+        Text("If you have your own server or VPS: run app/src/main/assets/cloud/exec_server.py on it, open a tunnel with ngrok or cloudflared, and enter the https address here. No GitHub Codespace is needed then; the cloud_* tools use this sandbox directly. If the tunnel has a login (for example ngrok --basic-auth user:pass), enter the same username and password here (the username is case-sensitive); nobody who guesses the tunnel address can then use it. Both are stored encrypted on this phone. Left empty, Zauric uses a GitHub Codespace as before.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+        // more machines: each chat works on one of them, and with more than one Zauric asks which (or takes a free one)
         MoreSandboxes(vm)
         CardRow {
             Column(Modifier.weight(1f)) {
@@ -790,7 +790,7 @@ fun CloudServicesSection(vm: MainVM) {
                     vm.updateSandboxServer { msg -> updating = false; bad = msg.startsWith("Not") || msg.startsWith("Could not") || msg.startsWith("Your sandbox did not") || msg.contains(": Not updated") || msg.contains(": Your sandbox did not"); note = msg }
                 }
             }, primary = false, modifier = Modifier.testTag("sandbox-update"))
-            Text("Puts the newest Aura server on your sandbox now (it waits while a task runs there).", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.weight(1f))
+            Text("Puts the newest Zauric server on your sandbox now (it waits while a task runs there).", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp, modifier = Modifier.weight(1f))
         }
         if (note.isNotBlank()) Text(note, color = if (bad) A.danger else A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("cloud-note"))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -843,7 +843,7 @@ fun YouTubeSection(vm: MainVM) {
     var bad by remember { mutableStateOf(false) }
     var busy by remember { mutableStateOf("") }
     val scope = rememberCoroutineScope()
-    Text("When a message has a YouTube link, Aura reads the video before the AI answers: its title, channel and everything said in it (from the captions). The AI then answers knowing the video, and you can open the step to see what was read.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    Text("When a message has a YouTube link, Zauric reads the video before the AI answers: its title, channel and everything said in it (from the captions). The AI then answers knowing the video, and you can open the step to see what was read.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (key.isNotBlank()) CardRow {
             AIcon(R.drawable.ic_check, tint = A.ok, size = 18.dp)
@@ -852,7 +852,7 @@ fun YouTubeSection(vm: MainVM) {
                 Text("YouTube API key saved", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                 Text("Title, channel, length and date come from the YouTube API.", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp)
             }
-            PillButton("Remove", { vm.extras.setYoutubeKey(""); note = "Key removed. Aura reads videos without it." ; bad = false }, primary = false, danger = true, modifier = Modifier.testTag("youtube-key-remove"))
+            PillButton("Remove", { vm.extras.setYoutubeKey(""); note = "Key removed. Zauric reads videos without it." ; bad = false }, primary = false, danger = true, modifier = Modifier.testTag("youtube-key-remove"))
         } else {
             Field("YouTube Data API key (optional)", input, { input = it; note = "" }, placeholder = "AIza...", secret = true, mono = true, tag = "youtube-key")
             PillButton("Save and check", {
@@ -861,7 +861,7 @@ fun YouTubeSection(vm: MainVM) {
             }, enabled = input.isNotBlank(), loading = busy == "key", modifier = Modifier.testTag("youtube-key-save"))
         }
         Text(
-            "No key needed: without one Aura asks YouTube's public pages from the phone. " +
+            "No key needed: without one Zauric asks YouTube's public pages from the phone. " +
                 (if (gw.isNotBlank() || sandbox.isNotBlank()) "When the phone cannot reach YouTube, your ${if (gw.isNotBlank()) "Cloud Agent Gateway" else "sandbox"} reads the video instead (backup). " else "Add a Cloud Agent Gateway or sandbox in Cloud services and it becomes the backup when the phone cannot reach YouTube. ") +
                 "The transcript always comes from the video's captions (YouTube's API does not hand out other people's captions with a key), so a video without captions has no transcript. The key is stored only on this phone, encrypted. Get one at console.cloud.google.com (YouTube Data API v3).",
             color = A.dim, fontSize = 12.sp, lineHeight = 17.sp,
@@ -893,7 +893,7 @@ fun ImageGeneratorsSection(vm: MainVM) {
     var editing by remember { mutableStateOf<com.aura.agent.data.ImageEndpoint?>(null) }
     var adding by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<com.aura.agent.data.ImageEndpoint?>(null) }
-    Text("When Aura makes a logo, icon or picture it uses the generator marked here. Pollinations is free and needs no key. You can add your own (an image model of your provider or any address that speaks /images/generations).", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    Text("When Zauric makes a logo, icon or picture it uses the generator marked here. Pollinations is free and needs no key. You can add your own (an image model of your provider or any address that speaks /images/generations).", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
     CardRow(Modifier.testTag("image-row-pollinations").clickable { vm.extras.setImageActive(com.aura.agent.data.Extras.POLLINATIONS) }) {
         RadioButton(active == com.aura.agent.data.Extras.POLLINATIONS, { vm.extras.setImageActive(com.aura.agent.data.Extras.POLLINATIONS) }, colors = RadioButtonDefaults.colors(selectedColor = A.accent, unselectedColor = A.dim))
         Column(Modifier.weight(1f)) {
@@ -980,7 +980,7 @@ private fun ImageDialog(existing: com.aura.agent.data.ImageEndpoint?, onDismiss:
 fun ScheduledChecksSection(vm: MainVM) {
     val list by vm.extras.scheduled.collectAsState()
     val app = androidx.compose.ui.platform.LocalContext.current.applicationContext as com.aura.agent.App
-    Text("When a job takes a while, the AI can ask Aura to wake it up later and look again, so you do not have to type continue. Waiting checks are listed here. Each chat is limited to ${com.aura.agent.agent.ToolsSchedule.MAX_PER_CHAT} waiting checks, and the AI stops waking itself after ${com.aura.agent.agent.ToolsSchedule.MAX_CHAIN} times in a row until you write again.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    Text("When a job takes a while, the AI can ask Zauric to wake it up later and look again, so you do not have to type continue. Waiting checks are listed here. Each chat is limited to ${com.aura.agent.agent.ToolsSchedule.MAX_PER_CHAT} waiting checks, and the AI stops waking itself after ${com.aura.agent.agent.ToolsSchedule.MAX_CHAIN} times in a row until you write again.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
     if (list.isEmpty()) Text("Nothing is waiting.", color = A.dim, fontSize = 14.sp, modifier = Modifier.padding(start = 2.dp).testTag("sched-empty"))
     val fmt = remember { java.text.SimpleDateFormat("EEE HH:mm", java.util.Locale.getDefault()) }
     list.forEach { c ->
@@ -1016,7 +1016,7 @@ fun ChatVoiceDialog(vm: MainVM, onDismiss: () -> Unit) {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 if (chatId == null) Text("Start the chat first (send a message), then pick its voice.", color = A.dim, fontSize = 13.sp)
                 else {
-                    Text(if (hasKey) "Answers in this chat are read with the voice you pick. Other chats keep their own." else "Natural voices need your Google AI key (Settings > Voice). Without it Aura reads with the phone's voice and this choice is kept for later.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 6.dp))
+                    Text(if (hasKey) "Answers in this chat are read with the voice you pick. Other chats keep their own." else "Natural voices need your Google AI key (Settings > Voice). Without it Zauric reads with the phone's voice and this choice is kept for later.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(bottom = 6.dp))
                     @Composable fun row(name: String, title: String, sub: String) {
                         val sel = current == name
                         Row(
@@ -1041,7 +1041,7 @@ fun ChatVoiceDialog(vm: MainVM, onDismiss: () -> Unit) {
 
 // ------------------------------------------------------------------ project notes
 
-/** What Aura wrote down about this project: the note from the last session, the decisions to keep and the approaches not to retry. */
+/** What Zauric wrote down about this project: the note from the last session, the decisions to keep and the approaches not to retry. */
 @Composable
 fun NotesDialog(vm: MainVM, onDismiss: () -> Unit) {
     val chatId = vm.currentId.collectAsState().value
@@ -1058,7 +1058,7 @@ fun NotesDialog(vm: MainVM, onDismiss: () -> Unit) {
         title = { Text("Project notes", fontFamily = HeadFont) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("When a session stops, Aura writes a short note about it, and the AI keeps a list of decisions and of approaches that failed. The next session of this project starts from them. They stay on this phone.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+                Text("When a session stops, Zauric writes a short note about it, and the AI keeps a list of decisions and of approaches that failed. The next session of this project starts from them. They stay on this phone.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
                 if (key == null) Text("Send a message first: notes belong to a chat or its repository.", color = A.dim, fontSize = 13.sp)
                 else {
                     Text("Last session", color = A.text, fontSize = 14.sp, fontWeight = FontWeight.SemiBold)
@@ -1174,7 +1174,7 @@ fun UsageDialog(vm: MainVM, onDismiss: () -> Unit) {
 
 // ------------------------------------------------------------------ approval rules
 
-/** Standing answers to the AI's "may I do this?" questions. Deny always wins; no rule means Aura asks you as usual. */
+/** Standing answers to the AI's "may I do this?" questions. Deny always wins; no rule means Zauric asks you as usual. */
 @Composable
 fun ApprovalRulesSection(vm: MainVM) {
     val rules by vm.extras.approvalRules.collectAsState()
@@ -1346,7 +1346,7 @@ fun TermuxSection(vm: MainVM) {
         if (!permitted) PillButton("Allow", { ask.launch(com.aura.agent.agent.TermuxBridge.PERMISSION) }, primary = false, modifier = Modifier.testTag("termux-allow"))
         PillButton("Run a test", {
             testing = true; result = ""
-            scope.launch { result = com.aura.agent.agent.TermuxBridge.setupProblem(ctx) ?: com.aura.agent.agent.TermuxBridge.render(com.aura.agent.agent.TermuxBridge.run(ctx, "bash", "echo Aura is connected; uname -m", com.aura.agent.agent.TermuxBridge.HOME, 20)); testing = false }
+            scope.launch { result = com.aura.agent.agent.TermuxBridge.setupProblem(ctx) ?: com.aura.agent.agent.TermuxBridge.render(com.aura.agent.agent.TermuxBridge.run(ctx, "bash", "echo Zauric is connected; uname -m", com.aura.agent.agent.TermuxBridge.HOME, 20)); testing = false }
         }, primary = false, loading = testing, modifier = Modifier.testTag("termux-test"))
     }
     if (result.isNotBlank()) Text(result, color = A.dim, fontSize = 12.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.padding(top = 8.dp).testTag("termux-result"))
@@ -1366,11 +1366,11 @@ fun AndroidControlSection(vm: MainVM) {
     val bubble by vm.extras.bubbleOn.collectAsState()
     val prefs = remember { ctx.getSharedPreferences("aura_control", android.content.Context.MODE_PRIVATE) }
     var idle by remember { mutableStateOf(prefs.getInt("idleOffMinutes", 0)) }
-    Text("With the accessibility service on, the AI can read the screen of other apps and tap, type and scroll in them, but only when you ask it to and approve each step. It never touches password fields, never records anything, and cannot control the phone's settings, installer or Aura itself. It listens to nothing in the background, so it costs no battery or memory while idle.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
+    Text("With the accessibility service on, the AI can read the screen of other apps and tap, type and scroll in them, but only when you ask it to and approve each step. It never touches password fields, never records anything, and cannot control the phone's settings, installer or Zauric itself. It listens to nothing in the background, so it costs no battery or memory while idle.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 10.dp, start = 2.dp))
     CardRow(Modifier.testTag("control-status")) {
         Column(Modifier.weight(1f)) {
             Text("Accessibility service: " + if (on) "on" else "off", color = if (on) A.ok else A.dim, fontSize = 14.sp, modifier = Modifier.testTag("control-on"))
-            Text(if (on) "The AI can look at and operate other apps." else "Turn it on in the phone's accessibility settings (Installed apps > Aura).", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+            Text(if (on) "The AI can look at and operate other apps." else "Turn it on in the phone's accessibility settings (Installed apps > Zauric).", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
         }
         PillButton("Open settings", { ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)) }, primary = false, modifier = Modifier.testTag("control-open"))
     }
@@ -1378,7 +1378,7 @@ fun AndroidControlSection(vm: MainVM) {
     Segmented(listOf("0" to "Never", "10" to "10 min", "30" to "30 min"), idle.toString()) { idle = it.toInt(); prefs.edit().putInt("idleOffMinutes", idle).apply() }
     Spacer(Modifier.height(14.dp))
     Text("Floating bubble", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(start = 2.dp, bottom = 4.dp))
-    Text("A small round button above other apps. Tap it and Aura takes a screenshot, sends it with a question to the model you chose, and shows the answer. Press and hold it to close it. Protected screens such as banking apps come out blank. Needs the accessibility service and Android 11 or newer.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 8.dp, start = 2.dp))
+    Text("A small round button above other apps. Tap it and Zauric takes a screenshot, sends it with a question to the model you chose, and shows the answer. Press and hold it to close it. Protected screens such as banking apps come out blank. Needs the accessibility service and Android 11 or newer.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(bottom = 8.dp, start = 2.dp))
     CardRow(Modifier.testTag("bubble-row")) {
         Column(Modifier.weight(1f)) {
             Text("Show the bubble", color = A.text, fontSize = 15.sp)

@@ -75,7 +75,7 @@ class ImageGeneratorRoutingTest {
     private val app = Env.setup(m)
     private val custom = MockWebServer().also { it.start() }
     private fun ctx() = ToolCtx(app, "c", "t", app.newCloudSession(), File(app.filesDir, "cloud_out"), approve = { _, _ -> true })
-    private fun run() = runBlocking { Tools.execute(ctx(), "generate_image", """{"prompt":"orange logo for Aura","width":256,"height":256}""") }
+    private fun run() = runBlocking { Tools.execute(ctx(), "generate_image", """{"prompt":"orange logo for Zauric","width":256,"height":256}""") }
     private fun jpeg(): ByteArray {
         val bmp = android.graphics.Bitmap.createBitmap(16, 16, android.graphics.Bitmap.Config.ARGB_8888)
         return java.io.ByteArrayOutputStream().also { bmp.compress(android.graphics.Bitmap.CompressFormat.PNG, 90, it) }.toByteArray()

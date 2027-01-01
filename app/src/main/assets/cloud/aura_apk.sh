@@ -14,7 +14,7 @@
 # published game must be signed with the same key), unless the project's preset names a keystore of its own.
 # AURA_APK_CHECK=0 skips both game checks, AURA_APK_DRAFT=1 only the look at it (a rough draft the user asked for).
 # AURA_APK_SCENE=res://level.tscn looks at that scene instead of the first one (when the first one is a plain menu).
-AURA_APK_VERSION=5
+AURA_APK_VERSION=6
 set -u
 S="$HOME/aura-studio"; SDK="$S/android-sdk"
 export JAVA_HOME="$S/jdk17"
@@ -37,9 +37,9 @@ case "$OUT" in *.apk) ;; *) OUT="$OUT.apk";; esac
 mkdir -p "$(dirname "$OUT")" "$S/work" || fail "cannot write to $(dirname "$OUT")"
 LOG="$S/work/apk-$NAME.log"
 
-command -v godot >/dev/null 2>&1 || fail "Godot is not installed on the studio: run the setup in Aura (Settings > Headless Blender & Godot Studio)."
+command -v godot >/dev/null 2>&1 || fail "Godot is not installed on the studio: run the setup in Zauric (Settings > Headless Blender & Godot Studio)."
 if [ ! -f "$S/.android-ready" ] || [ ! -x "$JAVA_HOME/bin/java" ] || [ ! -x "$SDK/cmdline-tools/latest/bin/sdkmanager" ]; then
-  fail "the APK kit is not set up on the studio: in Aura, Settings > Headless Blender & Godot Studio, turn on APK export and run the setup."
+  fail "the APK kit is not set up on the studio: in Zauric, Settings > Headless Blender & Godot Studio, turn on APK export and run the setup."
 fi
 
 # one heavy run at a time on the studio (Blender and Godot never together)
@@ -111,7 +111,7 @@ if [ "$MODE" = release ]; then
       (umask 077; head -c 64 /dev/urandom | base64 | tr -dc 'A-Za-z0-9' | head -c 24 >"$KP")
       rm -f "$KS"
       keytool -genkeypair -keystore "$KS" -storetype PKCS12 -alias release -storepass:file "$KP" -keypass:file "$KP" \
-        -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Aura Studio" >"$S/work/keytool.log" 2>&1 \
+        -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Zauric Studio" >"$S/work/keytool.log" 2>&1 \
         || fail "the release key could not be made: $(tail -2 "$S/work/keytool.log" | tr '\n' ' ')"
       chmod 600 "$KS"; rm -f "$S/work/keytool.log"
       say "made this studio's release key in ~/aura-studio/keys. Keep that folder: every update of the game must be signed with it."

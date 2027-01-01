@@ -46,7 +46,7 @@ object Web {
     var config = WebConfig()
     /** the user's own search address, tried before the built-in engines */
     @Volatile var custom: CustomSearch? = null
-    const val UA = "Mozilla/5.0 (Linux; Android 14; Aura) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
+    const val UA = "Mozilla/5.0 (Linux; Android 14; Zauric) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Mobile Safari/537.36"
     private const val MAX_BODY = 2_500_000
     const val DEFAULT_CHARS = 12_000
 

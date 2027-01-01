@@ -133,7 +133,7 @@ data: {"type":"message_start","message":{"usage":{"input_tokens":42}}}""",
         s.enqueue(MockResponse().setBody("plain words, not json"))
         assertTrue(runCatching { run(prov("chat")) }.exceptionOrNull()!!.message!!.contains("did not answer in a format"))
         s.enqueue(MockResponse().setBody("""{"weird":true}"""))
-        assertTrue(runCatching { run(prov("anthropic")) }.exceptionOrNull()!!.message!!.contains("not in a format Aura knows"))
+        assertTrue(runCatching { run(prov("anthropic")) }.exceptionOrNull()!!.message!!.contains("not in a format Zauric knows"))
         s.enqueue(MockResponse().setBody("""{"type":"error","error":{"type":"overloaded","message":"Overloaded right now"}}"""))
         assertTrue(runCatching { run(prov("anthropic")) }.exceptionOrNull()!!.message!!.contains("Overloaded right now"))
     }

@@ -13,7 +13,7 @@ import java.io.ByteArrayOutputStream
 import kotlin.coroutines.resume
 
 /**
- * Lets Aura look at and operate other apps, only when the AI's tool asks and the user has switched this service on in the phone's
+ * Lets Zauric look at and operate other apps, only when the AI's tool asks and the user has switched this service on in the phone's
  * accessibility settings. It listens to no events at all (the settings file asks for window changes only, with a long delay), keeps nothing
  * in memory between calls and never records or stores what it reads.
  */

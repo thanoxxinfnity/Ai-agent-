@@ -75,7 +75,7 @@ class AuraRouterTest {
     @Test fun at_most_four_attempts_then_one_plain_message() {
         val all = List(6) { server(code(500), code(500)) }
         val r = router(*all.toTypedArray())
-        assertEquals("Aura 1.0 is experiencing a temporary service issue. Please try again in a moment.", fails(r))
+        assertEquals("Zauric 1.0 is experiencing a temporary service issue. Please try again in a moment.", fails(r))
         assertEquals(4, all.sumOf { it.requestCount }); assertEquals("only answers count", 0, r.used.value); assertEquals("", r.note.value)
     }
 
@@ -111,7 +111,7 @@ class AuraRouterTest {
 
     @Test fun a_sandbox_task_is_answered_through_the_phone() = runBlocking {
         val r = router(server(busy()), server(says("from here")))
-        val body = """{"model":"Aura 1.0","stream":true,"messages":[{"role":"user","content":"hi"}]}"""
+        val body = """{"model":"Zauric 1.0","stream":true,"messages":[{"role":"user","content":"hi"}]}"""
         val (code, text) = r.post(body)
         assertEquals(200, code); assertTrue(text, "from here" in text && text.startsWith("data:"))
         assertEquals("\"m1-0\"", Json.parseToJsonElement(servers[1].takeRequest().body.readUtf8()).jsonObject["model"].toString())

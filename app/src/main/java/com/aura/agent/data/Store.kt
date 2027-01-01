@@ -32,7 +32,7 @@ data class Provider(
     val prices: Map<String, List<Double>> = emptyMap(),
     /** id of the provider to switch to when this one is rate limited or down; "" = none */
     val fallbackId: String = "",
-    /** requests per minute this provider allows; 0 = Aura's built-in default for known hosts */
+    /** requests per minute this provider allows; 0 = Zauric's built-in default for known hosts */
     val rpm: Int = 0,
     /** "auto" sends the reasoning level only to hosts known to accept it; "on" always; "off" never */
     val reasoning: String = "auto",

@@ -264,7 +264,7 @@ object Tools {
                 "github_latest_release" -> {
                     val r = ToolsFiles.findRelease(gh, full(a.s("repo")!!), a.s("tag")) ?: return "ERROR: this repository has no release yet. Run the build workflow first, then check again."
                     val assets = (r["assets"] as JsonArray).joinToString("\n") { "- ${it.s("name")}: ${it.s("browser_download_url")}" }
-                    "Release ${r.s("tag_name")}${if (r["prerelease"]?.jsonPrimitive?.booleanOrNull == true) " (pre-release)" else ""} ${r.s("html_url")}\n$assets\nShare these links so other people can download the app; send_release_apk gives the user the APK file itself inside Aura."
+                    "Release ${r.s("tag_name")}${if (r["prerelease"]?.jsonPrimitive?.booleanOrNull == true) " (pre-release)" else ""} ${r.s("html_url")}\n$assets\nShare these links so other people can download the app; send_release_apk gives the user the APK file itself inside Zauric."
                 }
                 else -> "ERROR: unknown tool $name"
             }
@@ -403,7 +403,7 @@ object Tools {
             put("base_tree", baseTree); put("tree", JsonArray(entries))
         }).s("sha")!!
         val commit = gh.call("POST", "/repos/$repo/git/commits", buildJsonObject {
-            put("message", a.s("message") ?: "Update from Aura"); put("tree", tree)
+            put("message", a.s("message") ?: "Update from Zauric"); put("tree", tree)
             putJsonArray("parents") { add(parent) }
         }).s("sha")!!
         gh.call("PATCH", "/repos/$repo/git/refs/heads/$branch", buildJsonObject { put("sha", commit) })

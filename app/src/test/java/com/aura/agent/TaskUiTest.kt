@@ -59,7 +59,7 @@ class TaskUiTest : UiBase() {
         // a task's own page: status, description and history
         rule.onNodeWithTag("tasks-sheet").performScrollToNode(hasTestTag("task-2"))
         rule.onNodeWithTag("task-2").performClick(); rule.waitForIdle()
-        assertTrue(text("Task #2") && text("ACTIVITY") && text("Created by Aura"))
+        assertTrue(text("Task #2") && text("ACTIVITY") && text("Created by Zauric"))
         rule.onNodeWithTag("task-status-in_progress").performClick(); rule.waitForIdle()
         assertTrue(text("Started by you"))
         screenAll("build/task-detail.png")

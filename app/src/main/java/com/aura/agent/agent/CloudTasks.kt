@@ -17,7 +17,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * Sends a chat message to the user's Cloud Agent Gateway and brings the answer back, without any background service or polling loop:
- * the app asks every 2 seconds only while the chat is on screen (see the chat screen), and WorkManager wakes Aura once when the phone is back online.
+ * the app asks every 2 seconds only while the chat is on screen (see the chat screen), and WorkManager wakes Zauric once when the phone is back online.
  * The waiting state lives in the chat itself as a status row (role "switch", tool name "gateway", tool call id = the gateway's task id).
  * The row never holds a key: the request is built from the saved chat and the active provider at the moment it is sent.
  */
@@ -35,9 +35,9 @@ class CloudTasks(private val app: App) {
 
     /**
      * The gateway's login: one written into its address (https://user:pass@host), else the sandbox login when the gateway is the
-     * user's own Aura sandbox (same host), so the sandbox address can simply be used as the gateway address too.
+     * user's own Zauric sandbox (same host), so the sandbox address can simply be used as the gateway address too.
      */
-    /** true when the gateway address is the user's own Aura sandbox (same host as the sandbox address) */
+    /** true when the gateway address is the user's own Zauric sandbox (same host as the sandbox address) */
     internal fun isOwnSandbox(base: String = app.extras.gatewayUrl.value): Boolean {
         val gwHost = Gateway.normalize(base)?.let { runCatching { java.net.URI(it).host }.getOrNull() } ?: return false
         return app.extras.allSandboxes().any { it.host().equals(gwHost, ignoreCase = true) }
@@ -92,7 +92,7 @@ class CloudTasks(private val app: App) {
         val (p, model) = app.store.current() ?: return null
         val chat = dao.messagesOnce(chatId).filter { !it.compacted && it.content.isNotBlank() && ((it.role == "user" || it.role == "assistant") && it.toolCalls == null || (it.role == "note" && (it.toolName == CALL || it.toolName == RESULT || it.toolName == CONTINUE)) || LinkReader.isAuto(it)) }
             .takeLast(40).map { if (LinkReader.isAuto(it)) "user" to LinkReader.forModel(it) else (if (it.toolName == CALL) "assistant" else if (it.toolName == RESULT || it.toolName == CONTINUE) "user" else it.role) to it.content }
-        val system = "You are Aura, a helpful assistant inside an Android app. Your work runs on a cloud server, so take the steps you need and finish the task completely; the user reads the final answer later. " +
+        val system = "You are Zauric, a helpful assistant inside an Android app. Your work runs on a cloud server, so take the steps you need and finish the task completely; the user reads the final answer later. " +
             "Answer in the language the user writes in. Write any web search query as short English keywords. " +
             "You can use the web with the tools research, web_search and fetch_url when they are offered: for current facts, news, prices or versions call research, which searches many free sources and reads the best pages for you. Without tool support: to search, reply with ONLY one JSON line {\"tool\":\"web_search\",\"query\":\"short English keywords\"}; to read a web page or GitHub link, reply with ONLY {\"tool\":\"browse_page\",\"url\":\"https://...\"}. " +
             "The result comes back as the next message; then continue, and answer in plain text when you have enough. Never claim you cannot open links before trying this. " +
@@ -191,7 +191,7 @@ class CloudTasks(private val app: App) {
             for (m in waiting) dao.upsertMessage(m.copy(toolName = null))
             if (!error) { submit(row.chatId); return }
         }
-        if (!app.foreground && !error) notifyDone(chat?.title ?: "Aura")
+        if (!app.foreground && !error) notifyDone(chat?.title ?: "Zauric")
     }
 
     /** A message typed while the cloud answers: shown at once as queued and sent as the next task when this one is delivered. */
@@ -223,7 +223,7 @@ class CloudTasks(private val app: App) {
     }
 
     /**
-     * The model answered with tool calls (search a topic, open a page) instead of text. The gateway does not run those, so Aura does: it runs them here
+     * The model answered with tool calls (search a topic, open a page) instead of text. The gateway does not run those, so Zauric does: it runs them here
      * (the search address and the browser from Settings, or a plain page fetch), saves call and result in the chat, and sends the next round.
      * Returns true when a new round was started.
      */

@@ -13,7 +13,7 @@ import org.junit.runner.RunWith
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 
-/** The voice bar, find in chat, branch from here, pins, sharing to Aura and the Settings for commands, styles and text size. */
+/** The voice bar, find in chat, branch from here, pins, sharing to Zauric and the Settings for commands, styles and text size. */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name" translatable="false">Aura</string>
+    <string name="app_name" translatable="false">Zauric</string>
 
     <!-- login and privacy -->
     <string name="login_tagline">Your AI agent that builds apps and ships them through GitHub.</string>
@@ -48,7 +48,7 @@
     <string name="connect_model_hint">Add Google AI, NVIDIA or any custom endpoint in Settings.</string>
     <string name="open_settings">Open settings</string>
     <string name="choose_repository">Choose repository</string>
-    <string name="message_hint">Message Aura, type @ for skills</string>
+    <string name="message_hint">Message Zauric, type @ for skills</string>
     <string name="choose_model">Choose model</string>
     <string name="photos_images">Photos and images</string>
     <string name="files">Files</string>
@@ -64,8 +64,8 @@
     <string name="new_repository">New repository</string>
     <string name="phone_folders">Phone folders</string>
     <string name="remove_repo">Remove %1$s</string>
-    <string name="workspace_title">Aura workspace</string>
-    <string name="workspace_hint">A private folder inside Aura. When you want work kept on the phone, Aura builds it here.</string>
+    <string name="workspace_title">Zauric workspace</string>
+    <string name="workspace_hint">A private folder inside Zauric. When you want work kept on the phone, Zauric builds it here.</string>
     <string name="workspace_zip">Share as ZIP</string>
     <string name="file_preview">Preview</string>
     <string name="file_download">Download</string>
@@ -75,8 +75,8 @@
     <string name="price_free">Free</string>
     <string name="price_paid">Paid</string>
     <string name="price_unknown">This provider does not say which of its models are free, so none are marked free.</string>
-    <string name="listening">Aura Speech-to-Text is listening...</string>
-    <string name="polishing">Aura is tidying your words...</string>
+    <string name="listening">Zauric Speech-to-Text is listening...</string>
+    <string name="polishing">Zauric is tidying your words...</string>
     <string name="show_original">Show what I said (original)</string>
     <string name="sec_dictation">Voice typing (microphone)</string>
     <string name="sec_images">Image generators</string>

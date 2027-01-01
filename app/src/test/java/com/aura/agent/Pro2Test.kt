@@ -192,7 +192,7 @@ class AttachmentsAndReposTest {
         m.script += MockResponse().setResponseCode(403).setBody("{\"error\":{\"code\":\"client_not_allowed\",\"message\":\"only coding clients\",\"type\":\"permission_error\"}}")
         val r = run(app, "hi")
         val err = r.msgs.last { it.role == "assistant" }
-        assertTrue(err.content, err.isError && err.content.contains("blocks chat apps like Aura"))
+        assertTrue(err.content, err.isError && err.content.contains("blocks chat apps like Zauric"))
         assertEquals("one request, no retry storm", 1, m.mainRequests.size)
     }
 

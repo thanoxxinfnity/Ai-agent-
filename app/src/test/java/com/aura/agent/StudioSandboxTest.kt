@@ -119,7 +119,7 @@ class StudioSandboxAppTest {
             assertEquals(okhttp3.Credentials.basic("studio-user", "pw-studio-1"), other["auth"]!!.jsonPrimitive.content)
             assertFalse(other["same"]!!.jsonPrimitive.boolean)
             assertTrue("safe mode by default", other["safe"]!!.jsonPrimitive.boolean)
-            assertTrue("the relay goes along for a web terminal", other["relay"]!!.jsonPrimitive.content.contains("Aura relay"))
+            assertTrue("the relay goes along for a web terminal", other["relay"]!!.jsonPrimitive.content.contains("Zauric relay"))
             assertTrue("the APK builder goes along, for the sandbox to put on the studio",
                 other["helpers"]!!.jsonObject["aura-apk"]!!.jsonPrimitive.content.contains("AURA_APK_OK"))
             // the same address in another form is the sandbox's own machine

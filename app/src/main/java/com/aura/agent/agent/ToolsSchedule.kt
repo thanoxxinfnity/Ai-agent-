@@ -21,7 +21,7 @@ object ToolsSchedule {
     val defs: List<com.aura.agent.net.ToolDef> = listOf(
         com.aura.agent.net.ToolDef(
             "schedule_check",
-            "Ask Aura to wake you up in this chat after some minutes, so you can look again without the user typing continue. Use it when you must wait for something slow (a build, a deploy, a long job): start it, call schedule_check with the number of minutes and a note saying exactly what to check, then end your turn with a short message. When the time comes you get a message with your note. Do not poll in a loop and do not wait inside a tool.",
+            "Ask Zauric to wake you up in this chat after some minutes, so you can look again without the user typing continue. Use it when you must wait for something slow (a build, a deploy, a long job): start it, call schedule_check with the number of minutes and a note saying exactly what to check, then end your turn with a short message. When the time comes you get a message with your note. Do not poll in a loop and do not wait inside a tool.",
             buildJsonObject {
                 put("type", "object")
                 putJsonObject("properties") {
@@ -55,7 +55,7 @@ object ToolsSchedule {
                 val at = System.currentTimeMillis() + minutes * 60_000L
                 ex.addScheduled(ScheduledCheck(Ids.id(), ctx.chatId, at, note.take(400), if (every != 0) every else 0, if (every != 0) times else 0))
                 Scheduler.arm(ctx.app)
-                (if (every != 0) "Recurring: " else "") + "Scheduled: Aura will wake you up in this chat in $minutes minute(s)${if (every != 0) ", then every ${every} minute(s) for $times more time(s)," else ""} with your note. Now end your turn with a short message telling the user you will check again then; do not keep working or polling."
+                (if (every != 0) "Recurring: " else "") + "Scheduled: Zauric will wake you up in this chat in $minutes minute(s)${if (every != 0) ", then every ${every} minute(s) for $times more time(s)," else ""} with your note. Now end your turn with a short message telling the user you will check again then; do not keep working or polling."
             }
             else -> {
                 val n = ex.clearScheduledFor(ctx.chatId)

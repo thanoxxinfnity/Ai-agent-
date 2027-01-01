@@ -25,7 +25,7 @@ class Vercel(private val token: String, private val team: String = "", private v
         return base.trimEnd('/') + path + if (params.isEmpty()) "" else "?" + params.joinToString("&")
     }
 
-    private fun req(u: String) = Request.Builder().url(u).header("Authorization", "Bearer ${token.trim()}").header("User-Agent", "Aura-Agent")
+    private fun req(u: String) = Request.Builder().url(u).header("Authorization", "Bearer ${token.trim()}").header("User-Agent", "Zauric-Agent")
 
     private fun fail(code: Int, body: String): Nothing {
         val msg = runCatching { (AppJsonLenient.parseToJsonElement(body) as JsonObject)["error"]?.jsonObject?.get("message")?.jsonPrimitive?.content }.getOrNull()

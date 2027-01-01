@@ -37,19 +37,19 @@ object ToolsLive {
                 "prompt" to prop("string", "Describe the image in English; for icons say flat, centered, no text, solid background"),
                 "width" to prop("number", "64 to 2048, default 1024"), "height" to prop("number", "64 to 2048, default 1024"),
                 "save_to_repo_path" to prop("string", "Path inside the repo to commit the PNG to"), "repo" to prop("string", "owner/name, default the chat's repository"),
-                "save_to_phone" to prop("boolean", "Also save to Pictures/Aura on the phone"), "seed" to prop("number", "Same seed gives the same image"),
+                "save_to_phone" to prop("boolean", "Also save to Pictures/Zauric on the phone"), "seed" to prop("number", "Same seed gives the same image"),
                 "model" to prop("string", "Optional Pollinations model such as flux or turbo"), "filename" to prop("string", "File name for the saved copy"),
             ),
         ),
         ToolDef(
             "share_file",
-            "Open the Android share sheet for a file Aura created or downloaded (a generated image, a downloaded APK, a file fetched from the codespace). The user picks the app.",
-            schema(listOf("name"), "name" to prop("string", "File name, or the full path of a file inside Aura's storage")),
+            "Open the Android share sheet for a file Zauric created or downloaded (a generated image, a downloaded APK, a file fetched from the codespace). The user picks the app.",
+            schema(listOf("name"), "name" to prop("string", "File name, or the full path of a file inside Zauric's storage")),
         ),
         ToolDef(
             "save_to_phone",
-            "Save a file Aura created or downloaded to the phone: images to Pictures/Aura, everything else to Downloads/Aura.",
-            schema(listOf("name"), "name" to prop("string", "File name or path inside Aura's storage")),
+            "Save a file Zauric created or downloaded to the phone: images to Pictures/Zauric, everything else to Downloads/Zauric.",
+            schema(listOf("name"), "name" to prop("string", "File name or path inside Zauric's storage")),
         ),
         ToolDef(
             "open_url",
@@ -82,11 +82,11 @@ object ToolsLive {
             }
             "generate_image" -> generateImage(ctx, a)
             "share_file" -> {
-                val f = AndroidActions.resolve(ctx.app, a.s("name").orEmpty()) ?: return "ERROR: no file with that name in Aura's storage (generated, downloads, cloud_out, attachments)."
+                val f = AndroidActions.resolve(ctx.app, a.s("name").orEmpty()) ?: return "ERROR: no file with that name in Zauric's storage (generated, downloads, cloud_out, attachments)."
                 AndroidActions.share(ctx.app, f)
             }
             "save_to_phone" -> {
-                val f = AndroidActions.resolve(ctx.app, a.s("name").orEmpty()) ?: return "ERROR: no file with that name in Aura's storage."
+                val f = AndroidActions.resolve(ctx.app, a.s("name").orEmpty()) ?: return "ERROR: no file with that name in Zauric's storage."
                 AndroidActions.saveToPhone(ctx.app, f)
             }
             "open_url" -> {

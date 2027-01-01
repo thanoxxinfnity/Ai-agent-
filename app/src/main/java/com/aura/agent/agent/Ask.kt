@@ -3,7 +3,7 @@ package com.aura.agent.agent
 import kotlinx.serialization.json.*
 
 /**
- * Asking the user. Aura decides and works by itself; a question is only for what nobody else can answer, and it comes as a card with
+ * Asking the user. Zauric decides and works by itself; a question is only for what nobody else can answer, and it comes as a card with
  * answers to tap (ask_user). An answer that stops in the middle of work with a menu ("A) ... B) ... which one?") is not a question of
  * that kind: the AI is told to take its own best option and finish. The sandbox does the same (exec_server.py), both checked with ask_menu.json.
  */

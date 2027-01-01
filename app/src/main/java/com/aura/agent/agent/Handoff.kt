@@ -67,7 +67,7 @@ object Handoff {
     /** the system-prompt block: the handoff, the decisions to keep and the approaches not to repeat */
     fun block(handoff: HandoffNote?, decisions: List<DecisionNote>): String {
         if (handoff == null && decisions.isEmpty()) return ""
-        val b = StringBuilder("Notes from earlier sessions on this project (written by Aura, kept on this phone; they may be out of date, so check before relying on them):\n")
+        val b = StringBuilder("Notes from earlier sessions on this project (written by Zauric, kept on this phone; they may be out of date, so check before relying on them):\n")
         handoff?.let { b.append(it.text.trim()).append('\n') }
         val keep = decisions.filter { !it.rejected }
         val no = decisions.filter { it.rejected }

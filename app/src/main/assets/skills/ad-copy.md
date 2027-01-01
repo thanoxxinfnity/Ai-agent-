@@ -50,4 +50,4 @@ about to go live, check their help page.
 - A competitor's name only when the user wants it and the statement is proven.
 - Mark your three favourites, say why in a few words, and offer another round.
 
-_Adapted from Madison (https://github.com/zernio-dev/madison), Copyright 2026 ZERNIO SOFTWARE SL, Apache License 2.0; changed for Aura._
+_Adapted from Madison (https://github.com/zernio-dev/madison), Copyright 2026 ZERNIO SOFTWARE SL, Apache License 2.0; changed for Zauric._

@@ -61,7 +61,7 @@ object AndroidActions {
         val n = NotificationCompat.Builder(app, App.CH_ASK).setSmallIcon(R.drawable.ic_sparkle).setContentTitle(title).setContentText(text.take(120))
             .setContentIntent(pi).setAutoCancel(true).build()
         app.getSystemService(NotificationManager::class.java).notify((title + text).hashCode(), n)
-        return "Aura is in the background, so a notification was posted. Tap it to continue"
+        return "Zauric is in the background, so a notification was posted. Tap it to continue"
     }
 
     fun share(app: App, f: File): String {
@@ -90,7 +90,7 @@ object AndroidActions {
         return "Link ${url.trim().take(100)}: " + launch(app, Intent(Intent.ACTION_VIEW, u), "Open link", url.trim())
     }
 
-    /** Images go to Pictures/Aura, everything else (APKs, zips) to Downloads/Aura. */
+    /** Images go to Pictures/Zauric, everything else (APKs, zips) to Downloads/Zauric. */
     fun saveToPhone(app: App, f: File): String {
         if (!isAllowed(app, f)) return "ERROR: that file cannot be saved."
         val mime = mimeOf(f)
@@ -99,12 +99,12 @@ object AndroidActions {
             val r = runCatching {
                 val values = ContentValues().apply {
                     put(MediaStore.MediaColumns.DISPLAY_NAME, f.name); put(MediaStore.MediaColumns.MIME_TYPE, mime)
-                    put(MediaStore.MediaColumns.RELATIVE_PATH, (if (image) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_DOWNLOADS) + "/Aura")
+                    put(MediaStore.MediaColumns.RELATIVE_PATH, (if (image) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_DOWNLOADS) + "/Zauric")
                 }
                 val coll = if (image) MediaStore.Images.Media.EXTERNAL_CONTENT_URI else MediaStore.Downloads.EXTERNAL_CONTENT_URI
                 val uri = app.contentResolver.insert(coll, values) ?: error("the gallery did not accept the file")
                 app.contentResolver.openOutputStream(uri)!!.use { out -> f.inputStream().use { it.copyTo(out) } }
-                (if (image) "Pictures" else "Downloads") + "/Aura/" + f.name
+                (if (image) "Pictures" else "Downloads") + "/Zauric/" + f.name
             }
             r.getOrNull()?.let { return "Saved to $it on the phone." }
         }

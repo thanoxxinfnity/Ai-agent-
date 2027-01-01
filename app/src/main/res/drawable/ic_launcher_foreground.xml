@@ -1,11 +1,12 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- Aura mark: a cloud (it works while you are away), an infinity loop (it keeps going) and a spark (the AI) -->
-    <path android:pathData="M33.70,67.30 C21.70,67.30 20.70,49.70 39.30,49.70 C38.10,38.30 45.70,32.30 54.10,32.30 C62.90,32.30 70.10,38.90 68.50,49.70 C86.10,49.70 86.10,67.70 74.10,67.70"
-        android:strokeColor="#FFF4F1EA" android:strokeWidth="2.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
-    <path android:pathData="M54.1,67.7 C59.7,59.7 71.7,59.7 71.7,67.7 C71.7,75.7 59.7,75.7 54.1,67.7 C48.5,59.7 36.5,59.7 36.5,67.7 C36.5,75.7 48.5,75.7 54.1,67.7 Z"
-        android:strokeColor="#FFF4F1EA" android:strokeWidth="2.6" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" />
-    <path android:pathData="M54.1,40.3 Q55.1,46.3 60.9,47.3 Q55.1,48.3 54.1,54.3 Q53.1,48.3 47.3,47.3 Q53.1,46.3 54.1,40.3 Z"
-        android:fillColor="#FFF4F1EA" />
+    <!-- Zauric mark: a golden Z with a spark at its tip -->
+    <path android:pathData="M38,41 H60 L38,70 H70" android:strokeWidth="7" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000">
+        <aapt:attr name="android:strokeColor">
+            <gradient android:type="linear" android:startX="36" android:startY="36" android:endX="74" android:endY="74"
+                android:startColor="#FFFFD58A" android:endColor="#FFD97757" />
+        </aapt:attr>
+    </path>
+    <path android:pathData="M73,31 Q74.2,38.8 82,40 Q74.2,41.2 73,49 Q71.8,41.2 64,40 Q71.8,38.8 73,31 Z" android:fillColor="#FFFFF4E0" />
 </vector>

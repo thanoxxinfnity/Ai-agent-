@@ -17,7 +17,7 @@ import java.io.File
 /**
  * The 3D studio (Settings > Headless Blender & Godot Studio): the user's own machine with Blender and Godot running headless. The AI
  * sculpts and exports models there (Blender's Python, .glb out), builds scenes and scripts and exports APKs (Godot), and gives the
- * user the files in the chat. Any address works (Aura's server behind a tunnel, a web terminal, the same machine as the sandbox);
+ * user the files in the chat. Any address works (Zauric's server behind a tunnel, a web terminal, the same machine as the sandbox);
  * a username and password are optional (HTTP Basic). In safe mode Blender and Godot never run at the same time there, so a
  * machine with 8 GB of memory is not asked to do two heavy things at once; the setup also installs them one after the other.
  */

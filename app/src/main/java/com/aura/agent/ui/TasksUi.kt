@@ -227,7 +227,7 @@ private fun TaskListView(vm: MainVM, chatId: String, tasks: List<ChatTask>, runn
             }
         }
         if (tasks.isEmpty()) item {
-            QuietPage(R.drawable.art_work, "For long work Aura writes its plan here and ticks each step off as it goes. You can add your own tasks too: Aura reads them and works on them with the rest.", "tasks-empty")
+            QuietPage(R.drawable.art_work, "For long work Zauric writes its plan here and ticks each step off as it goes. You can add your own tasks too: Zauric reads them and works on them with the rest.", "tasks-empty")
         }
         if (now.isNotEmpty()) {
             item { SectionLabel("In progress") }
@@ -291,7 +291,7 @@ private fun TaskDetail(vm: MainVM, chatId: String, t: ChatTask, onBack: () -> Un
                 IconBtn(R.drawable.ic_back, { vm.editTask(chatId, t.id, subject, desc); onBack() }, size = 36.dp, modifier = Modifier.testTag("task-back"))
                 Spacer(Modifier.width(4.dp))
                 Text("Task #${t.id}", color = A.dim, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                Text(if (t.byYou) "Added by you" else "Added by Aura", color = A.dim, fontSize = 12.sp)
+                Text(if (t.byYou) "Added by you" else "Added by Zauric", color = A.dim, fontSize = 12.sp)
             }
         }
         item {

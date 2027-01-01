@@ -324,7 +324,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     }
     fun go(r: Route) { route.value = r }
 
-    /** Mic dictation (Aura Speech-to-Text): the phone listens (online by default), the text lands in the message box, a model tidies it behind. */
+    /** Mic dictation (Zauric Speech-to-Text): the phone listens (online by default), the text lands in the message box, a model tidies it behind. */
     val dictation = com.aura.agent.agent.Dictation(a, com.aura.agent.agent.AndroidSpeechEngine(a) { a.extras.dictationEngine.value != "device" }, com.aura.agent.agent.AndroidStreams(a), viewModelScope)
 
     override fun onCleared() { dictation.release(); super.onCleared() }
@@ -482,7 +482,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** text, pictures or files shared to Aura from another app: a new chat with them in the message box, ready to send */
+    /** text, pictures or files shared to Zauric from another app: a new chat with them in the message box, ready to send */
     fun shareIn(text: String, uris: List<Uri>) {
         openChat(null)
         if (text.isNotBlank()) prefill.value = text.take(20_000)
@@ -606,11 +606,11 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         a.voice.error.value = com.aura.agent.agent.AndroidActions.share(a, f).takeIf { it.startsWith("ERROR") }.orEmpty()
     }
 
-    // ---- files kept outside the phone (Settings > Files Aura sends): the chat has a link, the file comes when it is wanted ----
+    // ---- files kept outside the phone (Settings > Files Zauric sends): the chat has a link, the file comes when it is wanted ----
     /** the file being downloaded for a preview or a save, for the card's spinner */
     val fetching = MutableStateFlow<String?>(null)
 
-    /** space taken by files Aura keeps on the phone (Settings > Files Aura sends) */
+    /** space taken by files Zauric keeps on the phone (Settings > Files Zauric sends) */
     fun phoneFilesBytes(): Long = java.io.File(a.filesDir, "generated").walkTopDown().filter { it.isFile }.sumOf { it.length() }
 
     fun openLink(att: Attachment) { att.url?.let { com.aura.agent.agent.AndroidActions.openUrl(a, it).takeIf { r -> r.startsWith("ERROR") }?.let { r -> attachMsg.value = r } } }
@@ -672,7 +672,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     fun saveFileToPhone(att: Attachment) {
         viewModelScope.launch(Dispatchers.IO) {
             if (att.remoteOnly) {
-                // straight to the phone's Downloads: the passing copy is removed, so Aura keeps nothing
+                // straight to the phone's Downloads: the passing copy is removed, so Zauric keeps nothing
                 val got = fetchRemote(att) ?: return@launch
                 attachMsg.value = com.aura.agent.agent.AndroidActions.saveToPhone(a, java.io.File(got.path))
                 java.io.File(got.path).delete()
@@ -756,7 +756,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
         val readable = runCatching { com.aura.agent.agent.FolderAccess.open(app, f).list("") != null }.getOrDefault(false)
         if (!readable) {
             extras.removeFolder(f.id)
-            return "Android does not let Aura open that folder (the Downloads folder and the top of the storage are blocked). Make a new folder with the file manager and pick that one."
+            return "Android does not let Zauric open that folder (the Downloads folder and the top of the storage are blocked). Make a new folder with the file manager and pick that one."
         }
         return "Connected ${f.name}."
     }
@@ -782,7 +782,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
                 if (list == null) browseError.value = "This folder cannot be opened any more. Remove it and add it again."
                 browseEntries.value = list.orEmpty().sortedWith(compareByDescending<com.aura.agent.agent.FolderEntry> { it.isDir }.thenBy { it.name.lowercase() })
             } catch (e: Exception) {
-                browseError.value = if (e is SecurityException) "Aura lost access to this folder. Remove it and add it again." else (e.message ?: "Could not read this folder.")
+                browseError.value = if (e is SecurityException) "Zauric lost access to this folder. Remove it and add it again." else (e.message ?: "Could not read this folder.")
                 browseEntries.value = emptyList()
             }
         }

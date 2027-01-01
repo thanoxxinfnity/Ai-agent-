@@ -67,8 +67,8 @@ class SandboxWindow(private val app: App) {
         val ok = c.updateServerIfOld(busyHere = busyElsewhere(null, sandboxId), force = true)
         val after = c.serverVersion()
         return when {
-            ok -> "Updated: your sandbox now runs Aura server v$after (it was v$before)."
-            before != null && after != null && CloudClient.lastUpdateError?.startsWith("up to date") == true -> "Your sandbox already runs the newest Aura server (v$after)."
+            ok -> "Updated: your sandbox now runs Zauric server v$after (it was v$before)."
+            before != null && after != null && CloudClient.lastUpdateError?.startsWith("up to date") == true -> "Your sandbox already runs the newest Zauric server (v$after)."
             else -> "Not updated: ${CloudClient.lastUpdateError ?: "unknown reason"}."
         }
     }
@@ -221,7 +221,7 @@ class SandboxWindow(private val app: App) {
             }
             put("light", app.extras.lightBrowser.value)
             if (app.extras.skillLibrary.value) { put("library", com.aura.agent.data.SkillLibrary.packed(app)); put("library_online", app.extras.skillOnline.value) }
-            // where the files it gives the user are kept (Settings > Files Aura sends): uploaded from there, the chat keeps a link
+            // where the files it gives the user are kept (Settings > Files Zauric sends): uploaded from there, the chat keeps a link
             FileStores.forSandbox(app)?.let { put("store", it) }
         }
     }
@@ -338,7 +338,7 @@ class SandboxWindow(private val app: App) {
                     // the task opened a browser: the chat shows it live; when the agent needs the user there, they are told
                     val ask = s("ask")
                     browsers.update { it + (chatId to LiveBrowser(id, ask)) }
-                    if (ask.isNotBlank()) dao.chat(chatId)?.let { c -> app.notifyApproval(chatId, ask, heading = "Aura needs you in the browser" + (if (c.title.isNotBlank()) " (${c.title.take(40)})" else "")) }
+                    if (ask.isNotBlank()) dao.chat(chatId)?.let { c -> app.notifyApproval(chatId, ask, heading = "Zauric needs you in the browser" + (if (c.title.isNotBlank()) " (${c.title.take(40)})" else "")) }
                 }
                 "error" -> failedText = s("d").let { if (app.store.onAura()) com.aura.agent.net.AuraOne.clean(it) else it }
             }
@@ -459,7 +459,7 @@ class SandboxWindow(private val app: App) {
             val key = "$chatId|$task|${a.id}"
             if (!relaying.add(key)) continue
             relayNote.value = if (a.kind == "tool") "Your phone is doing a step your sandbox cannot reach"
-                else if ("aura-one" in a.url) "Aura is working on your sandbox" else "Your sandbox cannot reach the AI provider, so your phone makes the model calls for it"
+                else if ("aura-one" in a.url) "Zauric is working on your sandbox" else "Your sandbox cannot reach the AI provider, so your phone makes the model calls for it"
             app.background { try { relayOne(chatId, task, a) } finally { relaying.remove(key) } }
         }
         follow(chatId)
@@ -687,7 +687,7 @@ class SandboxWindow(private val app: App) {
         Tandem.ended(app, row.chatId, error?.takeIf { it != STOPPED }, stopped = error == STOPPED)
         val chat = dao.chat(row.chatId)
         val asked = dao.messagesOnce(row.chatId).lastOrNull()?.takeIf { it.toolName == Ask.TOOL && !it.isError }?.let { Ask.parse(it.toolArgs) }
-        if (!app.foreground && error == null) { if (asked != null) app.notifyApproval(row.chatId, asked.text.take(300), heading = "Aura has a question") else app.cloud.notifyDone(chat?.title ?: "Aura") }
+        if (!app.foreground && error == null) { if (asked != null) app.notifyApproval(row.chatId, asked.text.take(300), heading = "Zauric has a question") else app.cloud.notifyDone(chat?.title ?: "Zauric") }
     }
 
     /** A chat still named after the first words of its prompt gets a real title, the way the phone's own runs name chats. */
@@ -778,7 +778,7 @@ class SandboxWindow(private val app: App) {
             val out = ArrayList<Pair<String, JsonElement>>()
             val steps = StringBuilder()
             // The steps never go as the assistant's own words: a weak model copies them into its answer instead of calling a tool. They
-            // go with the next user message, marked as Aura's log.
+            // go with the next user message, marked as Zauric's log.
             fun withSteps(c: JsonElement): JsonElement {
                 if (steps.isBlank()) return c
                 val log = steps.toString().let { if (it.length > STEP_CHARS) "...\n" + it.takeLast(STEP_CHARS) else it }.trim()

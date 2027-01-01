@@ -30,7 +30,7 @@ object Persist {
 
     /**
      * Some models cannot use the tool interface and write the call as text instead: {"tool":"web_search","query":"..."} or {"name":"read_lines","arguments":{...}},
-     * one per line or in a code block. When every such object names a tool Aura really has, they are returned as calls so the work goes on instead of stopping on the JSON.
+     * one per line or in a code block. When every such object names a tool Zauric really has, they are returned as calls so the work goes on instead of stopping on the JSON.
      */
     fun textCalls(text: String, known: Set<String>): List<com.aura.agent.net.ToolCall>? {
         var x = text.trim()

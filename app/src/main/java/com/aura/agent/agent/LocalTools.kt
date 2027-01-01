@@ -99,10 +99,10 @@ object LocalTools {
         val e = read.exceptionOrNull() as YtException?
         var seen = ""
         val note = when {
-            !app.extras.youtubeWatch.value -> "Aura did not watch the picture (switched off in Settings > YouTube), so what is only seen is not known."
-            key.isBlank() -> "Aura only read the words. To also watch the picture it needs a Google AI key (free at aistudio.google.com, saved in Settings as the Google AI provider)."
+            !app.extras.youtubeWatch.value -> "Zauric did not watch the picture (switched off in Settings > YouTube), so what is only seen is not known."
+            key.isBlank() -> "Zauric only read the words. To also watch the picture it needs a Google AI key (free at aistudio.google.com, saved in Settings as the Google AI provider)."
             else -> try { seen = VideoWatch.watch(key, id, question, read.getOrNull()?.durationSec, onStatus); "" }
-                catch (w: VideoWatch.WatchException) { "Aura could not watch the picture: ${w.message}" }
+                catch (w: VideoWatch.WatchException) { "Zauric could not watch the picture: ${w.message}" }
         }
         val v = read.getOrNull()
         if (v == null) return if (seen.isNotBlank()) "YouTube video: https://www.youtube.com/watch?v=$id\n\n${YouTube.SEEN}\n$seen"
@@ -186,7 +186,7 @@ object LocalTools {
         if (text.length > 100_000) return "ERROR: the text is too long for the clipboard (over 100,000 characters)."
         return try {
             val cm = ctx.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-            cm.setPrimaryClip(ClipData.newPlainText("Aura", text))
+            cm.setPrimaryClip(ClipData.newPlainText("Zauric", text))
             "Copied ${text.length} characters to the clipboard."
         } catch (e: Exception) { "ERROR: could not copy: ${e.message}" }
     }

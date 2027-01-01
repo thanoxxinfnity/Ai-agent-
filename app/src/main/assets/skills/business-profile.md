@@ -42,4 +42,4 @@ No passwords, keys, bank details or customers' personal data. If memory tools ar
 When the user mentions a new price, product or decision, offer to update the matching entry. A price older than about three months is checked
 before it is used in a text.
 
-_Adapted from Madison (https://github.com/zernio-dev/madison), Copyright 2026 ZERNIO SOFTWARE SL, Apache License 2.0; changed for Aura._
+_Adapted from Madison (https://github.com/zernio-dev/madison), Copyright 2026 ZERNIO SOFTWARE SL, Apache License 2.0; changed for Zauric._

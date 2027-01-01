@@ -393,7 +393,7 @@ print("GROUND verts", len(ground.data.vertices))
 # 5. 3D text, turned into a mesh so it exports
 bpy.ops.object.text_add(location=(-1.6, -3, 0.01))
 title = bpy.context.active_object
-title.data.body = "AURA"
+title.data.body = "GAME"
 title.data.extrude = 0.08
 title.data.size = 1.0
 title.data.align_x = 'LEFT'

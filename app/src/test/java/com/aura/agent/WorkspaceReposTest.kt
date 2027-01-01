@@ -165,6 +165,6 @@ class WorkspaceSettingsUiTest : UiBase() {
     @Test fun settings_show_the_built_in_workspace_with_a_zip_button_and_the_folders_sheet_opens_from_the_chat_menu() {
         rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
         rule.onNodeWithTag("chat-menu").performClick(); rule.waitForIdle(); rule.onNodeWithTag("menu-folders").performClick(); rule.waitForIdle()
-        assertTrue(text("Aura workspace")); rule.onNodeWithTag("workspace-zip").assertExists(); rule.onNodeWithTag("folder-add").assertExists()
+        assertTrue(text("Zauric workspace")); rule.onNodeWithTag("workspace-zip").assertExists(); rule.onNodeWithTag("folder-add").assertExists()
     }
 }

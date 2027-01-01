@@ -52,7 +52,7 @@ class AndroidControlToolTest {
     @Test fun without_the_accessibility_service_every_screen_tool_explains_how_to_switch_it_on() {
         AndroidControl.backend = null
         for (t in listOf("android_screen" to "{}", "android_click" to """{"number":1}""", "android_type" to """{"text":"x"}""", "android_scroll" to "{}", "android_press" to """{"button":"back"}""")) {
-            val r = call(t.first, t.second); assertTrue("${t.first}: $r", r.startsWith("ERROR: Aura's accessibility service is off"))
+            val r = call(t.first, t.second); assertTrue("${t.first}: $r", r.startsWith("ERROR: Zauric's accessibility service is off"))
         }
         assertTrue(asked.isEmpty())
     }

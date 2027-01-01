@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Aura 3D Studio: installs (or checks) headless Blender and Godot on this machine, one after the other, so a small machine
+# Zauric 3D Studio: installs (or checks) headless Blender and Godot on this machine, one after the other, so a small machine
 # (8 GB of memory) is never asked to do two heavy things at once. Everything goes under ~/aura-studio; commands are linked in
 # ~/aura-studio/bin. Run again at any time: what is already there is only checked.
 #

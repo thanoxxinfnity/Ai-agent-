@@ -55,8 +55,8 @@ class GatewayOffloadUnitTest {
 
     @Test fun the_body_asks_for_streaming_and_four_automatic_continuations() {
         val p = Provider("p", "P", "https://api.example.com/v1", "FAKE-KEY", models = listOf("m"))
-        val b = Gateway.body(listOf("system" to "be Aura", "user" to "hi"), p, "m", "", "")
-        assertEquals("be Aura", b["system"]!!.jsonPrimitive.content)
+        val b = Gateway.body(listOf("system" to "be Zauric", "user" to "hi"), p, "m", "", "")
+        assertEquals("be Zauric", b["system"]!!.jsonPrimitive.content)
         assertTrue(b["stream"]!!.jsonPrimitive.boolean); assertTrue(b["autoContinue"]!!.jsonPrimitive.boolean)
         assertEquals(4, b["maxContinues"]!!.jsonPrimitive.int)
     }

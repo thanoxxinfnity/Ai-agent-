@@ -54,10 +54,10 @@ class TeamModelsTest {
         val other = ModelIdentity.line("gpt-6.3-ultra", "")
         assertTrue(other, other.contains("Model in use: gpt-6.3-ultra.") && other.contains("if it shows nothing, say you do not know") && !other.contains("Anthropic"))
         assertEquals("", ModelIdentity.line("", "Gate"))
-        val sys = "You are Aura." + line + "\n\nThe user's selected app language is English."
+        val sys = "You are Zauric." + line + "\n\nThe user's selected app language is English."
         val swapped = ModelIdentity.swap(sys, "Backup", "gemini-4-carbon")
         assertTrue(swapped, swapped.contains("Model in use: gemini-4-carbon (through Backup)") && !swapped.contains("claude-fable") && !swapped.contains("Anthropic"))
-        assertTrue("the rest of the prompt stays", swapped.startsWith("You are Aura.") && swapped.endsWith("The user's selected app language is English."))
+        assertTrue("the rest of the prompt stays", swapped.startsWith("You are Zauric.") && swapped.endsWith("The user's selected app language is English."))
         assertEquals("a prompt without the line is left alone", "You are a member.", ModelIdentity.swap("You are a member.", "Backup", "x"))
         assertEquals("the old helper says the same", line, com.aura.agent.agent.AgentRunner.identityLine("claude-fable-5-2", "Gate"))
     }
@@ -92,7 +92,7 @@ class TeamModelsTest {
             app.store.upsertProvider(Provider("pa", "Main", server.url("/v1").toString().trimEnd('/'), "k", models = listOf("claude-fable-5-2"), defaultModel = "claude-fable-5-2", fallbackId = "pb"))
             app.store.upsertProvider(Provider("pb", "Spare", server.url("/b/v1").toString().trimEnd('/'), "k", models = listOf("gemini-4-carbon"), defaultModel = "gemini-4-carbon"))
             app.store.select("pa", "claude-fable-5-2")
-            val system = "You are Aura." + ModelIdentity.line("claude-fable-5-2", "Main") + "\n\nReply briefly."
+            val system = "You are Zauric." + ModelIdentity.line("claude-fable-5-2", "Main") + "\n\nReply briefly."
             val out = StringBuilder()
             runBlocking { LlmRouter.stream(app.store, system, listOf(LlmMsg("user", "who are you?")), emptyList()) { out.append(it) } }
             assertEquals("from the backup", out.toString())
@@ -114,7 +114,7 @@ class TeamModelsTest {
             app.store.upsertProvider(Provider("pa", "Only", server.url("/v1").toString().trimEnd('/'), "k", models = listOf("small-mini", "big-ultra-pro"), defaultModel = "small-mini"))
             app.store.select("pa", "small-mini")
             app.store.setAuto(true)
-            val system = "You are Aura." + ModelIdentity.line("small-mini", "Only")
+            val system = "You are Zauric." + ModelIdentity.line("small-mini", "Only")
             runBlocking { LlmRouter.stream(app.store, system, listOf(LlmMsg("user", "debug this crash in my kotlin app and refactor the module")), emptyList()) { } }
             val b = Json.parseToJsonElement(seen.single()).jsonObject
             val model = b["model"]!!.jsonPrimitive.content

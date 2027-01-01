@@ -311,15 +311,15 @@ class AndroidToolsTest {
 
     @Test fun apk_download_then_share_flow() {
         val apk = ByteArray(3000) { (it % 251).toByte() }
-        m.webRoutes = { r, _ -> if (r.path == "/dl/Aura.apk") MockResponse().setHeader("Content-Type", "application/vnd.android.package-archive").setBody(okio.Buffer().write(apk)) else null }
+        m.webRoutes = { r, _ -> if (r.path == "/dl/Zauric.apk") MockResponse().setHeader("Content-Type", "application/vnd.android.package-archive").setBody(okio.Buffer().write(apk)) else null }
         val base = m.server.url("/").toString().trimEnd('/')
         val c = ctx()
-        val out = run("download_file", """{"url":"$base/dl/Aura.apk"}""", c)
-        assertTrue(out, out.startsWith("Downloaded Aura.apk"))
-        assertArrayEquals(apk, File(app.filesDir, "downloads/Aura.apk").readBytes())
+        val out = run("download_file", """{"url":"$base/dl/Zauric.apk"}""", c)
+        assertTrue(out, out.startsWith("Downloaded Zauric.apk"))
+        assertArrayEquals(apk, File(app.filesDir, "downloads/Zauric.apk").readBytes())
         val att = c.produced.single(); assertEquals("binary", att.kind); assertEquals("application/vnd.android.package-archive", att.mime)
         app.foreground = true
-        val shared = run("share_file", """{"name":"Aura.apk"}""")
+        val shared = run("share_file", """{"name":"Zauric.apk"}""")
         assertTrue(shared, shared.contains("opened now"))
     }
 

@@ -60,7 +60,7 @@ object TaskList {
         else -> null
     }
 
-    private fun who(byYou: Boolean) = if (byYou) "by you" else "by Aura"
+    private fun who(byYou: Boolean) = if (byYou) "by you" else "by Zauric"
 
     private fun noted(t: ChatTask, text: String, now: Long) = t.copy(updatedAt = now, notes = (t.notes + TaskNote(now, text)).takeLast(HISTORY_MAX))
 

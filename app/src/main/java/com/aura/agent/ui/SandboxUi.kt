@@ -122,7 +122,7 @@ fun MoreSandboxes(vm: MainVM) {
         if (total > 1) CardRow(Modifier.padding(top = 4.dp)) {
             Column(Modifier.weight(1f)) {
                 Text("Use a free sandbox without asking", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-                Text("Off: when a task needs a sandbox and the chat's own one is busy (or it has none yet), Aura asks which one to use, in the chat and as a notification. On: it takes a free one by itself. A chat keeps its sandbox while it is free, because its files are there.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
+                Text("Off: when a task needs a sandbox and the chat's own one is busy (or it has none yet), Zauric asks which one to use, in the chat and as a notification. On: it takes a free one by itself. A chat keeps its sandbox while it is free, because its files are there.", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp)
             }
             AuraSwitch(pick == "free", "sandbox-pick-free") { vm.extras.setSandboxPick(if (it) "free" else "ask") }
         }
@@ -160,7 +160,7 @@ private fun SandboxForm(vm: MainVM, start: SandboxConn, onDone: () -> Unit) {
         Field("Sandbox (tunnel URL)", url, { url = it; note = "" }, placeholder = "https://your-tunnel.example.com", mono = true, tag = "sandbox-new-url")
         Field("Username (optional)", user, { user = it; note = "" }, placeholder = "only if the tunnel has a login", mono = true, tag = "sandbox-new-user")
         Field(if (!isNew && start.pass.isNotEmpty()) "Password (optional, leave empty to keep the saved one)" else "Password (optional)", pass, { pass = it; note = "" }, placeholder = "password", secret = true, mono = true, tag = "sandbox-new-pass")
-        Text("Any address works: Aura's server behind any tunnel, or a web terminal from your host (ttyd, GoTTY, a Jupyter link). Most tunnels have no login: leave the username and password empty.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+        Text("Any address works: Zauric's server behind any tunnel, or a web terminal from your host (ttyd, GoTTY, a Jupyter link). Most tunnels have no login: leave the username and password empty.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
         if (note.isNotBlank()) Text(note, color = if (bad) A.danger else A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.testTag("sandbox-form-note"))
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
             PillButton(if (testing) "Testing..." else "Test", {
@@ -177,7 +177,7 @@ private fun SandboxForm(vm: MainVM, start: SandboxConn, onDone: () -> Unit) {
                     testing = false
                     bad = why != null
                     val term = com.aura.agent.net.TermBridges.kindOf(com.aura.agent.net.SandboxAddress.parse(conn.url).base)
-                    note = why?.let { "It did not answer: $it." } ?: ("It works" + (term?.let { " (a ${it.label} web terminal: Aura runs its own server inside it)" } ?: "") + (v?.let { ": Aura server v$it" } ?: "") + (if (busy != null && busy > 0) ", busy with $busy task(s) now." else ", free now.") + (disk?.let { " Disk: $it." } ?: ""))
+                    note = why?.let { "It did not answer: $it." } ?: ("It works" + (term?.let { " (a ${it.label} web terminal: Zauric runs its own server inside it)" } ?: "") + (v?.let { ": Zauric server v$it" } ?: "") + (if (busy != null && busy > 0) ", busy with $busy task(s) now." else ", free now.") + (disk?.let { " Disk: $it." } ?: ""))
                 }
             }, primary = false, modifier = Modifier.testTag("sandbox-new-test"))
             PillButton("Save", {

@@ -4,7 +4,7 @@ import com.aura.agent.data.Provider
 import kotlinx.serialization.json.*
 
 /**
- * Request formats other than OpenAI's: Anthropic Messages and Google Gemini. Each one maps Aura's own messages (system prompt, text,
+ * Request formats other than OpenAI's: Anthropic Messages and Google Gemini. Each one maps Zauric's own messages (system prompt, text,
  * images, tool calls and tool results) and tools onto what that API expects. The key and the user's headers are added by Llm, not here.
  */
 object WireBodies {

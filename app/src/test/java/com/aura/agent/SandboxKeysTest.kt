@@ -316,7 +316,7 @@ class SandboxKeysAppTest {
             val app = app(s.url("/").toString().trimEnd('/'))
             CloudClient.bundledScript = { "VERSION = \"14\"" }
             val msg = app.window.updateServerNow()
-            assertTrue(msg, msg.startsWith("Your sandbox already runs the newest Aura server (v999)"))
+            assertTrue(msg, msg.startsWith("Your sandbox already runs the newest Zauric server (v999)"))
         } finally { s.shutdown(); CloudClient.bundledScript = before }
     }
 }

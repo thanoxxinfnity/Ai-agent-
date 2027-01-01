@@ -25,9 +25,9 @@ import javax.crypto.Mac
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * Where the files the sandbox gives the user are kept (Settings > Files Aura sends). Outside the phone the sandbox uploads them
+ * Where the files the sandbox gives the user are kept (Settings > Files Zauric sends). Outside the phone the sandbox uploads them
  * itself and the chat keeps only a link; the app downloads a file when the user opens or saves it, into a passing copy or the
- * phone's Downloads, so Aura itself stays small.
+ * phone's Downloads, so Zauric itself stays small.
  */
 object FileStores {
     /** big downloads and uploads: each step may take a while, the whole has no limit */
@@ -84,8 +84,8 @@ object FileStores {
             }
             else -> Request.Builder().url(url)
         }
-        slow.newCall(b.header("User-Agent", "Aura").build()).execute().use { r ->
-            if (!r.isSuccessful) error(when (r.code) { 401, 403 -> "access was refused (${r.code}). Check the sign-in in Settings > Files Aura sends."; 404 -> "the file is not there any more (404)"; else -> "the download failed (${r.code})" })
+        slow.newCall(b.header("User-Agent", "Zauric").build()).execute().use { r ->
+            if (!r.isSuccessful) error(when (r.code) { 401, 403 -> "access was refused (${r.code}). Check the sign-in in Settings > Files Zauric sends."; 404 -> "the file is not there any more (404)"; else -> "the download failed (${r.code})" })
             dest.parentFile?.mkdirs()
             dest.outputStream().use { out -> r.body!!.byteStream().use { it.copyTo(out) } }
         }
@@ -110,7 +110,7 @@ object FreeHost {
                 extra.forEach { (k, v) -> addFormDataPart(k, v) }
                 addFormDataPart(field, f.name, f.asRequestBody(mime.toMediaTypeOrNull()))
             }.build()
-            client.newCall(Request.Builder().url(url).header("User-Agent", "Aura").post(body).build()).execute().use { it.code to it.body!!.string().trim() }
+            client.newCall(Request.Builder().url(url).header("User-Agent", "Zauric").post(body).build()).execute().use { it.code to it.body!!.string().trim() }
         }.getOrElse { 0 to (it.message ?: "no answer") }
         if (f.length() <= CATBOX_MAX) {
             val (code, text) = post(catbox, "fileToUpload", listOf("reqtype" to "fileupload", "userhash" to ""))
@@ -130,7 +130,7 @@ object FreeHost {
 
 /**
  * Google Drive sign-in for a phone app without a browser redirect: the user's own Google Cloud keys (a client ID and secret of the
- * "TVs and Limited Input devices" kind) and a short code they enter on Google's page. Only the drive.file scope: Aura sees only
+ * "TVs and Limited Input devices" kind) and a short code they enter on Google's page. Only the drive.file scope: Zauric sees only
  * the files it made. An API key alone cannot save files to anyone's Drive; Google needs this one sign-in.
  */
 object DriveAuth {
@@ -143,7 +143,7 @@ object DriveAuth {
 
     private fun form(url: String, vararg fields: Pair<String, String>): Pair<Int, JsonObject> {
         val body = FormBody.Builder().apply { fields.forEach { (k, v) -> add(k, v) } }.build()
-        return Http.client.newCall(Request.Builder().url(url).header("User-Agent", "Aura").post(body).build()).execute().use { r ->
+        return Http.client.newCall(Request.Builder().url(url).header("User-Agent", "Zauric").post(body).build()).execute().use { r ->
             r.code to (runCatching { Json.parseToJsonElement(r.body!!.string()).jsonObject }.getOrDefault(JsonObject(emptyMap())))
         }
     }
@@ -169,7 +169,7 @@ object DriveAuth {
         while (System.currentTimeMillis() < until) {
             delay(sleepMs(interval))
             val (code, o) = withContext(Dispatchers.IO) { form("$oauth/token", "client_id" to clientId.trim(), "client_secret" to secret.trim(), "device_code" to c.device, "grant_type" to DEVICE_GRANT) }
-            if (code in 200..299) return o.s("refresh_token") ?: error("Google gave no lasting sign-in. Remove Aura from your Google account's connected apps and sign in again.")
+            if (code in 200..299) return o.s("refresh_token") ?: error("Google gave no lasting sign-in. Remove Zauric from your Google account's connected apps and sign in again.")
             when (o.s("error")) {
                 "authorization_pending" -> {}
                 "slow_down" -> interval += 5
@@ -186,7 +186,7 @@ object DriveAuth {
 
     /** A working access token from the saved sign-in (kept in memory until shortly before it ends). */
     suspend fun accessToken(c: FileStoreConfig): String = withContext(Dispatchers.IO) {
-        if (!c.driveReady) error("Google Drive is not signed in (Settings > Files Aura sends).")
+        if (!c.driveReady) error("Google Drive is not signed in (Settings > Files Zauric sends).")
         cached?.let { (r, t, until) -> if (r == c.driveRefresh && System.currentTimeMillis() < until) return@withContext t }
         val (code, o) = form("$oauth/token", "client_id" to c.driveClientId, "client_secret" to c.driveSecret, "refresh_token" to c.driveRefresh, "grant_type" to "refresh_token")
         val tok = o.s("access_token")
@@ -195,14 +195,14 @@ object DriveAuth {
         tok
     }
 
-    /** After the sign-in: the "Aura" folder files go into, and the account's address to show. */
+    /** After the sign-in: the "Zauric" folder files go into, and the account's address to show. */
     suspend fun setup(c: FileStoreConfig): FileStoreConfig = withContext(Dispatchers.IO) {
         val tok = accessToken(c)
         val folder = if (c.driveFolder.isNotBlank()) c.driveFolder else {
-            val body = buildJsonObject { put("name", "Aura"); put("mimeType", "application/vnd.google-apps.folder") }.toString().toRequestBody(Http.JSON)
+            val body = buildJsonObject { put("name", "Zauric"); put("mimeType", "application/vnd.google-apps.folder") }.toString().toRequestBody(Http.JSON)
             Http.client.newCall(Request.Builder().url("$api/drive/v3/files?fields=id").header("Authorization", "Bearer $tok").post(body).build()).execute().use { r ->
                 val o = runCatching { Json.parseToJsonElement(r.body!!.string()).jsonObject }.getOrDefault(JsonObject(emptyMap()))
-                if (!r.isSuccessful) error("Drive did not make the Aura folder (${r.code}). Is the Google Drive API turned on in your Google Cloud project?")
+                if (!r.isSuccessful) error("Drive did not make the Zauric folder (${r.code}). Is the Google Drive API turned on in your Google Cloud project?")
                 o.s("id").orEmpty()
             }
         }
@@ -256,7 +256,7 @@ object S3Sign {
     suspend fun check(c: FileStoreConfig): String? = withContext(Dispatchers.IO) {
         runCatching {
             val url = presign(c, "PUT", "aura/aura-check.txt", 300)
-            Http.client.newCall(Request.Builder().url(url).header("User-Agent", "Aura").put("Aura can keep files here.".toRequestBody("text/plain".toMediaTypeOrNull())).build()).execute().use { r ->
+            Http.client.newCall(Request.Builder().url(url).header("User-Agent", "Zauric").put("Zauric can keep files here.".toRequestBody("text/plain".toMediaTypeOrNull())).build()).execute().use { r ->
                 if (r.isSuccessful) null else {
                     val body = r.body?.string().orEmpty()
                     "the storage said ${r.code}: " + (Regex("<Message>(.*?)</Message>").find(body)?.groupValues?.get(1) ?: Regex("<Code>(.*?)</Code>").find(body)?.groupValues?.get(1) ?: body.take(120))

@@ -24,7 +24,7 @@ import com.aura.agent.Route
 import com.aura.agent.agent.MemoryRules
 import com.aura.agent.data.MemoryEntity
 
-/** What Aura remembers across chats: view, edit, add and delete. */
+/** What Zauric remembers across chats: view, edit, add and delete. */
 @Composable
 fun MemoryScreen(vm: MainVM) {
     val items by vm.memories.collectAsState()
@@ -42,7 +42,7 @@ fun MemoryScreen(vm: MainVM) {
         LazyColumn(Modifier.weight(1f).testTag("memory-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
             item {
                 Text(
-                    "Aura reads these in every new chat, so you never have to repeat yourself. Edit or delete anything. Passwords and keys are never saved.",
+                    "Zauric reads these in every new chat, so you never have to repeat yourself. Edit or delete anything. Passwords and keys are never saved.",
                     color = A.dim, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
                 )
                 if (pinned.isNotBlank()) Row(
@@ -68,7 +68,7 @@ fun MemoryScreen(vm: MainVM) {
                         BasicTextField(query, { query = it }, singleLine = true, textStyle = TextStyle(color = A.text, fontSize = 15.sp, fontFamily = BodyFont), cursorBrush = SolidColor(A.accent), modifier = Modifier.fillMaxWidth())
                     }
                 }
-                if (items.isEmpty()) QuietPage(R.drawable.art_book, "Tell Aura to remember something, or add one with the plus button.", "memory-empty", "No memories yet")
+                if (items.isEmpty()) QuietPage(R.drawable.art_book, "Tell Zauric to remember something, or add one with the plus button.", "memory-empty", "No memories yet")
             }
             grouped.forEach { (cat, list) ->
                 item(key = "h-$cat") { Text(cat.uppercase(), color = A.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 14.dp, bottom = 6.dp, start = 4.dp)) }
@@ -124,7 +124,7 @@ fun MemoryScreen(vm: MainVM) {
         AlertDialog(
             onDismissRequest = { deleting = null }, containerColor = A.surface,
             title = { Text("Forget this?", fontFamily = HeadFont) },
-            text = { Text("\"${m.key}\" will be deleted and Aura will no longer remember it.", color = A.dim, fontSize = 14.sp) },
+            text = { Text("\"${m.key}\" will be deleted and Zauric will no longer remember it.", color = A.dim, fontSize = 14.sp) },
             confirmButton = { TextButton({ vm.deleteMemory(m.key); deleting = null }, modifier = Modifier.testTag("memory-confirm-delete")) { Text("Delete", color = A.danger) } },
             dismissButton = { TextButton({ deleting = null }) { Text("Cancel", color = A.dim) } },
         )

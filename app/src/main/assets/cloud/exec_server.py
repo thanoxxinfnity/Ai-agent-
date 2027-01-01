@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Aura exec server. Inside a GitHub Codespace this runs on a private forwarded port (GitHub authenticates every
+"""Zauric exec server. Inside a GitHub Codespace this runs on a private forwarded port (GitHub authenticates every
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "52"
+VERSION = "53"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,7 +26,7 @@ MAX_JOB_BUF = 5_000_000
 JOB_TTL_SEC = 3600
 
 # The disk. A rented machine often has a limit of its own that df does not show (df shows the whole host's disk), and the host stops
-# the machine when the limit is passed. So the real use is measured, Aura's leftovers are cleaned when space runs low, and a command
+# the machine when the limit is passed. So the real use is measured, Zauric's leftovers are cleaned when space runs low, and a command
 # that is about to fill the disk is stopped: one failed command instead of a machine that is switched off.
 DISK_ROOT = os.environ.get("AURA_DISK_ROOT", "/")
 DISK = {"used": None, "at": 0, "written": 0, "cleaned": 0, "freed": 0}   # used: MB; written: what programs had written by then
@@ -972,7 +972,7 @@ def _browser_tool(name, a, task):
             if re.search(r"net::ERR_(CONNECTION_(CLOSED|RESET|REFUSED|TIMED_OUT)|TUNNEL_CONNECTION_FAILED|PROXY_CONNECTION_FAILED|EMPTY_RESPONSE|TIMED_OUT)", out):
                 return ("ERROR: the browser works, but this machine's network did not let it reach %s (some sandbox hosts let only a few "
                         "sites through). %s\n%s" % (_host(url) or url,
-                        "Aura's phone app carries such sites for it while it is open: ask the user to keep Aura open on the phone, then try again."
+                        "Zauric's phone app carries such sites for it while it is open: ask the user to keep Zauric open on the phone, then try again."
                         if _root(task).get("relay") else "Try a site this machine can reach, or run the task on another sandbox.", out[:600])), True
             return ("ERROR: the browser could not open the page.\n%s\nIf the browser itself did not start, install it with: "
                     "npx -y playwright install --with-deps chromium (or: sudo apt-get install -y chromium), then call browser_open again." % out), True
@@ -1182,7 +1182,7 @@ def _agent_event(task, ev):
         task["events"].append(ev)
 
 
-UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 Aura"
+UA = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36 Zauric"
 
 
 class ProviderHTTPError(Exception):
@@ -1731,7 +1731,7 @@ def _strip_calls(text):
 # ---- a step log written as an answer. The model is told which tools ran before in this chat; a weak model sometimes copies that list, or
 # writes "- bash {...}" in its style, instead of calling the tool. Such lines are never shown; the model is told to call the tool.
 # The app does the same (StepEcho.kt).
-_SE_HEAD = re.compile(r"^[^\w\n`]{0,6}(?:steps i already took\b|\[?aura log\b)[^\n]*", re.I | re.M)
+_SE_HEAD = re.compile(r"^[^\w\n`]{0,6}(?:steps i already took\b|\[?(?:zauric|aura) log\b)[^\n]*", re.I | re.M)
 _SE_LINE = re.compile(r"^[ \t]*(?:[-*\u2022][ \t]*)?`?(?:bash|read_file|write_file|edit_file|list_dir|search_files|web_search|research|fetch_url|send_file|send_release_apk|generate_image|use_skill|find_skills|ask_user|schedule_check|watch(?:_stop)?|job_(?:output|stop|list)|task_(?:create|update|list)|team_assign|make_game_apk|read_lines|edit_file_diff|web_fetch|agent_browser|(?:cloud|folder|browser|studio|github)_\w+|mcp__\w+)`?[ \t]+\{[ \t]*\"[^\n]*(?:\n|$)", re.M)
 _SE_MORE = re.compile(r"[ \t]*(?:[-*\u2022]|\(note\)|\.\.\.|->|\])")
 
@@ -1951,7 +1951,7 @@ def _phone_tool(task, name, a):
     ans = _ask_phone(_root(task), task, {"kind": "tool", "name": name, "args": a, "call": task.get("cur_call") or "", "url": ""},
                      "Working in your 3D studio" if name.startswith("studio_") else
                      ("Your phone is using %s (MCP)" % name.split("__")[1]) if name.startswith("mcp__") else "Your phone is running " + name,
-                     "the phone did not run %s (open Aura so it can)" % name)
+                     "the phone did not run %s (open Zauric so it can)" % name)
     if ans.get("error"):
         return "ERROR: %s" % ans["error"], True
     return str(ans.get("text") or ""), bool(ans.get("err"))
@@ -1963,7 +1963,7 @@ def _phone_tool_names(task):
 
 # ---------- the 3D studio (Settings > Headless Blender & Godot Studio), driven from this machine ----------
 # The app sends where the studio is and its login; this machine runs Blender and Godot there itself, so a long render or an APK
-# export goes on when the phone loses its network. The studio can be this same machine (run here), another Aura server (its HTTP
+# export goes on when the phone loses its network. The studio can be this same machine (run here), another Zauric server (its HTTP
 # API) or a web terminal (ttyd, GoTTY, Jupyter: opened the way a browser does, with the relay typed in, as the app does it). Only
 # when this machine cannot reach the studio at all does the phone do it, as before.
 STUDIO_NAMES = ("studio_blender", "studio_godot", "studio_shell", "studio_send_file")
@@ -2067,7 +2067,7 @@ class _StudioLocal:
 
 
 class _StudioRemote:
-    """an Aura server on the studio machine; [request] reaches it (directly, or through a web terminal)"""
+    """a Zauric server on the studio machine; [request] reaches it (directly, or through a web terminal)"""
     label = "your 3D studio"
 
     def request(self, method, path, body=None, timeout=60, sink=None, ctype=None):
@@ -2086,7 +2086,7 @@ class _StudioRemote:
         try:
             return json.loads(out)
         except Exception:
-            raise StudioDown("the address does not answer as Aura's server")
+            raise StudioDown("the address does not answer as Zauric's server")
 
     def start(self, cmd, timeout):
         code, out = self.request("POST", "/exec_start", json.dumps({"cmd": cmd, "timeout": timeout}).encode(), 60, ctype="application/json")
@@ -2119,7 +2119,7 @@ class _StudioRemote:
 
 
 class _StudioHttp(_StudioRemote):
-    """the studio runs Aura's server at its address (a tunnel, a public port)"""
+    """the studio runs Zauric's server at its address (a tunnel, a public port)"""
 
     def __init__(self, base, auth, token):
         self.base, self.auth, self.token = base, auth, token
@@ -2290,7 +2290,7 @@ class _WS:
 
 class _StudioTerm(_StudioRemote):
     """The studio is a web terminal (ttyd, GoTTY, Jupyter): it is opened the way a browser does, the relay (aura_relay.py, sent by
-    the app) is typed in, and the Aura server it starts there (on 127.0.0.1) answers every request through it, as the app does it."""
+    the app) is typed in, and the Zauric server it starts there (on 127.0.0.1) answers every request through it, as the app does it."""
     CHUNK = 16 * 1024
 
     def __init__(self, base, auth, token, kind, relay):
@@ -2480,7 +2480,7 @@ class _StudioTerm(_StudioRemote):
         self.closed_why, self.outputs, self.acc, self.noise = None, 0, "", ""
         self.ready_ev.clear()
         if not self.relay:
-            raise StudioDown("the app did not send the relay a web terminal needs; update Aura on the phone")
+            raise StudioDown("the app did not send the relay a web terminal needs; update Zauric on the phone")
         prep = self._prepare()
         path = ("/terminals/websocket/" + prep + ("?token=" + urllib.parse.quote(self.token) if self.token else "")) if self.kind == "jupyter" else "/ws"
         try:
@@ -2519,7 +2519,7 @@ class _StudioTerm(_StudioRemote):
                 raise StudioDown(self.closed_why)
             t = self._tail()
             if "python3" in t and ("not found" in t or "No such file" in t):
-                raise StudioDown("the web terminal has no python3, which Aura needs there (apt-get install -y python3)")
+                raise StudioDown("the web terminal has no python3, which Zauric needs there (apt-get install -y python3)")
             raise StudioDown("the relay did not start in the web terminal (it shows: %s)" % (t[-200:].strip() or "nothing"))
         self._ensure_server()
 
@@ -2553,7 +2553,7 @@ class _StudioTerm(_StudioRemote):
         return q
 
     def _ensure_server(self):
-        """the Aura server on the studio: the one running there, else this machine's own copy started now (on 127.0.0.1)"""
+        """the Zauric server on the studio: the one running there, else this machine's own copy started now (on 127.0.0.1)"""
         for port in (8787, 8797, 8807):
             h = self._op({"op": "health", "port": port})
             if '"ok": true' in h or '"ok":true' in h:
@@ -2565,8 +2565,8 @@ class _StudioTerm(_StudioRemote):
             started = self._op({"op": "start", "port": port, "s": script}, 60)
             if '"ok": true' in started or '"ok":true' in started:
                 return
-            raise StudioDown("Aura's server did not start in the web terminal: " + started[:200])
-        raise StudioDown("the ports Aura uses there (8787, 8797, 8807) are all taken by other programs")
+            raise StudioDown("Zauric's server did not start in the web terminal: " + started[:200])
+        raise StudioDown("the ports Zauric uses there (8787, 8797, 8807) are all taken by other programs")
 
     def _ensure_open(self):
         if self.ready and self.ws is not None:
@@ -2614,7 +2614,7 @@ class _StudioTerm(_StudioRemote):
 
 
 def _studio_kind(base, auth, token):
-    """what answers at the studio's address: Aura's server ("aura") or a web terminal ("ttyd", "gotty", "jupyter")"""
+    """what answers at the studio's address: Zauric's server ("aura") or a web terminal ("ttyd", "gotty", "jupyter")"""
     h = dict(TUNNEL_HEADERS)
     if auth:
         h["Authorization"] = auth
@@ -2647,7 +2647,7 @@ def _studio_kind(base, auth, token):
     if refused:
         raise StudioDown("your 3D studio refused the login (HTTP %d): check its username and password in Settings > Headless Blender & "
                          "Godot Studio" % refused)
-    raise StudioDown("the address does not answer as Aura's server or a web terminal (ttyd, GoTTY, Jupyter)")
+    raise StudioDown("the address does not answer as Zauric's server or a web terminal (ttyd, GoTTY, Jupyter)")
 
 
 def _studio_conn(cfg):
@@ -2939,7 +2939,7 @@ class _RemoteMcp:
         self.session, self.n, self.lock, self.sse, self.tools = None, 0, threading.Lock(), None, []
 
     def _hdr(self, extra):
-        h = {"User-Agent": "Aura"}
+        h = {"User-Agent": "Zauric"}
         h.update(extra)
         h.update(self.headers)
         return h
@@ -3032,7 +3032,7 @@ class _RemoteMcp:
     def initialize(self):
         self.session = None
         self.close()
-        params = {"protocolVersion": MCP_PROTOCOL, "capabilities": {}, "clientInfo": {"name": "Aura", "version": "1.0"}}
+        params = {"protocolVersion": MCP_PROTOCOL, "capabilities": {}, "clientInfo": {"name": "Zauric", "version": "1.0"}}
         if not urllib.parse.urlparse(self.url).path.rstrip("/").endswith("/sse"):
             try:
                 self.rpc("initialize", params, True)
@@ -3312,7 +3312,7 @@ def _image_pollinations(prompt, w, h, seed, status=None):
     for i in range(4):
         wait = 0
         try:
-            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Aura)"}), timeout=120) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0 (Zauric)"}), timeout=120) as r:
                 ct = (r.headers.get("Content-Type") or "").lower()
                 data = r.read((15 << 20) + 1)
             if len(data) > 15 << 20:
@@ -3357,7 +3357,7 @@ def _image_openai(ep, prompt, w, h):
             if item.get("b64_json"):
                 return base64.b64decode(item["b64_json"])
             if item.get("url"):
-                with urllib.request.urlopen(urllib.request.Request(item["url"], headers={"User-Agent": "Aura"}), timeout=120) as r:
+                with urllib.request.urlopen(urllib.request.Request(item["url"], headers={"User-Agent": "Zauric"}), timeout=120) as r:
                     return r.read((15 << 20) + 1)
             raise ImageError("%s answered without an image." % name)
         except urllib.error.HTTPError as e:
@@ -3460,7 +3460,7 @@ IMAGE_TOOL = _fn("generate_image", "Make a picture from a text prompt (an app ic
 def _relay(root, task, url, payload):
     a = _ask_phone(root, task, {"kind": "model", "url": url, "body": payload}, "Thinking (your phone reaches the model for this machine)",
                    "this machine cannot reach the model's provider, and the phone did not make the call for it "
-                   "(open Aura so it can, or use a model whose provider this machine can reach)")
+                   "(open Zauric so it can, or use a model whose provider this machine can reach)")
     if a.get("error"):
         raise RelayError("this machine cannot reach the model's provider, and the phone could not either: %s" % str(a["error"])[:300])
     code = int(a.get("code") or 200)
@@ -3474,7 +3474,7 @@ def _can_reach(url):
     """whether this machine reaches the provider's address at all: any answer from it counts, a firewall's refusal does not"""
     p = urlparse(url)
     try:
-        with urllib.request.urlopen(urllib.request.Request("%s://%s/" % (p.scheme or "https", p.netloc), headers={"User-Agent": "Aura"}), timeout=8):
+        with urllib.request.urlopen(urllib.request.Request("%s://%s/" % (p.scheme or "https", p.netloc), headers={"User-Agent": "Zauric"}), timeout=8):
             return True
     except urllib.error.HTTPError as e:
         try:
@@ -3651,7 +3651,7 @@ def _tun_open(host, port):
             TUN.pop(st.sid, None)
             if st.sid in TUN_NEW:
                 TUN_NEW.remove(st.sid)
-            why = st.opened or ("your phone did not answer (keep Aura open on the phone while the browser works)"
+            why = st.opened or ("your phone did not answer (keep Zauric open on the phone while the browser works)"
                                 if time.time() - TUN_PHONE[0] > 30 else "your phone could not open it in time")
             raise OSError(why)
         return st
@@ -4369,7 +4369,7 @@ def _gh(task, method, path, body=None, raw=False, timeout=40):
     url = path if path.startswith(("https://", "http://")) else GH_API + path
     req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(), method=method,
                                  headers={"Authorization": "Bearer " + tok, "Accept": "application/vnd.github+json",
-                                          "User-Agent": "Aura", "X-GitHub-Api-Version": "2022-11-28"})
+                                          "User-Agent": "Zauric", "X-GitHub-Api-Version": "2022-11-28"})
     if body is not None:
         req.add_header("Content-Type", "application/json")
     try:
@@ -4378,7 +4378,7 @@ def _gh(task, method, path, body=None, raw=False, timeout=40):
     except urllib.error.HTTPError as e:
         if e.code in (301, 302, 303, 307, 308) and e.headers.get("Location"):
             # logs live on a signed address: fetch it without the GitHub token
-            with urllib.request.urlopen(urllib.request.Request(e.headers["Location"], headers={"User-Agent": "Aura"}), timeout=timeout) as r2:
+            with urllib.request.urlopen(urllib.request.Request(e.headers["Location"], headers={"User-Agent": "Zauric"}), timeout=timeout) as r2:
                 code, data = r2.status, r2.read(8_000_000)
         else:
             code, data = e.code, e.read(200000)
@@ -4651,7 +4651,7 @@ def _task_tool(task, name, a):
         nid = str(max([int(t["id"]) for t in lst if str(t["id"]).isdigit()] or [0]) + 1)
         t = {"id": nid, "subject": subject, "description": str(a.get("description") or "").strip()[:2000], "status": "pending",
              "active": " ".join(str(a.get("active_form") or "").split())[:120], "byYou": False, "createdAt": now, "updatedAt": now,
-             "notes": [{"at": now, "text": "Created by Aura"}]}
+             "notes": [{"at": now, "text": "Created by Zauric"}]}
         lst.append(t)
         task["task_changed"] = [t]
         return "Task #%s created: %s" % (nid, subject), False
@@ -4670,10 +4670,10 @@ def _task_tool(task, name, a):
     subject = " ".join(str(a.get("subject") or "").split())[:120]
     if subject and subject != t["subject"]:
         t["subject"] = subject
-        note(t, "Renamed by Aura")
+        note(t, "Renamed by Zauric")
     if a.get("description") is not None and str(a["description"]).strip()[:2000] != t.get("description", ""):
         t["description"] = str(a["description"]).strip()[:2000]
-        note(t, "Description changed by Aura")
+        note(t, "Description changed by Zauric")
     paused = []
     if st and st != t.get("status"):
         if st == "in_progress":
@@ -4683,7 +4683,7 @@ def _task_tool(task, name, a):
                     note(o, "Paused while #%s is worked on" % key)
                     paused.append(o)
         t["status"] = st
-        note(t, {"in_progress": "Started by Aura", "completed": "Done"}.get(st, "Back to pending by Aura"))
+        note(t, {"in_progress": "Started by Zauric", "completed": "Done"}.get(st, "Back to pending by Zauric"))
     if str(a.get("note") or "").strip():
         note(t, str(a["note"]).strip()[:500])
     task["task_changed"] = [t] + paused
@@ -4753,7 +4753,7 @@ def _skill_load(row):
     name, _, lic, repo, sha, path, want = row
     try:
         url = "%s/%s/%s/%s" % (SKILL_BASE, repo, sha, urllib.parse.quote(path))
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Aura"}), timeout=25) as r:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Zauric"}), timeout=25) as r:
             raw = r.read(400000)
     except Exception as e:
         return "ERROR: the skill %s could not be fetched (%s). Go on without it." % (name, e), True
@@ -4781,7 +4781,7 @@ _SKILL_PLACE = re.compile(r"https://raw\.githubusercontent\.com/((?:[\w.@+% -]+/
 
 def _skill_get(url):
     try:
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Aura", "Accept": "application/json"}), timeout=10) as r:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Zauric", "Accept": "application/json"}), timeout=10) as r:
             raw = r.read(400001)
         return raw.decode("utf-8", "replace") if len(raw) <= 400000 else None
     except Exception:
@@ -4842,7 +4842,7 @@ TANDEM_TOOLS = {
     "hand_off": _fn("hand_off", "Hand work over to Tandem: it is carried in the background in a chat of its own and the user gets a card with its state. "
         "Give item (its id) instead of a title to pass something on to an item that is already open.",
         {"title": {"type": "string", "description": "What will be done, 3 to 8 plain words, in the user's language"},
-         "brief": {"type": "string", "description": "What an Aura that never saw this chat needs: the goal, what is known and from where, limits the user set, what to bring back"},
+         "brief": {"type": "string", "description": "What a Zauric that never saw this chat needs: the goal, what is known and from where, limits the user set, what to bring back"},
          "item": {"type": "string", "description": "Only to add to an open item: its id from the list"}}, ["brief"]),
     "report_back": _fn("report_back", "Tell the user how this handed-over work stands: ready with the result, or needs_you with one question. Call it once, at the end of the turn.",
         {"state": {"type": "string", "enum": ["ready", "needs_you"]}, "summary": {"type": "string", "description": "The result in under 50 words, the answer first"},
@@ -5264,7 +5264,7 @@ SEND_MAX = 100 * 1024 * 1024
 WEB_SECONDS = float(os.environ.get("AURA_WEB_SECONDS") or 12)
 WEB_REFUSALS = 2
 WEB_LOCK = threading.Lock()
-WEB_PLAYER = r"""/* Aura's test player for web pages and games. It is put in front of the page's own scripts, watches for errors, presses every
+WEB_PLAYER = r"""/* Zauric's test player for web pages and games. It is put in front of the page's own scripts, watches for errors, presses every
    button, taps, swipes and types like a user on a phone, and reports to this machine only. It never sends anything to other sites. */
 (function () {
   if (window.__aura) return;
@@ -5572,7 +5572,7 @@ def _web_gate(task, path, what=None):
             root["wg"].told()
         return None
     if not r["bugs"]:
-        root["web_note"] = " Aura's test player opened it upright and sideways, tapped and pressed %d times (%d buttons) and found no error. It cannot judge the rules or the looks." % (r["presses"], len(r["buttons"]))
+        root["web_note"] = " Zauric's test player opened it upright and sideways, tapped and pressed %d times (%d buttons) and found no error. It cannot judge the rules or the looks." % (r["presses"], len(r["buttons"]))
         wg = root.get("wg")
         if wg is not None:
             wg.passed("web")
@@ -5585,7 +5585,7 @@ def _web_gate(task, path, what=None):
         if root.get("wg") is not None:
             root["wg"].told()
         return None
-    return ("NOT handed over yet: Aura's test player opened %s in a browser, upright (390 px) and sideways, pressed the buttons, tapped, swiped and "
+    return ("NOT handed over yet: Zauric's test player opened %s in a browser, upright (390 px) and sideways, pressed the buttons, tapped, swiped and "
             "typed, and found:\n%s\n%sFind the cause of every one, repair them all together in one go, then hand it over again: it is tested again by itself."
             % (name, bugs, ("(Not a bug, only for you to know: %s)\n" % "; ".join(r["notes"][:3])) if r["notes"] else ""))
 
@@ -5611,7 +5611,7 @@ def _web_artifact(task, text):
         finally:
             shutil.rmtree(d, ignore_errors=True)
         if bad:
-            return "[Aura test] Your answer was not shown to the user. " + bad
+            return "[Zauric test] Your answer was not shown to the user. " + bad
     return None
 
 
@@ -5680,7 +5680,7 @@ class WorkGuard(object):
         with self.lock:
             self.nudges += 1
             self.asked = self.n
-            return ("[Aura test] You changed %s%s, and %s after your last change. The user must not be the one who finds the bugs. Test it now, all in "
+            return ("[Zauric test] You changed %s%s, and %s after your last change. The user must not be the one who finds the bugs. Test it now, all in "
                     "one go: run the project's build and its tests (none: run the program itself with real and with wrong input; a page or web game: "
                     "hand it over with send_file, which plays it first; a Godot game: aura-game test <project>, then aura-apk). Collect every "
                     "error, repair them together, and check once more. Your last answer was not shown, so write it again at the end, and say in one line "
@@ -5690,7 +5690,7 @@ class WorkGuard(object):
 
 
 def _send_file(task, a):
-    """The file goes where the user keeps files (Settings > Files Aura sends): uploaded from here to their GitHub, Google Drive, storage
+    """The file goes where the user keeps files (Settings > Files Zauric sends): uploaded from here to their GitHub, Google Drive, storage
     or a free file host, so the phone keeps only a link; or, the default, a copy is kept apart (so a later build or clean-up cannot
     change it) and the phone downloads it into the chat. A small picture also comes to the phone, to show in the chat."""
     path = os.path.expanduser(str(a.get("path") or "").strip())
@@ -5753,7 +5753,7 @@ def _send_file(task, a):
     return "Sent %s (%s) to the user's chat: it shows as a card they can download, share or open.%s%s" % (name, _human(size), note, _root(task).get("web_note") or ""), False
 
 
-# ---- where the user keeps files (Settings > Files Aura sends); uploads go straight from this machine
+# ---- where the user keeps files (Settings > Files Zauric sends); uploads go straight from this machine
 STORE_MAX = {"github": 2000 << 20, "drive": 5000 << 20, "s3": 5000 << 20, "host": 4000 << 20}
 STORE_NAMES = {"github": "their GitHub", "drive": "their Google Drive", "s3": "their storage", "host": "the free file host"}
 PREVIEW_MAX = 3 << 20   # a picture this small also comes to the phone, to show in the chat
@@ -5821,7 +5821,7 @@ class _Body(object):
 def _send(method, url, body=None, length=None, headers=None, timeout=120, opener=None):
     """One request; returns (status, response headers, body text). A body is bytes or a readable object of `length` bytes.
     The timeout is for each step (connecting, each block), so a big upload that keeps moving is never cut off."""
-    h = {"User-Agent": "Aura"}
+    h = {"User-Agent": "Zauric"}
     h.update(headers or {})
     if body is not None:
         h["Content-Length"] = str(length if length is not None else len(body))
@@ -5846,7 +5846,7 @@ def _store_github(task, st, path, name, size, mime):
     code, info = _gh(task, "GET", "/repos/" + full)
     if code == 404:
         code, info = _gh(task, "POST", "/user/repos", {"name": full.split("/", 1)[1], "private": not st.get("public"), "auto_init": True,
-                                                       "description": "Files Aura gave you in the chat"})
+                                                       "description": "Files Zauric gave you in the chat"})
         if code >= 300:
             raise ValueError("could not make the repository %s: %s" % (full, (info or {}).get("message")))
         full = info.get("full_name") or full
@@ -5859,7 +5859,7 @@ def _store_github(task, st, path, name, size, mime):
         if code == 200:
             break
         code, rel = _gh(task, "POST", "/repos/%s/releases" % full, {"tag_name": tag, "name": "Files " + time.strftime("%B %Y"),
-                                                                     "body": "Files Aura gave you in the chat."})
+                                                                     "body": "Files Zauric gave you in the chat."})
         if code < 300:
             break
         time.sleep(2 * (attempt + 1))
@@ -5886,7 +5886,7 @@ def _google_token(st):
 
 
 def _store_drive(task, st, path, name, size, mime):
-    """Into the Aura folder of the user's Drive (the app can see only the files it made there)."""
+    """Into the Zauric folder of the user's Drive (the app can see only the files it made there)."""
     tok = _google_token(st)
     for parents in ([st["folder"]] if st.get("folder") else [], []):
         meta = json.dumps({"name": name, "parents": parents} if parents else {"name": name}).encode()
@@ -5923,7 +5923,7 @@ def _sigv4(method, host, uri, query, headers, payload, access, secret, region, a
 def _s3_parts(st, key):
     ep = urllib.parse.urlparse(st["endpoint"].strip().rstrip("/") if "://" in st.get("endpoint", "") else "https://" + st.get("endpoint", "").strip())
     if not ep.netloc or not st.get("bucket"):
-        raise ValueError("the storage address or bucket is missing (Settings > Files Aura sends)")
+        raise ValueError("the storage address or bucket is missing (Settings > Files Zauric sends)")
     uri = "/%s/%s" % (urllib.parse.quote(st["bucket"], safe=""), urllib.parse.quote(key, safe="/-_.~"))
     return ep, uri
 
@@ -6167,7 +6167,7 @@ def _core_mutates(cmd):
 LESSONS_FILE = "LESSONS.md"
 LESSONS_MAX = 60
 LESSONS_KEEP = 45
-LESSONS_HEAD = "# Lessons\nWhat fixed which error in this project, one line each. Aura keeps it short: it merges similar lines and sends an agent only the lines that match its error or file.\n"
+LESSONS_HEAD = "# Lessons\nWhat fixed which error in this project, one line each. Zauric keeps it short: it merges similar lines and sends an agent only the lines that match its error or file.\n"
 _LESSONS_CACHE = {}
 _LESSONS_LOCK = threading.Lock()
 _LESSON_STOP = set("the and for with from this that not was were are can cannot could did does has have had but its into than then when what which "
@@ -7620,7 +7620,7 @@ def _agent_tool_raw(name, args_json, task):
         if name in ("web_search", "research"):
             import html as _h
             q = urllib.parse.quote_plus(a["query"])
-            with urllib.request.urlopen(urllib.request.Request("https://html.duckduckgo.com/html/?q=" + q, headers={"User-Agent": "Mozilla/5.0 Aura"}), timeout=25) as r:
+            with urllib.request.urlopen(urllib.request.Request("https://html.duckduckgo.com/html/?q=" + q, headers={"User-Agent": "Mozilla/5.0 Zauric"}), timeout=25) as r:
                 page = r.read(400000).decode("utf-8", "replace")
             out = []
             for m in re.finditer(r'class="result__a" href="([^"]+)"[^>]*>(.*?)</a>.*?class="result__snippet"[^>]*>(.*?)</a>', page, re.S):
@@ -8319,7 +8319,7 @@ def _gateway_start():
         return None
     js = _gateway_script()
     if not js:
-        return "the Cloud Gateway is not installed on this sandbox (aura_gateway.js is missing); the Aura app installs it on its next request"
+        return "the Cloud Gateway is not installed on this sandbox (aura_gateway.js is missing); the Zauric app installs it on its next request"
     node = shutil.which("node") or shutil.which("nodejs")
     if not node:
         return "Node.js is not installed on this sandbox; install it (for example: apt-get install -y nodejs) so the Cloud Gateway can run"

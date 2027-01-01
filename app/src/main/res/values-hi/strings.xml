@@ -44,7 +44,7 @@
     <string name="connect_model_hint">सेटिंग्स में Google AI, NVIDIA या कोई भी कस्टम एंडपॉइंट जोड़ें।</string>
     <string name="open_settings">सेटिंग्स खोलें</string>
     <string name="choose_repository">रिपॉज़िटरी चुनें</string>
-    <string name="message_hint">Aura को संदेश लिखें, स्किल्स के लिए @ टाइप करें</string>
+    <string name="message_hint">Zauric को संदेश लिखें, स्किल्स के लिए @ टाइप करें</string>
     <string name="choose_model">मॉडल चुनें</string>
     <string name="photos_images">फ़ोटो और चित्र</string>
     <string name="files">फ़ाइलें</string>
@@ -60,8 +60,8 @@
     <string name="new_repository">नई रिपॉज़िटरी</string>
     <string name="phone_folders">फ़ोन के फ़ोल्डर</string>
     <string name="remove_repo">%1$s हटाएँ</string>
-    <string name="workspace_title">Aura वर्कस्पेस</string>
-    <string name="workspace_hint">Aura के अंदर का एक निजी फ़ोल्डर। जब आप काम फ़ोन में ही रखना चाहें, तो Aura उसे यहाँ बनाता है।</string>
+    <string name="workspace_title">Zauric वर्कस्पेस</string>
+    <string name="workspace_hint">Zauric के अंदर का एक निजी फ़ोल्डर। जब आप काम फ़ोन में ही रखना चाहें, तो Zauric उसे यहाँ बनाता है।</string>
     <string name="workspace_zip">ZIP के रूप में शेयर करें</string>
     <string name="file_preview">प्रीव्यू</string>
     <string name="file_download">डाउनलोड</string>
@@ -71,8 +71,8 @@
     <string name="price_free">मुफ़्त</string>
     <string name="price_paid">पेड</string>
     <string name="price_unknown">यह प्रदाता नहीं बताता कि उसके कौन-से मॉडल मुफ़्त हैं, इसलिए कोई भी मुफ़्त नहीं दिखाया गया।</string>
-    <string name="listening">Aura Speech-to-Text सुन रहा है...</string>
-    <string name="polishing">Aura आपके शब्द ठीक कर रहा है...</string>
+    <string name="listening">Zauric Speech-to-Text सुन रहा है...</string>
+    <string name="polishing">Zauric आपके शब्द ठीक कर रहा है...</string>
     <string name="show_original">जो मैंने बोला वही दिखाएँ (असली)</string>
     <string name="sec_dictation">आवाज़ से टाइपिंग (माइक)</string>
     <string name="sec_images">इमेज जनरेटर</string>

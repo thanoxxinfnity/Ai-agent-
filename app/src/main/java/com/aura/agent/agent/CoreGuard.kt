@@ -330,7 +330,7 @@ object Lessons {
     const val FILE = "LESSONS.md"
     const val MAX = 60
     const val KEEP = 45
-    const val HEAD = "# Lessons\nWhat fixed which error in this project, one line each. Aura keeps it short: it merges similar lines and sends an agent only the lines that match its error or file.\n"
+    const val HEAD = "# Lessons\nWhat fixed which error in this project, one line each. Zauric keeps it short: it merges similar lines and sends an agent only the lines that match its error or file.\n"
 
     class Rec(var err: String, var file: String, var fix: String, var n: Int, var by: String) {
         val words: Set<String> get() = words(err)

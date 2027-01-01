@@ -88,7 +88,7 @@ class McpClient(private val server: McpServer, private val http: OkHttpClient = 
     private fun initParams() = buildJsonObject {
         put("protocolVersion", PROTOCOL)
         putJsonObject("capabilities") { }
-        putJsonObject("clientInfo") { put("name", "Aura"); put("version", "1.0") }
+        putJsonObject("clientInfo") { put("name", "Zauric"); put("version", "1.0") }
     }
 
     private fun initialize() {
@@ -320,7 +320,7 @@ class RegistryEntry(
 
 /**
  * Well-known remote servers shown first in Browse. Open ones need nothing; "token" ones need the key or token from the provider's account,
- * which goes in the header named here and stays on the phone. Servers that only offer a browser sign-in (OAuth) are not listed because Aura cannot sign in for you yet.
+ * which goes in the header named here and stays on the phone. Servers that only offer a browser sign-in (OAuth) are not listed because Zauric cannot sign in for you yet.
  */
 object McpFeatured {
     private fun e(name: String, title: String, desc: String, url: String, cat: String, site: String, vararg hdr: RegistryHeader) =
@@ -349,7 +349,7 @@ object McpFeatured {
  * at the server's address and its own name, not at every description that mentions a price.
  */
 object McpPay {
-    const val MSG = "Payment services cannot be connected in Aura, to keep your money safe."
+    const val MSG = "Payment services cannot be connected in Zauric, to keep your money safe."
     private val names = "stripe|paypal|razorpay|square(?:up)?|adyen|braintree|plaid|paddle|payu|paytm|phonepe|cashfree|mollie|klarna|payoneer|wise|venmo|revolut|gocardless|checkoutcom|lemonsqueezy|flutterwave|paystack|mercadopago|xendit|worldpay|instamojo|coinbase|binance|x402|alipay"
     private val word = Regex("(?:^|[^a-z0-9])(?:$names|payments?|wallets?|checkout|billing|invoic(?:e|es|ing))(?:$|[^a-z0-9])")
     private val about = Regex("(?:accept|process|collect|make|send|manage|create)\\w*\\s+(?:\\w+\\s+){0,2}(?:payments?|payouts?|refunds?|money)|payment (?:gateway|processing|links?|provider)|(?:crypto|bitcoin|usdc) (?:wallet|payments?|transfers?)")
@@ -388,7 +388,7 @@ object McpRegistry {
             val remotes = (s["remotes"] as? JsonArray).orEmpty().mapNotNull { it as? JsonObject }
             val r = remotes.firstOrNull { (it["type"] as? JsonPrimitive)?.contentOrNull == "streamable-http" } ?: remotes.firstOrNull { (it["type"] as? JsonPrimitive)?.contentOrNull == "sse" } ?: continue
             val url = (r["url"] as? JsonPrimitive)?.contentOrNull ?: continue
-            if ('{' in url) continue   // templated addresses need values Aura cannot guess
+            if ('{' in url) continue   // templated addresses need values Zauric cannot guess
             val headers = (r["headers"] as? JsonArray).orEmpty().mapNotNull { h ->
                 val o = h as? JsonObject ?: return@mapNotNull null
                 val n = (o["name"] as? JsonPrimitive)?.contentOrNull ?: return@mapNotNull null

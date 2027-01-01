@@ -1,4 +1,4 @@
-# Aura
+# Zauric
 
 Android AI agent app (Kotlin, Jetpack Compose). Chats with any standard chat endpoint
 (Google AI, NVIDIA, custom, Chat Completions or Responses format), creates GitHub repositories,

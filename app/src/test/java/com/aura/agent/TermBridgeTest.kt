@@ -41,7 +41,7 @@ class SandboxAddressTest {
 }
 
 /**
- * A real ttyd web terminal as the sandbox (the kind Daytona and others give): Aura types its relay in, starts its own server there
+ * A real ttyd web terminal as the sandbox (the kind Daytona and others give): Zauric types its relay in, starts its own server there
  * and everything works through the terminal. Needs a ttyd binary (TTYD_BIN or ttyd on the PATH); skipped without one.
  */
 @RunWith(AndroidJUnit4::class)
@@ -93,7 +93,7 @@ class TermBridgeTest {
             assertEquals(TermKind.TTYD, TermBridges.kindOf(base))
             val want = Regex("VERSION = \"(\\d+)\"").find(File("src/main/assets/cloud/exec_server.py").readText())!!.groupValues[1].toInt()
             assertEquals(want, c.serverVersion())
-            assertTrue("the server Aura started is in its folder", File(home, ".aura/exec_server.py").isFile)
+            assertTrue("the server Zauric started is in its folder", File(home, ".aura/exec_server.py").isFile)
             val r = c.exec("echo hello-from-ttyd && echo \$HOME", 30)
             assertEquals(0, r.exit); assertTrue(r.stdout.contains("hello-from-ttyd")); assertTrue(r.stdout.contains(home.absolutePath))
             // a file both ways, bigger than one piece

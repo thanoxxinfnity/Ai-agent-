@@ -39,13 +39,13 @@ object ScreenAsk {
 
     /** Takes the screenshot, starts the answer and returns the chat id, or a message for the user when it cannot be done. */
     suspend fun start(app: App, question: String = DEFAULT_QUESTION, backend: ScreenBackend? = AndroidControl.backend): Pair<String?, String?> {
-        val be = backend ?: return null to "Aura's accessibility service is off. Switch it on in Settings > Control other apps."
+        val be = backend ?: return null to "Zauric's accessibility service is off. Switch it on in Settings > Control other apps."
         val jpeg = be.screenshot().getOrElse { return null to (it.message ?: "The screenshot failed.") }
         val att = ScreenPicture.save(app, jpeg) ?: return null to "The screenshot could not be saved."
         val dao = app.db.dao()
         val reuse = app.extras.bubbleChat().takeIf { it.isNotBlank() }?.let { dao.chat(it) }?.takeIf { System.currentTimeMillis() - it.updatedAt < CHAT_REUSE_MS }
         val chatId = reuse?.id ?: Ids.id().also { dao.upsertChat(ChatEntity(it, "Screen help", Ids.now(), Ids.now(), titled = true)); app.extras.setBubbleChat(it) }
-        if (app.runner.isActive(chatId)) return chatId to "Aura is still answering the last screenshot."
+        if (app.runner.isActive(chatId)) return chatId to "Zauric is still answering the last screenshot."
         dao.upsertMessage(MessageEntity(Ids.id(), chatId, "user", question, Ids.now(), attachments = Attachments.toJson(listOf(att))))
         dao.touch(chatId, Ids.now())
         app.runner.start(chatId)
@@ -85,7 +85,7 @@ class OverlayService : Service() {
 
     private fun notification(): Notification {
         val stop = android.app.PendingIntent.getService(this, 3, Intent(this, OverlayService::class.java).setAction(ACTION_STOP), android.app.PendingIntent.FLAG_IMMUTABLE)
-        return NotificationCompat.Builder(this, App.CH_RUN).setSmallIcon(R.drawable.ic_sparkle).setContentTitle("Aura bubble is on")
+        return NotificationCompat.Builder(this, App.CH_RUN).setSmallIcon(R.drawable.ic_sparkle).setContentTitle("Zauric bubble is on")
             .setContentText("Tap the bubble to ask about your screen").setOngoing(true).setSilent(true).addAction(0, "Turn off", stop).build()
     }
 
@@ -102,7 +102,7 @@ class OverlayService : Service() {
         val v = ImageView(this).apply {
             setImageResource(R.drawable.ic_sparkle); setColorFilter(Color.WHITE); setPadding(dp(13), dp(13), dp(13), dp(13))
             background = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0xFFC96442.toInt()) }
-            elevation = dp(6).toFloat(); alpha = 0.92f; contentDescription = "Aura: ask about this screen"
+            elevation = dp(6).toFloat(); alpha = 0.92f; contentDescription = "Zauric: ask about this screen"
         }
         val lp = params(size, size).also { it.x = dp(8); it.y = dp(220) }
         var downX = 0f; var downY = 0f; var startX = 0; var startY = 0; var moved = false; var downAt = 0L

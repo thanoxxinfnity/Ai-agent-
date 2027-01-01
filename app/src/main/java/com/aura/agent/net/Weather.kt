@@ -45,7 +45,7 @@ object Weather {
 
     private fun get(url: String): JsonObject? = runCatching {
         Http.client.newBuilder().callTimeout(10, java.util.concurrent.TimeUnit.SECONDS).build()
-            .newCall(Request.Builder().url(url).header("User-Agent", "Aura-Agent").build()).execute().use { r ->
+            .newCall(Request.Builder().url(url).header("User-Agent", "Zauric-Agent").build()).execute().use { r ->
                 if (!r.isSuccessful) null else AppJsonLenient.parseToJsonElement(r.body?.string().orEmpty()) as? JsonObject
             }
     }.getOrNull()

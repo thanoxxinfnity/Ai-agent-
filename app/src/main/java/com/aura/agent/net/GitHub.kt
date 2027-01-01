@@ -14,7 +14,7 @@ class GitHub(private val token: String, private val api: String = "https://api.g
         .header("Authorization", "Bearer ${token.trim()}")
         .header("Accept", "application/vnd.github+json")
         .header("X-GitHub-Api-Version", "2022-11-28")
-        .header("User-Agent", "Aura-Agent")
+        .header("User-Agent", "Zauric-Agent")
 
     companion object {
         /** base of the exponential backoff for retrying temporary GitHub errors (tests make it tiny) */

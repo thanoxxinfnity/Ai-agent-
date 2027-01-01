@@ -32,7 +32,7 @@ class FeaturesTest {
             MessageEntity("5", "c", "assistant", "Done: the app is in **Notes.kt**.", 5),
         )
         val md = ChatExport.markdown("Notes app", msgs, at = 0)
-        assertTrue(md, md.startsWith("# Notes app\n") && md.contains("## You\n\nBuild a notes app.") && md.contains("## Aura\n\nDone: the app is in **Notes.kt**."))
+        assertTrue(md, md.startsWith("# Notes app\n") && md.contains("## You\n\nBuild a notes app.") && md.contains("## Zauric\n\nDone: the app is in **Notes.kt**."))
         assertFalse("keys are hidden", md.contains("sk-ant-api03"))
         assertFalse("tool output stays out", md.contains("secret build output"))
         assertTrue("one line for the run of steps", md.lines().count { it.startsWith("> ") } == 1)

@@ -186,7 +186,7 @@ Produce: goal in one sentence, must-have features (max 6), data model, screens o
     suspend fun fetch(url: String): Skill? = withContext(Dispatchers.IO) {
         var u = url.trim()
         u = u.replace("https://github.com/", "https://raw.githubusercontent.com/").replace("/blob/", "/")
-        Http.client.newCall(Request.Builder().url(u).header("User-Agent", "Aura-Agent").build()).execute().use { r ->
+        Http.client.newCall(Request.Builder().url(u).header("User-Agent", "Zauric-Agent").build()).execute().use { r ->
             if (!r.isSuccessful) throw Exception("HTTP ${r.code}")
             parse(r.body?.string().orEmpty(), u.substringAfterLast('/').substringBefore('.'))
         }

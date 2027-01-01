@@ -214,7 +214,7 @@ class CloudTest {
         }
         assertTrue(client(401, "").healthProblem()!!.contains("username/password"))
         assertTrue(client(502, "ERR_NGROK_8012").healthProblem()!!.contains("exec_server.py is not running"))
-        assertTrue(client(404, "nope").healthProblem()!!.contains("not the Aura exec server"))
+        assertTrue(client(404, "nope").healthProblem()!!.contains("not the Zauric exec server"))
         assertNull(client(200, "{\"ok\":true}").healthProblem())
         val dead = MockWebServer().also { it.start() }; val url = dead.url("/").toString(); dead.shutdown()
         assertTrue(com.aura.agent.net.CloudClient(url, "").healthProblem()!!.contains("no connection"))

@@ -18,7 +18,7 @@ object SecretCapture {
         val saved = ArrayList<String>(); var removed = 0
         // longest first, so a value that contains another one is replaced whole
         for (f in found.sortedByDescending { it.value.length }) {
-            if (f.isBlock) { out = out.replace(f.value, "[private key removed: Aura never keeps private keys in chat]"); removed++; continue }
+            if (f.isBlock) { out = out.replace(f.value, "[private key removed: Zauric never keeps private keys in chat]"); removed++; continue }
             val existing = extras.vault.value.firstOrNull { it.key == f.value }
             val name = existing?.name ?: uniqueName(f.slug, extras)
             if (existing == null) extras.upsertVault(VaultKey(Ids.id(), name, f.host, f.value, f.style, f.param))

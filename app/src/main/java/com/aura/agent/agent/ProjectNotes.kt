@@ -11,12 +11,12 @@ import java.util.Base64
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The project's own instructions: an AURA.md (or AGENTS.md) at the top of the chat's repository, read when a run starts so the agent knows
+ * The project's own instructions: a ZAURIC.md (AURA.md from before the new name, or AGENTS.md) at the top of the chat's repository, read when a run starts so the agent knows
  * the build commands, structure and rules of that project without being told every time. Kept for a few minutes so a long run asks GitHub once.
  */
 object ProjectNotes {
     const val MAX_CHARS = 12_000
-    val FILES = listOf("AURA.md", "AGENTS.md")
+    val FILES = listOf("ZAURIC.md", "AURA.md", "AGENTS.md")
     @Volatile var ttlMs = 10 * 60_000L
     private val cache = ConcurrentHashMap<String, Pair<Long, Pair<String, String>>>()   // repo -> (time, (file name, text))
 

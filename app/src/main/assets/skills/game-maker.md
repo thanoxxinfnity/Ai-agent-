@@ -24,7 +24,7 @@ mkdir -p ~/.game-maker && cd ~/.game-maker && curl -fsSL --remote-name-all https
 
 For a 2D game copy `kit/` to a project folder of its own (`cp -r ~/.game-maker/kit ~/aura-studio/projects/<name>` on the studio), then take the example games out (`rm games/*.gd` in that new folder) and write your own file in `games/`; what stays is `core/` (menus, touch, sound, saving) and `tools/`. For 3D on the studio use the frame of `aura-game new`. `openworld/` is for a very large map: keep its land and streaming, write the place, the story, the enemies and the missions new. Read only the files you need, and the top of a part with `sed -n 1,60p`. **Without a shell** open one part with use_skill and its name. Never load all of them. A first version needs this page, the kit and **one** games part.
 
-**Together with Aura's other skills.** game-dev has the order of work for every game; this skill has the way from a wish to a design, and example code. 3D on the studio is built in the empty frame of `aura-game new` with real models, surfaces and skies (skill godot-games, section 2b) and the effects of the skill realistic-graphics. Copies of an example or an older game are refused there.
+**Together with Zauric's other skills.** game-dev has the order of work for every game; this skill has the way from a wish to a design, and example code. 3D on the studio is built in the empty frame of `aura-game new` with real models, surfaces and skies (skill godot-games, section 2b) and the effects of the skill realistic-graphics. Copies of an example or an older game are refused there.
 
 ## 2. Choose the road by the tools you have
 

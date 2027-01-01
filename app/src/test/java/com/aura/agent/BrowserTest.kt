@@ -103,7 +103,7 @@ class LightBrowserTest {
     }
 }
 
-/** The chat shows the browser live, says when Aura needs the user there, and the user taps, types and hands it back. */
+/** The chat shows the browser live, says when Zauric needs the user there, and the user taps, types and hands it back. */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
@@ -133,7 +133,7 @@ class BrowserUiTest : UiBase() {
             app.window.browsers.value = mapOf("w-chat" to b); rule.waitForIdle()
             assertTrue(text("Reading a page")); assertTrue(text("Reading godotengine.org")); assertTrue(text("To find the newest stable version"))
             rule.onNodeWithTag("browser-site", useUnmergedTree = true).assertTextEquals("godotengine.org")   // never the whole address with what is in it
-            // where Aura clicks a pointer shows; without a place there is none
+            // where Zauric clicks a pointer shows; without a place there is none
             assertNull(b.at); val png = page()
             @Suppress("UNCHECKED_CAST") (app.window.javaClass.getDeclaredField("lastScreens").apply { isAccessible = true }.get(app.window) as MutableMap<String, com.aura.agent.net.LiveScreen>)["w-chat|t10"] = com.aura.agent.net.LiveScreen(true, png)
             val c = SandboxWindow.LiveBrowser.of("t10", kotlinx.serialization.json.JsonObject(web("browser", "Clicking Download", "") + ("at" to Json.parseToJsonElement("""{"x":0.5,"y":0.3,"k":"click","n":2}"""))))
@@ -200,7 +200,7 @@ class BrowserUiTest : UiBase() {
             assertTrue(rule.onAllNodesWithTag("browser-strip").fetchSemanticsNodes().isEmpty())
             // the sandbox task opened a browser and asks the user to sign in
             app.window.browsers.value = mapOf("b-chat" to SandboxWindow.LiveBrowser("t1", "Please sign in to example.com"))
-            assertTrue(text("Aura needs you in the browser"))
+            assertTrue(text("Zauric needs you in the browser"))
             rule.onNodeWithTag("browser-strip").performClick(); rule.waitForIdle()
             val endShown = System.currentTimeMillis() + 15000   // the page is read over the network: slow while the whole suite runs
             while (!text("https://example.com/login") && System.currentTimeMillis() < endShown) step()
@@ -226,7 +226,7 @@ class BrowserUiTest : UiBase() {
             assertEquals(0.5, tap["x"]!!.jsonPrimitive.double, 0.05); assertEquals("t1", tap["task"]!!.jsonPrimitive.content)
             assertEquals("tester@example.com", inputs[1]["text"]!!.jsonPrimitive.content)
             assertEquals("Enter", inputs[2]["key"]!!.jsonPrimitive.content)
-            // handed back to Aura: the view goes back to watching, and "Take over" is offered
+            // handed back to Zauric: the view goes back to watching, and "Take over" is offered
             rule.onNodeWithTag("browser-give").performClick()
             val end2 = System.currentTimeMillis() + 5000
             while (handoffs.isEmpty() && System.currentTimeMillis() < end2) { Thread.sleep(50); rule.waitForIdle() }

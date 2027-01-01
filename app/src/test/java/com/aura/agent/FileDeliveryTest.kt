@@ -227,7 +227,7 @@ class FileEditorUiTest : UiBase() {
         // cancel keeps the file as it is
         tap("file-edit-open"); val until2 = System.currentTimeMillis() + 15000; while (System.currentTimeMillis() < until2 && rule.onAllNodesWithTag("file-editor", useUnmergedTree = true).fetchSemanticsNodes().isEmpty()) { org.robolectric.shadows.ShadowLooper.idleMainLooper(); rule.waitForIdle(); Thread.sleep(60) }; rule.onNodeWithTag("file-editor", useUnmergedTree = true).performTextInput(" more"); tap("file-edit-cancel")
         assertEquals("# New title\n\nChanged body", f.readText())
-        // Ask Aura puts a request in the message box
+        // Ask Zauric puts a request in the message box
         tap("file-ask"); rule.waitForIdle()
         assertTrue("the box is prefilled", text("Please change the file notes.md:")); assertTrue("dialog closed", rule.onAllNodesWithTag("file-preview-dialog").fetchSemanticsNodes().isEmpty())
     }

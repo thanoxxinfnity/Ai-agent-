@@ -131,7 +131,7 @@ class FileBackend(private val root: File) : FolderBackend {
     override fun delete(path: String): Boolean { val f = resolve(path); return f != root && f.exists() && f.deleteRecursively() }
 }
 
-/** The built-in phone workspace: a private folder inside Aura that is always there, so work can stay on the phone without picking a folder first. */
+/** The built-in phone workspace: a private folder inside Zauric that is always there, so work can stay on the phone without picking a folder first. */
 object Workspace {
     const val NAME = "workspace"
     const val URI = "aura://workspace"

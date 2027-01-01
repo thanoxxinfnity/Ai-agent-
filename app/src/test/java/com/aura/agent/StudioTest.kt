@@ -27,7 +27,7 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * The 3D studio on a real Aura server (with stand-ins for blender and godot): the status badge reads what is installed, the AI's
+ * The 3D studio on a real Zauric server (with stand-ins for blender and godot): the status badge reads what is installed, the AI's
  * Blender script runs and its .glb comes back as a chat file, and in window mode the sandbox hands the studio tools to the phone.
  */
 @RunWith(AndroidJUnit4::class)

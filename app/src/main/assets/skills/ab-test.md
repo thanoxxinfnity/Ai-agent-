@@ -31,4 +31,4 @@ and name the assumptions. If that takes months, say that this test cannot decide
 - A result for one group of people is true for that group.
 - On small numbers a difference is mostly luck: 3 orders against 5 says nothing.
 
-_Adapted from Madison (https://github.com/zernio-dev/madison), Copyright 2026 ZERNIO SOFTWARE SL, Apache License 2.0; changed for Aura._
+_Adapted from Madison (https://github.com/zernio-dev/madison), Copyright 2026 ZERNIO SOFTWARE SL, Apache License 2.0; changed for Zauric._

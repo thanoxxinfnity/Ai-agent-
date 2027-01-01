@@ -62,7 +62,7 @@ fun PanelsScreen(vm: MainVM) {
         TopBar("Panels", { vm.go(Route.Chat) })
         LazyColumn(Modifier.weight(1f).testTag("panels-list"), contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
             item {
-                Text("Panels are small apps Aura builds from your description: a habit tracker, an expense splitter, a workout log. They work offline and remember what you enter. Ask in a chat, for example \"make me a habit streak tracker panel\".", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp, start = 2.dp))
+                Text("Panels are small apps Zauric builds from your description: a habit tracker, an expense splitter, a workout log. They work offline and remember what you enter. Ask in a chat, for example \"make me a habit streak tracker panel\".", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp, start = 2.dp))
             }
             items(panels.sortedByDescending { it.updatedAt }, key = { it.id }) { p ->
                 CardRow(Modifier.testTag("panel-row").clickable { vm.go(Route.PanelView(p.id)) }) {
@@ -77,7 +77,7 @@ fun PanelsScreen(vm: MainVM) {
             }
             item {
                 if (panels.isEmpty()) QuietPage(R.drawable.art_screen, "No panels yet.", "panels-empty")
-                PillButton("Ask Aura to build one", { vm.prefill.value = "Build me a panel: "; vm.go(Route.Chat) }, modifier = Modifier.testTag("panel-new"))
+                PillButton("Ask Zauric to build one", { vm.prefill.value = "Build me a panel: "; vm.go(Route.Chat) }, modifier = Modifier.testTag("panel-new"))
             }
         }
     }

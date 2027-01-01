@@ -47,7 +47,7 @@ class PromptQualityTest {
     }
 
     @Test fun who_made_you_is_answered_from_the_real_model_in_use() {
-        assertTrue(sys.contains("Identity: you are Aura") && sys.contains("by Anthropic") && sys.contains("Never claim to be a model or company you are not"))
+        assertTrue(sys.contains("Identity: you are Zauric") && sys.contains("by Anthropic") && sys.contains("Never claim to be a model or company you are not"))
         for (m in listOf("claude-opus-5-5", "anthropic/claude-opus-4.8", "claude-sonnet-5-5", "claude-haiku-5-5", "claude-fable-5-2"))
             assertTrue(m, com.aura.agent.agent.AgentRunner.identityLine(m, "OpenRouter").contains("made by Anthropic"))
         val other = com.aura.agent.agent.AgentRunner.identityLine("gemini-2.5-flash", "Google")

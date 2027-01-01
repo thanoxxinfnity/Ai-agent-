@@ -1,6 +1,6 @@
 # The 3D studio driven by the sandbox itself, end to end: a sandbox task (fake model) runs Blender, a shell command and Godot on the
 # studio, gives the files in the chat and never asks the phone. The studio is reached the way it is set up:
-#   http  - another Aura server with a login (another machine)
+#   http  - another Zauric server with a login (another machine)
 #   ttyd  - a web terminal with a login (the sandbox opens it and types the relay in, as the app does)
 #   same  - the sandbox's own machine (runs here)
 #   down  - an address that does not answer: only then the phone is asked to do the step

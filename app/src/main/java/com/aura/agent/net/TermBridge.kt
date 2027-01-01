@@ -68,7 +68,7 @@ class SandboxAddress(val base: String, val basic: Pair<String, String>?, val tok
 /** A web terminal that cannot be used as a sandbox, with a plain reason for the user. */
 class TermBridgeError(msg: String) : IOException(msg)
 
-/** The kinds of web terminal Aura can work through. */
+/** The kinds of web terminal Zauric can work through. */
 enum class TermKind(val label: String, val writable: String) {
     TTYD("ttyd", "ttyd -W ..."),
     GOTTY("GoTTY", "gotty -w ..."),
@@ -77,7 +77,7 @@ enum class TermKind(val label: String, val writable: String) {
 
 /**
  * Sandboxes that are web terminals. Many hosts give a sandbox as a terminal in the browser (ttyd, for example on Daytona; GoTTY;
- * a Jupyter server's terminal) instead of a program that answers Aura. When the address answers as such a terminal, Aura opens it
+ * a Jupyter server's terminal) instead of a program that answers Zauric. When the address answers as such a terminal, Zauric opens it
  * the way the browser does (its WebSocket), types in a small relay (assets/cloud/aura_relay.py), starts its own exec server on that
  * machine (listening on 127.0.0.1 only) and from then on sends every sandbox request through the terminal. Nothing else changes:
  * window mode, cloud tools, files and updates work the same. The user only gives the address (any form) and, if it has one, a login.
@@ -118,12 +118,12 @@ object TermBridges {
     private fun bridgeFor(key: String, base: String, auth: String?, token: String?, kind: TermKind): TermBridge =
         bridges.getOrPut(key) { TermBridge(base, auth, token, kind) }
 
-    /** what the answer says the address is: an Aura server answers its own paths, so only an answer that is not Aura's is looked into */
+    /** what the answer says the address is: a Zauric server answers its own paths, so only an answer that is not Zauric's is looked into */
     private fun detect(r: Response, base: String, auth: String?, token: String?, chain: Interceptor.Chain): TermKind? {
         val server = r.header("Server").orEmpty()
         if (server.startsWith("ttyd", true)) return TermKind.TTYD
         if (server.contains("Tornado", true)) return TermKind.JUPYTER
-        // Aura's server (old or new) answers in JSON, also for a path it does not have
+        // Zauric's server (old or new) answers in JSON, also for a path it does not have
         if (r.header("Content-Type").orEmpty().contains("json")) return null
         if (r.code != 404 && r.code != 405 && r.code != 403 && r.code != 401) return null
         val peek = runCatching { r.peekBody(8192).string() }.getOrDefault("")
@@ -197,7 +197,7 @@ class TermBridge(private val base: String, private val auth: String?, private va
 
     private fun refused(code: Int): Nothing = throw TermBridgeError("this address is a web terminal (${kind.label}) and it refused the login (HTTP $code): enter its username and password (or the link with its token) for this sandbox in Settings")
 
-    /** what the terminal wants before it opens: ttyd and GoTTY a token, Jupyter a terminal made for Aura */
+    /** what the terminal wants before it opens: ttyd and GoTTY a token, Jupyter a terminal made for Zauric */
     private fun prepare(): String = when (kind) {
         TermKind.TTYD -> Http.client.newCall(http("/token").build()).execute().use { r ->
             if (r.code == 401 || r.code == 403) refused(r.code)
@@ -209,11 +209,11 @@ class TermBridge(private val base: String, private val auth: String?, private va
             Regex("auth_token\\s*=\\s*['\"]([^'\"]*)['\"]").find(r.body?.string().orEmpty())?.groupValues?.get(1).orEmpty()
         }
         TermKind.JUPYTER -> {
-            // a terminal of Aura's own (an old one is closed first, so a relay left in it does not get in the way)
+            // a terminal of Zauric's own (an old one is closed first, so a relay left in it does not get in the way)
             runCatching { Http.client.newCall(http("/api/terminals/aura-relay").delete().build()).execute().close() }
             Http.client.newCall(http("/api/terminals").post("{\"name\":\"aura-relay\"}".toRequestBody(Http.JSON)).build()).execute().use { r ->
                 if (r.code == 401 || r.code == 403) refused(r.code)
-                if (r.code == 404) throw TermBridgeError("this Jupyter server has no terminals (they are switched off there), so Aura cannot use it")
+                if (r.code == 404) throw TermBridgeError("this Jupyter server has no terminals (they are switched off there), so Zauric cannot use it")
                 if (!r.isSuccessful) throw TermBridgeError("the Jupyter server did not open a terminal (HTTP ${r.code})")
                 Regex("\"name\"\\s*:\\s*\"([^\"]+)\"").find(r.body?.string().orEmpty())?.groupValues?.get(1) ?: throw TermBridgeError("the Jupyter server did not name its terminal")
             }.also { jupyterName = it }
@@ -263,7 +263,7 @@ class TermBridge(private val base: String, private val auth: String?, private va
     private fun type(text: String) {
         val w = ws ?: throw IOException(closedWhy ?: "the web terminal is closed")
         synchronized(sendLock) {
-            for (piece in text.chunked(CHUNK)) if (!frame(w, piece)) throw IOException("the web terminal closed while Aura was typing")
+            for (piece in text.chunked(CHUNK)) if (!frame(w, piece)) throw IOException("the web terminal closed while Zauric was typing")
         }
     }
 
@@ -346,9 +346,9 @@ class TermBridge(private val base: String, private val auth: String?, private va
             closedWhy?.let { throw TermBridgeError(it) }
             val t = tail()
             throw TermBridgeError(when {
-                "python3" in t && ("not found" in t || "No such file" in t) -> "this web terminal has no python3, which Aura needs there. Install it (for example: apt-get install -y python3) and try again"
-                "AURA_RELAY_FAILED" in t -> "Aura could not start its relay in the web terminal: ${t.takeLast(200).trim()}"
-                else -> "Aura could not start its relay in the web terminal (it shows: ${t.takeLast(200).trim().ifBlank { "nothing" }})"
+                "python3" in t && ("not found" in t || "No such file" in t) -> "this web terminal has no python3, which Zauric needs there. Install it (for example: apt-get install -y python3) and try again"
+                "AURA_RELAY_FAILED" in t -> "Zauric could not start its relay in the web terminal: ${t.takeLast(200).trim()}"
+                else -> "Zauric could not start its relay in the web terminal (it shows: ${t.takeLast(200).trim().ifBlank { "nothing" }})"
             })
         }
         ensureServer()
@@ -377,7 +377,7 @@ class TermBridge(private val base: String, private val auth: String?, private va
         return dec.substringBefore(':') to dec.substringAfter(':', "")
     }
 
-    /** the Aura server on that machine: the running one, else the app's own started now (on 127.0.0.1) */
+    /** the Zauric server on that machine: the running one, else the app's own started now (on 127.0.0.1) */
     private fun ensureServer() {
         for (port in listOf(8787, 8797, 8807)) {
             val h = op("""{"op":"health","port":$port}""")
@@ -388,9 +388,9 @@ class TermBridge(private val base: String, private val auth: String?, private va
             val s = Base64.getEncoder().encodeToString(script.toByteArray())
             val started = op("""{"op":"start","port":$port,"s":"$s"}""", 60_000)
             if (started.contains("\"ok\": true") || started.contains("\"ok\":true")) return
-            throw TermBridgeError("Aura could not start its server in the web terminal: ${started.take(200)}")
+            throw TermBridgeError("Zauric could not start its server in the web terminal: ${started.take(200)}")
         }
-        throw TermBridgeError("the ports Aura uses on that machine (8787, 8797, 8807) are all taken by other programs")
+        throw TermBridgeError("the ports Zauric uses on that machine (8787, 8797, 8807) are all taken by other programs")
     }
 
     private fun op(json: String, timeoutMs: Long = 20_000): String {
@@ -432,7 +432,7 @@ class TermBridge(private val base: String, private val auth: String?, private va
 
     // ------------------------------------------------------------ requests
 
-    /** [req] as Aura built it for [path] on the sandbox, answered by the server on the terminal's machine */
+    /** [req] as Zauric built it for [path] on the sandbox, answered by the server on the terminal's machine */
     fun call(req: Request, path: String, timeoutMs: Long): Response {
         ensureOpen()
         val id = "r" + ids.incrementAndGet()

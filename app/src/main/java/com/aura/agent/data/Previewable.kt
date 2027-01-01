@@ -131,7 +131,7 @@ object Previewable {
     fun hint(name: String): String = when (extOf(name)) {
         "blend" -> "Export it from Blender as GLB to see it here."
         "max", "ma", "mb", "c4d", "skp" -> "Export it as GLB, FBX or OBJ to see it here."
-        "rar", "7z", "xz", "bz2", "zst", "gz" -> "Open it with a file manager app that can unpack it, or ask Aura to unpack it on your sandbox."
+        "rar", "7z", "xz", "bz2", "zst", "gz" -> "Open it with a file manager app that can unpack it, or ask Zauric to unpack it on your sandbox."
         "exe", "msi", "dll", "dmg" -> "This file is made for a computer, not a phone."
         "psd", "ai", "sketch", "fig" -> "Open it in the design app it came from, or export it as PNG or PDF to see it here."
         else -> "You can still download it, share it, or open it with another app."

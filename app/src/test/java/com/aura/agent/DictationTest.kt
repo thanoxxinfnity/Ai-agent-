@@ -373,10 +373,10 @@ class DictationUiTest : UiBase() {
         screenAll("build/voice-settings.png")
         rule.onNodeWithTag("settings-list").performScrollToNode(hasTestTag("dictation-model-free")); rule.waitForIdle()
         rule.onNodeWithTag("dictation-engine-online").assertExists(); rule.onNodeWithTag("dictation-lang-auto").assertExists()
-        // it is Aura's speech-to-text; no other brand is named
-        assertTrue(text("Aura Speech-to-Text (online)"))
+        // it is Zauric's speech-to-text; no other brand is named
+        assertTrue(text("Zauric Speech-to-Text (online)"))
         val note = rule.onNodeWithTag("dictation-engine-note").fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString("")
-        assertTrue(note, note.startsWith("Aura Speech-to-Text") && listOf("Google", "Chrome", "browser").none { note.contains(it, ignoreCase = true) })
+        assertTrue(note, note.startsWith("Zauric Speech-to-Text") && listOf("Google", "Chrome", "browser").none { note.contains(it, ignoreCase = true) })
         rule.onNodeWithTag("dictation-engine-device").performSemanticsAction(androidx.compose.ui.semantics.SemanticsActions.OnClick) { it() }; rule.waitForIdle()
         assertEquals("device", vm().extras.dictationEngine.value); assertTrue(text("Less accurate"))
         vm().extras.setDictationEngine("online")

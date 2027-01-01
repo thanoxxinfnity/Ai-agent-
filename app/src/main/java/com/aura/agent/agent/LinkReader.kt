@@ -52,9 +52,9 @@ object LinkReader {
 
     /** What the model reads for one such step. */
     fun forModel(m: MessageEntity): String =
-        if (m.isError || m.content.startsWith("ERROR")) "[Aura tried to read the YouTube link in the message above before your answer, but could not: " +
+        if (m.isError || m.content.startsWith("ERROR")) "[Zauric tried to read the YouTube link in the message above before your answer, but could not: " +
             m.content.removePrefix("ERROR:").trim().take(600) + " You may call youtube_info once more, or answer without it and say so.]"
-        else "[Aura read the YouTube link in the message above before your answer. Use this; do not call youtube_info for this video again, unless the user asks about something in the picture that is not covered here: then call it with that question.]\n" +
+        else "[Zauric read the YouTube link in the message above before your answer. Use this; do not call youtube_info for this video again, unless the user asks about something in the picture that is not covered here: then call it with that question.]\n" +
             m.content.take(YouTube.MAX_FOR_MODEL)
 
     private fun arg(c: ToolCall, k: String) = runCatching {

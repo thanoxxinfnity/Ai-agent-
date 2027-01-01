@@ -36,7 +36,7 @@ interface SpeechEngine {
     fun destroy()
 }
 
-/** The languages Aura Speech-to-Text can listen for. */
+/** The languages Zauric Speech-to-Text can listen for. */
 object SpeechLanguages {
     val ALL = listOf(
         "en-IN" to "English (India), Roman Hinglish",
@@ -70,7 +70,7 @@ class AndroidStreams(ctx: Context) : StreamControl {
 }
 
 /**
- * Aura Speech-to-Text on the phone's speech recognizer. By default it uses the phone's online speech service: most accurate, free,
+ * Zauric Speech-to-Text on the phone's speech recognizer. By default it uses the phone's online speech service: most accurate, free,
  * no key. When the internet is not there it falls back to the phone's offline model. With [online] off it tries the offline model
  * first (private, works without internet when the language pack is installed). No words are lost between sentences: on Android 13
  * and later it asks for one long session that hands over the words in segments, and elsewhere the next stretch starts at once on
@@ -217,10 +217,10 @@ class AndroidSpeechEngine(private val ctx: Context, private val online: () -> Bo
         fun retriable(code: Int) = code == 12 || code == 13 || code == SpeechRecognizer.ERROR_NETWORK || code == SpeechRecognizer.ERROR_SERVER || code == SpeechRecognizer.ERROR_CLIENT
         fun describe(code: Int, language: String): String = when (code) {
             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "I did not hear anything. Tap the mic and try again."
-            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Aura needs the microphone permission. Allow it in the phone's app settings."
+            SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "Zauric needs the microphone permission. Allow it in the phone's app settings."
             SpeechRecognizer.ERROR_RECOGNIZER_BUSY -> "The speech service is busy. Wait a moment and try again."
             SpeechRecognizer.ERROR_NETWORK, SpeechRecognizer.ERROR_NETWORK_TIMEOUT, SpeechRecognizer.ERROR_SERVER ->
-                "Aura Speech-to-Text needs the internet, or the offline language pack for $language. Check the connection, or download the pack: in phone Settings, search for \"offline speech recognition\" and add $language."
+                "Zauric Speech-to-Text needs the internet, or the offline language pack for $language. Check the connection, or download the pack: in phone Settings, search for \"offline speech recognition\" and add $language."
             12, 13 -> "Speech-to-text for $language is not available on this phone right now. Check the internet connection, or download the offline language pack: in phone Settings, search for \"offline speech recognition\"."
             SpeechRecognizer.ERROR_AUDIO -> "The microphone could not be used. Close other apps that use it and try again."
             else -> "Speech recognition stopped (code $code). Tap the mic and try again."
@@ -340,7 +340,7 @@ enum class DictationState { Idle, Listening, Polishing }
 class DictationResult(val raw: String, val shown: String, val enhanced: Boolean)
 
 /**
- * Dictation (Aura Speech-to-Text), the way a chat app's mic works: tap the mic and speak, and the words appear in the message box as
+ * Dictation (Zauric Speech-to-Text), the way a chat app's mic works: tap the mic and speak, and the words appear in the message box as
  * they are said, stretch after stretch. Pauses never end it and nothing is ever sent on its own: it listens until the mic is tapped
  * again or the message is sent (or a very long silence). When it ends, the whole of what was said is tidied, locally at once and then
  * by a model in the background, and swapped in. Only the recognised words are ever sent to a model, never audio.
@@ -405,7 +405,7 @@ class Dictation(
      */
     fun start(onPolished: (String, String) -> Unit = { _, _ -> }, onText: (String) -> Unit) {
         if (state.value == DictationState.Listening) return
-        if (!permissionGranted()) { error.value = "Aura needs the microphone permission. Allow it and tap the mic again."; return }
+        if (!permissionGranted()) { error.value = "Zauric needs the microphone permission. Allow it and tap the mic again."; return }
         error.value = ""; partial.value = ""; last.value = null
         said.clear(); inserted.clear(); guesses.clear(); stumbles = 0; stopping = false; live = ""; pieces.clear()
         startedAt = System.currentTimeMillis(); lastWordsAt = startedAt

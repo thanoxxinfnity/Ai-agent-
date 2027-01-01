@@ -15,7 +15,7 @@
 # No finished game is handed out here: a game whose code comes from an example or from an older project is refused, also by aura-apk.
 # Model packs come from public repositories, each tied to one commit: Kenney's starter kits (code MIT, models and sounds CC0) and the
 # KayKit packs by Kay Lousberg (CC0). They are kept in ~/aura-studio/kits. The last line is AURA_GAME_OK or AURA_GAME_FAILED.
-AURA_GAME_VERSION=3
+AURA_GAME_VERSION=4
 set -u
 S="$HOME/aura-studio"; KITS="$S/kits"; export PATH="$S/bin:$PATH"
 say() { echo "[game] $*"; }
@@ -936,7 +936,7 @@ new() {
   # older instructions named a kind here; there are no finished games any more
   case " $KINDS " in *" ${title:--} "*) title="${3:-$name}"; say "there is no ready-made game: this is an empty frame, you design and write the game";; esac
   [ -e "$P" ] && fail "there is already a project $name. Take another name, or change that one."
-  command -v godot >/dev/null 2>&1 || fail "Godot is not installed on the studio: run the setup in Aura (Settings > Headless Blender & Godot Studio)."
+  command -v godot >/dev/null 2>&1 || fail "Godot is not installed on the studio: run the setup in Zauric (Settings > Headless Blender & Godot Studio)."
   command -v python3 >/dev/null 2>&1 || fail "python3 is missing on the studio"
   title="$(printf '%s' "${title:-$name}" | tr -d '"\\\n' | cut -c1-40)"
   mkdir -p "$S/projects" "$S/work"; t="$(mktemp -d "$S/work/new-XXXXXX")"; mkdir -p "$t/game" "$t/sounds" "$t/scenes"

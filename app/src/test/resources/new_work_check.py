@@ -24,7 +24,7 @@ class H(BaseHTTPRequestHandler):
 srv = ThreadingHTTPServer(("127.0.0.1", 0), H); threading.Thread(target=srv.serve_forever, daemon=True).start()
 out = {}
 for name in ("silent", "counts"):
-    tid = m._agent_start({"spec": {"url": "http://127.0.0.1:%d/v1/chat/completions" % srv.server_address[1], "key": "k", "model": name}, "system": "You are Aura.", "messages": [{"role": "user", "content": "make a chess game"}]})
+    tid = m._agent_start({"spec": {"url": "http://127.0.0.1:%d/v1/chat/completions" % srv.server_address[1], "key": "k", "model": name}, "system": "You are Zauric.", "messages": [{"role": "user", "content": "make a chess game"}]})
     t = m.AGENTS[tid if isinstance(tid, str) else tid["task"]]
     end = time.time() + 30
     while not t["done"] and time.time() < end:

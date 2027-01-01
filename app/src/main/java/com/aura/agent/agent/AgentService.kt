@@ -29,7 +29,7 @@ class AgentService : Service() {
         val app = application as App
         if (intent?.action == ACTION_STOP) stopEverything(app)
         try {
-            ServiceCompat.startForeground(this, NOTIF_ID, buildNotification("Aura is working", ""), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+            ServiceCompat.startForeground(this, NOTIF_ID, buildNotification("Zauric is working", ""), ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         } catch (e: Exception) {
             stopSelf(); return START_NOT_STICKY
         }
@@ -46,8 +46,8 @@ class AgentService : Service() {
                 if (active.isNotEmpty() || relay.isNotEmpty()) {
                     seen = true
                     // only a sandbox task that needs this phone: a quiet notification that says what the phone does for it
-                    val n = if (active.isEmpty()) buildNotification("Aura is helping your sandbox", note.ifBlank { "Your phone does a step your sandbox cannot do itself" }, App.CH_HELP, progress = false)
-                        else buildNotification(if (status.isBlank()) "Aura is working" else status, if (active.size > 1) "${active.size} chats running" else "")
+                    val n = if (active.isEmpty()) buildNotification("Zauric is helping your sandbox", note.ifBlank { "Your phone does a step your sandbox cannot do itself" }, App.CH_HELP, progress = false)
+                        else buildNotification(if (status.isBlank()) "Zauric is working" else status, if (active.size > 1) "${active.size} chats running" else "")
                     getSystemService(android.app.NotificationManager::class.java).notify(NOTIF_ID, n)
                 } else {
                     stopForeground(STOP_FOREGROUND_REMOVE)

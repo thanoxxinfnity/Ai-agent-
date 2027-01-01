@@ -7,7 +7,7 @@ import kotlinx.coroutines.delay
 import kotlinx.serialization.json.*
 
 /**
- * The AI operating the phone: opening apps and screens with intents (no special access needed), and, when the user has switched on Aura's accessibility
+ * The AI operating the phone: opening apps and screens with intents (no special access needed), and, when the user has switched on Zauric's accessibility
  * service, reading the screen and tapping, typing and scrolling in other apps. Everything asks for approval, password fields are never read or typed
  * into, the phone's security and install screens are off limits, and nothing runs in the background between calls.
  */
@@ -35,7 +35,7 @@ object ToolsAndroid {
                 required = listOf("kind"),
             ),
         ),
-        com.aura.agent.net.ToolDef("android_screen", "Read what is on the phone's screen right now (the app and its visible buttons, texts and fields, numbered), or take a screenshot description when mode=picture. Needs Aura's accessibility service switched on. The user approves the first read of a run. Password fields are hidden.", obj("mode" to ("string" to "elements (default) or picture"))),
+        com.aura.agent.net.ToolDef("android_screen", "Read what is on the phone's screen right now (the app and its visible buttons, texts and fields, numbered), or take a screenshot description when mode=picture. Needs Zauric's accessibility service switched on. The user approves the first read of a run. Password fields are hidden.", obj("mode" to ("string" to "elements (default) or picture"))),
         com.aura.agent.net.ToolDef("android_click", "Tap an element on the screen: give its number from android_screen, or its words (text) or id. Needs the accessibility service. The user approves.", obj("number" to ("number" to "element number from android_screen"), "text" to ("string" to "words of the element"), "id" to ("string" to "view id"))),
         com.aura.agent.net.ToolDef("android_type", "Type text into a field of another app: the focused one, or the field with the given number from android_screen. Never into password fields. The user approves and sees the text.", obj("text" to ("string" to "what to type"), "number" to ("number" to "field number from android_screen"), required = listOf("text"))),
         com.aura.agent.net.ToolDef("android_scroll", "Scroll the list on the screen forward (down) or backward (up).", obj("direction" to ("string" to "down (default) or up"))),
@@ -49,7 +49,7 @@ object ToolsAndroid {
         return pm.queryIntentActivities(intent, 0).map { it.loadLabel(pm).toString() to it.activityInfo.packageName }.distinct()
     }
 
-    private val ACCESS_OFF = "ERROR: Aura's accessibility service is off. Ask the user to switch it on: phone Settings > Accessibility > Aura (or Aura Settings > Control other apps). It works only while it is on, and only when a tool asks."
+    private val ACCESS_OFF = "ERROR: Zauric's accessibility service is off. Ask the user to switch it on: phone Settings > Accessibility > Zauric (or Zauric Settings > Control other apps). It works only while it is on, and only when a tool asks."
 
     suspend fun run(ctx: ToolCtx, name: String, a: JsonObject): String = when (name) {
         "android_open_app" -> openApp(ctx, a.s("app").orEmpty().trim())
@@ -89,7 +89,7 @@ object ToolsAndroid {
     private suspend fun screenTool(ctx: ToolCtx, name: String, a: JsonObject): String {
         val be = AndroidControl.backend ?: return ACCESS_OFF
         val snap = be.snapshot()
-        if (snap != null && AndroidControl.blocked(snap.pkg) && name != "android_press") return "BLOCKED: the open app (${snap.pkg}) is one the AI may not read or control: the phone's settings, installer and permission screens and Aura itself."
+        if (snap != null && AndroidControl.blocked(snap.pkg) && name != "android_press") return "BLOCKED: the open app (${snap.pkg}) is one the AI may not read or control: the phone's settings, installer and permission screens and Zauric itself."
         suspend fun ask(title: String, detail: String): Boolean = !ctx.store.guardrails.value || ctx.approve(title, detail)
         return when (name) {
             "android_screen" -> {

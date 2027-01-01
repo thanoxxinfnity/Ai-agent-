@@ -20,7 +20,7 @@ class LiveGeminiTtsTest {
     @Test fun female_and_male_voices_return_real_speech() = runBlocking {
         assumeTrue("GEMINI_TEST_KEY not set", key != null)
         for ((voice, label) in listOf(GeminiTts.DEFAULT_FEMALE to "female", GeminiTts.DEFAULT_MALE to "male")) {
-            val a = GeminiTts.synth(key!!, "Namaste, main Aura hoon. Aap kaise hain?", voice)
+            val a = GeminiTts.synth(key!!, "Namaste, main Zauric hoon. Aap kaise hain?", voice)
             val seconds = a.pcm.size / 2.0 / a.rate
             println("LIVE $label $voice: ${a.pcm.size} bytes, ${a.rate} Hz, ${"%.1f".format(seconds)} s, rms ${rms(a.pcm).toInt()}")
             assertTrue("$label audio too short", seconds > 1.5)

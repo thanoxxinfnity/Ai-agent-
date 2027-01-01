@@ -6,7 +6,7 @@ import kotlinx.coroutines.withContext
 import java.io.File
 
 /**
- * Keeps Aura small on the phone. Temporary files are cleared by themselves; files in chats are never touched while a chat still
+ * Keeps Zauric small on the phone. Temporary files are cleared by themselves; files in chats are never touched while a chat still
  * shows them, and go when the last chat that shows them is deleted.
  */
 object PhoneStorage {

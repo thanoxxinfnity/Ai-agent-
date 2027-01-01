@@ -234,7 +234,7 @@ class FileStoreTest {
     }
 }
 
-/** Settings > Files Aura sends, the link card in the chat, whole pictures, and the model chip showing the model's own name. */
+/** Settings > Files Zauric sends, the link card in the chat, whole pictures, and the model chip showing the model's own name. */
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34], qualifiers = "w411dp-h891dp-xxhdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)

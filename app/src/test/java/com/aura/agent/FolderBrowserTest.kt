@@ -70,6 +70,6 @@ class AddFolderCheckTest {
         val ok = File(app.cacheDir, "addok").also { it.mkdirs() }
         assertEquals("Connected addok.", vm.addFolder(Uri.fromFile(ok))); assertEquals(1, app.extras.folders.value.size)
         val bad = vm.addFolder(Uri.parse("content://com.android.externalstorage.documents/tree/primary%3ADownload"))
-        assertTrue(bad, bad.contains("does not let Aura open that folder") && bad.contains("new folder")); assertEquals("the unusable folder is not kept", 1, app.extras.folders.value.size)
+        assertTrue(bad, bad.contains("does not let Zauric open that folder") && bad.contains("new folder")); assertEquals("the unusable folder is not kept", 1, app.extras.folders.value.size)
     }
 }

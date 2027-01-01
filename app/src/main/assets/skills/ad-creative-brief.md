@@ -31,4 +31,4 @@ picture is never passed off as the real product, a real customer or a real resul
 For a test, change one thing: the idea, or the first shot, or the line. The same picture in another size is not a variant. For reading results load
 skill ab-test.
 
-_Adapted from Madison (https://github.com/zernio-dev/madison), Copyright 2026 ZERNIO SOFTWARE SL, Apache License 2.0; changed for Aura._
+_Adapted from Madison (https://github.com/zernio-dev/madison), Copyright 2026 ZERNIO SOFTWARE SL, Apache License 2.0; changed for Zauric._

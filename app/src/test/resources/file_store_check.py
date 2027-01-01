@@ -1,6 +1,6 @@
 # Where the user keeps files, end to end against the real exec_server.py and fake GitHub, Google, S3 and file hosts:
 # - GitHub: the repository is made (private) on first use, a release for the month, the file uploaded as its download
-# - Google Drive: a fresh token from the refresh token, a resumable upload into the Aura folder (or the top when it is gone)
+# - Google Drive: a fresh token from the refresh token, a resumable upload into the Zauric folder (or the top when it is gone)
 # - S3-style storage: a signed PUT (checked against the same signature the storage would compute)
 # - free hosts: catbox refuses this machine, temp.sh takes it; when every host refuses, the phone is told to do it
 # - a small picture also comes to the phone; secrets never show; nothing is kept on the phone when the upload worked

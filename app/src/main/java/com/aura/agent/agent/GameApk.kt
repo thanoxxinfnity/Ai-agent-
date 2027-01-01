@@ -27,7 +27,7 @@ import java.util.zip.ZipOutputStream
 /**
  * Turns one HTML game into an Android app on the phone itself, with no sandbox and no build tools.
  *
- * Aura carries a tiny ready-made player app (module gameplayer, assets/gameplayer/template.apk) that shows assets/game/index.html
+ * Zauric carries a tiny ready-made player app (module gameplayer, assets/gameplayer/template.apk) that shows assets/game/index.html
  * full screen. Packing a game: copy that APK, put the game in, give the app its own name, package and version (by editing the
  * compiled manifest's string pool), then sign it with a key made on this phone. The same key signs every later version, so a new
  * build installs over the old one. The ply2d library (MIT) is already inside the player, so ply2d games work offline.
@@ -105,7 +105,7 @@ object GameApk {
         ApkSigner.Builder(listOf(ApkSigner.SignerConfig.Builder("aura", key, listOf(cert)).build()))
             .setInputApk(unsigned).setOutputApk(dest)
             .setV1SigningEnabled(false).setV2SigningEnabled(true).setV3SigningEnabled(true)
-            .setCreatedBy("Aura")
+            .setCreatedBy("Zauric")
             .build().sign()
         unsigned.delete(); template.delete()
         return Result(dest, pkg, name, version, offline)
@@ -138,7 +138,7 @@ object GameApk {
             KeyFactory.getInstance("RSA").generatePrivate(PKCS8EncodedKeySpec(key)) to
                 (CertificateFactory.getInstance("X.509").generateCertificate(cert.inputStream()) as X509Certificate)
 
-        fun make(commonName: String = "Aura game"): Pair<PrivateKey, X509Certificate> {
+        fun make(commonName: String = "Zauric game"): Pair<PrivateKey, X509Certificate> {
             val kp = KeyPairGenerator.getInstance("RSA").apply { initialize(2048, SecureRandom()) }.generateKeyPair()
             val alg = Der.seq(Der.oid("1.2.840.113549.1.1.11"), byteArrayOf(0x05, 0x00)) // sha256WithRSAEncryption
             val nameDer = Der.seq(Der.set(Der.seq(Der.oid("2.5.4.3"), Der.tlv(0x0C, commonName.toByteArray(Charsets.UTF_8)))))

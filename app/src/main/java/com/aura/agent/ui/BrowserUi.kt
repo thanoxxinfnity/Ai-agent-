@@ -67,7 +67,7 @@ internal fun LiveDot(color: androidx.compose.ui.graphics.Color, live: Boolean = 
 }
 
 /**
- * What Aura does on the web, live in the chat: a picture of the page it is on, the step it takes there and why. It shows for the
+ * What Zauric does on the web, live in the chat: a picture of the page it is on, the step it takes there and why. It shows for the
  * browser and for pages it only reads; a web search is one line. It can be folded to one line, folds itself while the keyboard is
  * open, and stays with the last picture when the work is done, until the next message or the X. Tapping opens the live view.
  */
@@ -92,9 +92,9 @@ internal fun BrowserStrip(vm: MainVM, chatId: String?, onOpen: () -> Unit) {
     val typing = WindowInsets.isImeVisible
     val big = !folded && !typing && (b.kind != "search" || needs) && !(b.done && pic == null)
     val color = if (needs) A.accent else if (b.done) A.dim else A.ok
-    val head = when { needs -> "Aura needs you in the browser"; b.done -> "Browsing finished"; b.kind == "search" -> "Searching the web"; b.kind == "read" -> "Reading a page"; else -> "Live browser" }
+    val head = when { needs -> "Zauric needs you in the browser"; b.done -> "Browsing finished"; b.kind == "search" -> "Searching the web"; b.kind == "read" -> "Reading a page"; else -> "Live browser" }
     val site = shortHost(b.url.ifBlank { shot?.url.orEmpty() })
-    val step = if (needs) b.ask else b.act.ifBlank { shot?.let { s -> s.title.ifBlank { shortHost(s.url) } }.orEmpty() }.ifBlank { "Aura is using a browser on your sandbox" }
+    val step = if (needs) b.ask else b.act.ifBlank { shot?.let { s -> s.title.ifBlank { shortHost(s.url) } }.orEmpty() }.ifBlank { "Zauric is using a browser on your sandbox" }
     val shape = RoundedCornerShape(18.dp)
     Column(
         Modifier.padding(horizontal = 14.dp, vertical = 4.dp).fillMaxWidth().clip(shape).background(A.surface)
@@ -126,7 +126,7 @@ internal fun BrowserStrip(vm: MainVM, chatId: String?, onOpen: () -> Unit) {
         }
         if (big) {
             Box(Modifier.fillMaxWidth().height(178.dp).background(A.code), contentAlignment = Alignment.Center) {
-                if (pic != null) androidx.compose.animation.Crossfade(pic, label = "page") { Image(it, "The page Aura is on", contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize().testTag("browser-pic")) }
+                if (pic != null) androidx.compose.animation.Crossfade(pic, label = "page") { Image(it, "The page Zauric is on", contentScale = ContentScale.Crop, alignment = Alignment.TopCenter, modifier = Modifier.fillMaxSize().testTag("browser-pic")) }
                 else Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     PixelTiger(height = 20.dp)
                     Text("The picture of the page comes in a moment", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
@@ -153,8 +153,8 @@ internal fun BrowserStrip(vm: MainVM, chatId: String?, onOpen: () -> Unit) {
 
 /**
  * The browser on the sandbox, live: the page refreshes about once a second while this is open. "Take over" gives the user the
- * browser (Aura's browser steps wait): a tap on the picture taps the page, text goes into the field they tapped, and keys, scrolling
- * and back work. "Hand back to Aura" returns it, and Aura looks at the page again before going on.
+ * browser (Zauric's browser steps wait): a tap on the picture taps the page, text goes into the field they tapped, and keys, scrolling
+ * and back work. "Hand back to Zauric" returns it, and Zauric looks at the page again before going on.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -222,7 +222,7 @@ internal fun LiveBrowserSheet(vm: MainVM, chatId: String, onDismiss: () -> Unit)
                 Modifier.padding(top = 10.dp).fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.accent.copy(alpha = 0.12f))
                     .border(1.dp, A.accent.copy(alpha = 0.5f), RoundedCornerShape(14.dp)).padding(12.dp).testTag("browser-ask"),
             ) {
-                Text("Aura needs you", color = A.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                Text("Zauric needs you", color = A.accent, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 Text(ask, color = A.text, fontSize = 14.sp, lineHeight = 20.sp, modifier = Modifier.padding(top = 2.dp))
                 Text("Tap the page to use it. When you are done, hand it back.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 4.dp))
             }
@@ -248,7 +248,7 @@ internal fun LiveBrowserSheet(vm: MainVM, chatId: String, onDismiss: () -> Unit)
                         val at = b?.at
                         BoxWithConstraints(Modifier.fillMaxSize().clipToBounds()) {
                             val w = constraints.maxWidth; val h = constraints.maxHeight
-                            // the user's finger while they have the browser, else where Aura works
+                            // the user's finger while they have the browser, else where Zauric works
                             if (mine) tapAt?.let { (x, y) -> PagePointer("tap", x * w, y * h, taps, 38.dp, tag = "page-tap") }
                             else if (at != null && !over) PagePointer(at.kind, at.x * w, at.y * h, at.n, 38.dp)
                         }
@@ -266,7 +266,7 @@ internal fun LiveBrowserSheet(vm: MainVM, chatId: String, onDismiss: () -> Unit)
             if (b != null && !over && b.kind == "browser") {
                 if (!mine) {
                     Text(
-                        "Aura is using this browser. Take over to tap and type in it yourself, for example to log in. Aura waits until you hand it back.",
+                        "Zauric is using this browser. Take over to tap and type in it yourself, for example to log in. Zauric waits until you hand it back.",
                         color = A.dim, fontSize = 12.5.sp, lineHeight = 18.sp, modifier = Modifier.padding(top = 10.dp),
                     )
                     Row(Modifier.padding(top = 10.dp)) {
@@ -308,7 +308,7 @@ internal fun LiveBrowserSheet(vm: MainVM, chatId: String, onDismiss: () -> Unit)
                     }
                     Text("What you type goes to the page, not into the chat.", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
                     Row(Modifier.padding(top = 10.dp)) {
-                        PillButton("Hand back to Aura", { hand(false) }, loading = busy, icon = R.drawable.ic_sparkle, modifier = Modifier.testTag("browser-give"))
+                        PillButton("Hand back to Zauric", { hand(false) }, loading = busy, icon = R.drawable.ic_sparkle, modifier = Modifier.testTag("browser-give"))
                     }
                 }
             }

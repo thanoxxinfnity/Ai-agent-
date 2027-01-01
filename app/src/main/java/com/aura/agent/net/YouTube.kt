@@ -12,7 +12,7 @@ import okio.Buffer
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 
-/** What Aura found out about one YouTube video. */
+/** What Zauric found out about one YouTube video. */
 data class YtVideo(
     val id: String,
     val title: String,
@@ -180,7 +180,7 @@ object YouTube {
             .post(body.toRequestBody(Http.JSON)).build()
         val r = call(req, "YouTube", onStatus)
         if (r.code != 200) throw YtException("YouTube answered HTTP ${r.code}.")
-        val o = obj(r.body) ?: throw YtException("YouTube sent an answer Aura cannot read.")
+        val o = obj(r.body) ?: throw YtException("YouTube sent an answer Zauric cannot read.")
         val play = o.o("playabilityStatus")
         val status = play?.s("status").orEmpty()
         val blocked = if (status.isNotBlank() && status != "OK") (play?.s("reason") ?: status) else null
@@ -348,7 +348,7 @@ object YouTube {
         return v
     }
 
-    const val SEEN = "Seen in the video (Aura watched it, picture and sound):"
+    const val SEEN = "Seen in the video (Zauric watched it, picture and sound):"
 
     /** The text the AI reads. */
     fun describe(v: YtVideo, maxDescription: Int = 600, seen: String = ""): String = buildString {

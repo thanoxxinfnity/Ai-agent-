@@ -171,7 +171,7 @@ class CloudClient(
         val last = updateTried[base]
         if (!force && last != null && System.currentTimeMillis() - last < RETRY_UPDATE_MS) { lastUpdateError = "already tried for $base a moment ago"; return false }
         updateTried[base] = System.currentTimeMillis()
-        onStatus("Updating the Aura server on your sandbox (v$have to v$want)...")
+        onStatus("Updating the Zauric server on your sandbox (v$have to v$want)...")
         return try {
             upload(NEW_SCRIPT, script.toByteArray())
             // the old server is stopped a moment after it answers; if the answer itself is lost, the polling below still tells
@@ -195,7 +195,7 @@ class CloudClient(
                     "ERR_NGROK" in t || r.code in setOf(502, 503, 504) -> "the tunnel is up but nothing answers behind it (HTTP ${r.code}): exec_server.py is not running on your machine, or it listens on another port"
                     r.code == 404 -> {
                         val other = r.header("Server").orEmpty().takeIf { it.isNotBlank() }
-                        "this address is not the Aura exec server (HTTP 404${other?.let { ", it is answering as $it" }.orEmpty()}): the tunnel points at another program. Aura works with its own server and with web terminals (ttyd, GoTTY, Jupyter); for anything else run exec_server.py (the one inside the Aura app files) and point the tunnel at its port (8787 unless AURA_PORT is set)"
+                        "this address is not the Zauric exec server (HTTP 404${other?.let { ", it is answering as $it" }.orEmpty()}): the tunnel points at another program. Zauric works with its own server and with web terminals (ttyd, GoTTY, Jupyter); for anything else run exec_server.py (the one inside the Zauric app files) and point the tunnel at its port (8787 unless AURA_PORT is set)"
                     }
                     else -> "unexpected answer (HTTP ${r.code}): ${t.take(120).trim()}"
                 }
@@ -291,7 +291,7 @@ class CloudClient(
         client(20).newCall(req("/agent/say").post(body).build()).execute().use { r ->
             if (r.code == 404) {
                 val t = r.body?.string().orEmpty()
-                if (t.contains("unknown task")) throw TaskGone() else throw LlmError("This sandbox runs an older Aura server that cannot take messages during a task.", 404)
+                if (t.contains("unknown task")) throw TaskGone() else throw LlmError("This sandbox runs an older Zauric server that cannot take messages during a task.", 404)
             }
             val t = r.body?.string().orEmpty()
             if (!r.isSuccessful) throw LlmError("Cloud ${r.code}: ${t.take(300)}", r.code)
@@ -548,7 +548,7 @@ class Codespaces(
         } catch (e: GhError) {
             if (e.code != 404) throw e
             gh.call("POST", "/user/repos", buildJsonObject {
-                put("name", REPO); put("description", "Aura cloud workspace"); put("private", true); put("auto_init", true)
+                put("name", REPO); put("description", "Zauric cloud workspace"); put("private", true); put("auto_init", true)
             })
             delay(pollMs.coerceAtMost(2000))
         }
@@ -563,7 +563,7 @@ class Codespaces(
                 if (e.code != 404) throw e
             }
             if (!same) gh.call("PUT", "/repos/$full/contents/$path", buildJsonObject {
-                put("message", "Aura: update $path")
+                put("message", "Zauric: update $path")
                 put("content", Base64.getEncoder().encodeToString(content.toByteArray()))
                 sha?.let { put("sha", it) }
             })

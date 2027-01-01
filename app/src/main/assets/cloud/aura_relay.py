@@ -1,6 +1,6 @@
-# Aura relay: runs inside a web terminal (ttyd and the like) that the user gave as their sandbox address.
+# Zauric relay: runs inside a web terminal (ttyd and the like) that the user gave as their sandbox address.
 # The phone types this in once; from then on the terminal is a plain pipe: each request comes in as one line
-# ("<id> <base64 JSON>"), is passed to the Aura exec server on this machine (127.0.0.1 only), and the answer
+# ("<id> <base64 JSON>"), is passed to the Zauric exec server on this machine (127.0.0.1 only), and the answer
 # goes back as lines that start with \x1e (head, data chunks, end), so terminal noise is never mistaken for them.
 import sys, os, json, base64, threading, subprocess, time, urllib.request, urllib.error
 try:

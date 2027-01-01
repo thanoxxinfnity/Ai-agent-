@@ -193,7 +193,7 @@ fun GithubSignIn(vm: MainVM) {
     }
 }
 
-private const val TOKEN_URL = "https://github.com/settings/tokens/new?scopes=repo,workflow&description=Aura"
+private const val TOKEN_URL = "https://github.com/settings/tokens/new?scopes=repo,workflow&description=Zauric"
 
 @Composable
 fun StorageSection(vm: MainVM) {
@@ -217,7 +217,7 @@ fun StorageSection(vm: MainVM) {
         }
     }, modifier = Modifier.testTag("storage-clean"))
     if (message.isNotBlank()) Text(message, color = A.ok, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
-    Text("Removes temporary files and files of deleted chats. Your chats and their files stay. To free more, delete old chats, or keep big files outside the phone (Files Aura sends).",
+    Text("Removes temporary files and files of deleted chats. Your chats and their files stay. To free more, delete old chats, or keep big files outside the phone (Files Zauric sends).",
         color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 8.dp))
 }
 
@@ -302,7 +302,7 @@ fun MemoryEntry(vm: MainVM) {
         Spacer(Modifier.width(14.dp))
         Column(Modifier.weight(1f)) {
             Text("Saved memories", color = A.text, fontSize = 16.sp, fontWeight = FontWeight.Medium)
-            Text(if (items.isEmpty()) "Nothing saved yet. Aura remembers what you ask it to." else "${items.size} saved. Tap to view, edit or delete.", color = A.dim, fontSize = 13.sp)
+            Text(if (items.isEmpty()) "Nothing saved yet. Zauric remembers what you ask it to." else "${items.size} saved. Tap to view, edit or delete.", color = A.dim, fontSize = 13.sp)
         }
         AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 20.dp)
     }
@@ -318,7 +318,7 @@ fun VoiceSection(vm: MainVM) {
     val female = com.aura.agent.net.GeminiTts.VOICES.firstOrNull { it.name == selected }?.female ?: true
     val usesProviderKey = own.isBlank() && vm.store.voiceKey().isNotBlank()
     Text(
-        "Add your own Google AI key to hear answers in a natural voice. The key stays on this device. Without a key, Aura reads with your phone's voice.",
+        "Add your own Google AI key to hear answers in a natural voice. The key stays on this device. Without a key, Zauric reads with your phone's voice.",
         color = A.dim, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(bottom = 12.dp),
     )
     Field("Google AI key for voice", own, { vm.store.setVoiceKey(it) }, placeholder = "paste your key", secret = true, mono = true, tag = "voice-key")
@@ -345,7 +345,7 @@ fun VoiceSection(vm: MainVM) {
             }
             if (sel) AIcon(R.drawable.ic_check, tint = A.accent, size = 18.dp)
             // a recording that ships with the app: free to listen to, no request, no credits
-            IconBtn(R.drawable.ic_speaker, { vm.store.setVoiceName(v.name); sampleNote = if (com.aura.agent.agent.VoiceSamples.play(ctx, v.name)) "" else "No sample recording for ${v.name} in this version. The voice is selected and is used when Aura reads an answer." }, tint = A.accent, size = 40.dp, modifier = Modifier.testTag("sample-${v.name}"))
+            IconBtn(R.drawable.ic_speaker, { vm.store.setVoiceName(v.name); sampleNote = if (com.aura.agent.agent.VoiceSamples.play(ctx, v.name)) "" else "No sample recording for ${v.name} in this version. The voice is selected and is used when Zauric reads an answer." }, tint = A.accent, size = 40.dp, modifier = Modifier.testTag("sample-${v.name}"))
         }
     }
     if (sampleNote.isNotBlank()) Text(sampleNote, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 4.dp, start = 2.dp).testTag("sample-note"))
@@ -425,7 +425,7 @@ fun LoginGate(vm: MainVM, onSkip: () -> Unit) {
             Spacer(Modifier.height(20.dp))
             AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 52.dp)
             Spacer(Modifier.height(14.dp))
-            Text("Aura", color = A.text, fontFamily = HeadFont, fontSize = 44.sp)
+            Text("Zauric", color = A.text, fontFamily = HeadFont, fontSize = 44.sp)
             Spacer(Modifier.height(8.dp))
             Text(
                 stringResource(R.string.login_tagline),
@@ -512,7 +512,7 @@ fun SettingsScreen(vm: MainVM) {
                 item(key = "group-$id") { GroupRow(title, sub, art, isOpen, Modifier.testTag("group-$id")) { open = if (open == id) "" else id } }
                 if (isOpen) content()
             }
-            group("models", "AI models", "Aura 1.0, your own keys, pictures", R.drawable.art_plug) {
+            group("models", "AI models", "Zauric 1.0, your own keys, pictures", R.drawable.art_plug) {
                 item { AuraOneCard(); AdvancedRow(advanced) { advanced = !advanced } }
                 if (advanced || settingsAllOpen) item {
                     Section(stringResource(R.string.sec_providers), R.drawable.art_plug) {
@@ -572,7 +572,7 @@ fun SettingsScreen(vm: MainVM) {
             group("cloud", "Cloud computer", "Sandbox, 3D studio, files", R.drawable.art_cloud) {
                 item { Section("Cloud services", R.drawable.art_cloud) { CloudServicesSection(vm) } }
                 item { Section("Headless Blender & Godot Studio (3D Tools)", R.drawable.art_cube) { StudioSection(vm) } }
-                item { Section("Files Aura sends", R.drawable.art_folder) { FilesSection(vm) } }
+                item { Section("Files Zauric sends", R.drawable.art_folder) { FilesSection(vm) } }
                 item { Section("Environment variables", R.drawable.art_sliders) { EnvSection(vm) } }
             }
             group("tools", "Tools and connections", "Hidden keys, MCP, folders, YouTube, this phone", R.drawable.art_tools) {
@@ -614,7 +614,7 @@ fun SettingsScreen(vm: MainVM) {
                             color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp).testTag("context-hint"),
                         )
                         Text(
-                            "At about 75% Aura summarises older steps automatically so long sessions never hit the token limit. Every turn that changes files also gets a checkpoint you can restore.",
+                            "At about 75% Zauric summarises older steps automatically so long sessions never hit the token limit. Every turn that changes files also gets a checkpoint you can restore.",
                             color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 10.dp),
                         )
                     }
@@ -624,7 +624,7 @@ fun SettingsScreen(vm: MainVM) {
                 item { Section("Storage", R.drawable.art_box) { StorageSection(vm) } }
             }
             item {
-                Text("Aura 1.0  -  runs keep going in the background and notify you when finished. Aura finds fitting skills by itself, in its own library and in the public catalogue of ${com.aura.agent.data.SkillLibrary.catalog.removePrefix("https://")}, which gets only a few search words. Skills from there are written by other people and not checked.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 30.dp))
+                Text("Zauric 1.0  -  runs keep going in the background and notify you when finished. Zauric finds fitting skills by itself, in its own library and in the public catalogue of ${com.aura.agent.data.SkillLibrary.catalog.removePrefix("https://")}, which gets only a few search words. Skills from there are written by other people and not checked.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 30.dp))
             }
         }
     }
@@ -818,7 +818,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                 Column {
                     Text("Send the thinking level (reasoning effort)", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(bottom = 6.dp, start = 2.dp))
                     Segmented(listOf("auto" to "Auto", "on" to "Always", "off" to "Never"), reasoning) { reasoning = it }
-                    Text("Auto sends it only to hosts known to accept it. If a model rejects it, Aura retries without it.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
+                    Text("Auto sends it only to hosts known to accept it. If a model rejects it, Zauric retries without it.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
                 }
             }
             item {
@@ -832,7 +832,7 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                                 modifier = Modifier.testTag("backup-${id.ifBlank { "none" }}").clip(PillShape).background(if (sel) A.accent else A.bubble).clickable { fallbackId = id }.padding(horizontal = 14.dp, vertical = 8.dp))
                         }
                     }
-                    Text("If this provider is rate limited (429), refuses the key or is down, Aura continues on the backup by itself and tells you in the chat. After a failure the backup is used first for a minute.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
+                    Text("If this provider is rate limited (429), refuses the key or is down, Zauric continues on the backup by itself and tells you in the chat. After a failure the backup is used first for a minute.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp))
                 }
             }
             item { Field("Requests per minute limit (optional)", rpm, { rpm = it.filter { c -> c.isDigit() }.take(5) }, placeholder = "empty = automatic (Google AI 10, NVIDIA 30)") }
@@ -901,13 +901,13 @@ fun ProviderEditor(vm: MainVM, route: Route.Provider) {
                                 }.padding(horizontal = 16.dp, vertical = 9.dp))
                         }
                     }
-                    Text(pickNote.ifBlank { "Only ticked models appear in Aura. Tap a circle to tick or untick ${if (group == "all") "a" else "a $group"} model, tap a name to make it the default." }, color = if (pickNote.isBlank()) A.dim else A.accent, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp).testTag("choose-note"))
+                    Text(pickNote.ifBlank { "Only ticked models appear in Zauric. Tap a circle to tick or untick ${if (group == "all") "a" else "a $group"} model, tap a name to make it the default." }, color = if (pickNote.isBlank()) A.dim else A.accent, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(top = 6.dp, start = 2.dp).testTag("choose-note"))
                 }
                 val mine = models.filter { usable(it) && inGroup(it) }
                 if (mine.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
                     // the default stays ticked, so there is always a model to talk to
                     val keep = defaultModel.takeIf { it in mine } ?: mine.first()
-                    listOf(Triple("tick-all", "Tick all", { tick(off - mine.toSet()) }), Triple("untick-all", "Untick all", { tick(models.filter { usable(it) && it != keep }.toSet()); pickNote = "$keep stays ticked: Aura needs at least one model. Now tick the ones you want." })).forEach { (tag, label, go) ->
+                    listOf(Triple("tick-all", "Tick all", { tick(off - mine.toSet()) }), Triple("untick-all", "Untick all", { tick(models.filter { usable(it) && it != keep }.toSet()); pickNote = "$keep stays ticked: Zauric needs at least one model. Now tick the ones you want." })).forEach { (tag, label, go) ->
                         Text(label, color = A.accent, fontSize = 13.sp, fontWeight = FontWeight.Medium, modifier = Modifier.testTag(tag).clip(PillShape).clickable { go() }.padding(horizontal = 4.dp, vertical = 10.dp))
                     }
                 }

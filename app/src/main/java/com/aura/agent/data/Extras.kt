@@ -11,7 +11,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 
-/** A folder on the phone the user connected (picked with the system file manager). Aura only ever sees what is inside it. */
+/** A folder on the phone the user connected (picked with the system file manager). Zauric only ever sees what is inside it. */
 @Serializable
 data class LocalFolder(
     val id: String,
@@ -678,7 +678,7 @@ class Extras(ctx: Context) {
     val dictationModel: StateFlow<String> = _dModel.asStateFlow()
     fun setDictationModel(v: String) { val c = if (v == "active") "active" else "free"; _dModel.value = c; prefs.edit().putString("dictationModel", c).apply() }
     private val _dEngine = MutableStateFlow(prefs.getString("dictationEngine", "online").let { if (it == "device") "device" else "online" })
-    /** how Aura Speech-to-Text turns speech into words: "online" (the phone's online speech service, most accurate, default) or "device" (the phone's offline model first) */
+    /** how Zauric Speech-to-Text turns speech into words: "online" (the phone's online speech service, most accurate, default) or "device" (the phone's offline model first) */
     val dictationEngine: StateFlow<String> = _dEngine.asStateFlow()
     fun setDictationEngine(v: String) { val c = if (v == "device") "device" else "online"; _dEngine.value = c; prefs.edit().putString("dictationEngine", c).apply() }
     private val _dLang = MutableStateFlow(prefs.getString("dictationLang", "auto").let { l -> if (l == "auto" || com.aura.agent.agent.SpeechLanguages.ALL.any { it.first == l }) l!! else "auto" })
@@ -694,7 +694,7 @@ class Extras(ctx: Context) {
     val dictationSymbols: StateFlow<Boolean> = _dSymbols.asStateFlow()
     fun setDictationSymbols(on: Boolean) { _dSymbols.value = on }
 
-    // ---- where files from the sandbox are kept (Settings > Files Aura sends); keys stay here, encrypted ----
+    // ---- where files from the sandbox are kept (Settings > Files Zauric sends); keys stay here, encrypted ----
     private val _fileStore = MutableStateFlow(runCatching { AppJson.decodeFromString<FileStoreConfig>(prefs.getString("fileStore", null) ?: "{}") }.getOrDefault(FileStoreConfig()).let { if (it.kind in FileStoreConfig.KINDS) it else it.copy(kind = "phone") })
     val fileStore: StateFlow<FileStoreConfig> = _fileStore.asStateFlow()
     @Synchronized fun setFileStore(c: FileStoreConfig) {
@@ -783,8 +783,8 @@ class Extras(ctx: Context) {
 }
 
 /**
- * Where the files the sandbox gives the user are kept: "phone" (inside Aura, the default), "github" (release downloads in the user's
- * repository), "drive" (the Aura folder of their Google Drive), "s3" (their own S3-style bucket: Cloudflare R2, Backblaze B2...) or
+ * Where the files the sandbox gives the user are kept: "phone" (inside Zauric, the default), "github" (release downloads in the user's
+ * repository), "drive" (the Zauric folder of their Google Drive), "s3" (their own S3-style bucket: Cloudflare R2, Backblaze B2...) or
  * "host" (a free file host, no key, public links). Outside the phone, the app keeps only a link and downloads a file when asked.
  */
 @kotlinx.serialization.Serializable

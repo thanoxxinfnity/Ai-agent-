@@ -32,7 +32,7 @@ object Scheduler {
         }
     }
 
-    /** Wakes every chat whose check is due: adds the note as a message from Aura's scheduler and starts the run. Returns how many chats were woken. */
+    /** Wakes every chat whose check is due: adds the note as a message from Zauric's scheduler and starts the run. Returns how many chats were woken. */
     suspend fun fireDue(app: App, now: Long = System.currentTimeMillis()): Int {
         val due = app.extras.takeDue(now)
         var woken = 0

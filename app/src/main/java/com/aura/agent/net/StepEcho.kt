@@ -7,8 +7,8 @@ package com.aura.agent.net
  */
 object StepEcho {
     /** above the log of earlier steps that goes to the model with the user's message */
-    const val HEAD = "[Aura log: tools that already ran in this chat, results shortened. The user did not write this and does not see it. Never write such lines yourself: to do something, call the tool."
-    private val head = Regex("^[^\\w\\n`]{0,6}(?:steps i already took\\b|\\[?aura log\\b)[^\\n]*", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
+    const val HEAD = "[Zauric log: tools that already ran in this chat, results shortened. The user did not write this and does not see it. Never write such lines yourself: to do something, call the tool."
+    private val head = Regex("^[^\\w\\n`]{0,6}(?:steps i already took\\b|\\[?(?:zauric|aura) log\\b)[^\\n]*", setOf(RegexOption.IGNORE_CASE, RegexOption.MULTILINE))
     private const val TOOLS = "bash|read_file|write_file|edit_file|list_dir|search_files|web_search|research|fetch_url|send_file|send_release_apk|generate_image|use_skill|find_skills|ask_user|schedule_check|watch(?:_stop)?|job_(?:output|stop|list)|task_(?:create|update|list)|team_assign|make_game_apk|read_lines|edit_file_diff|web_fetch|agent_browser|(?:cloud|folder|browser|studio|github)_\\w+|mcp__\\w+"
     private val line = Regex("^[ \\t]*(?:[-*\u2022][ \\t]*)?`?(?:$TOOLS)`?[ \\t]+\\{[ \\t]*\"[^\\n]*(?:\\n|(?![\\s\\S]))", RegexOption.MULTILINE)
     private val more = Regex("[ \\t]*(?:[-*\u2022]|\\(note\\)|\\.\\.\\.|->|\\])")

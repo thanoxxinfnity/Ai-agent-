@@ -45,7 +45,7 @@ private fun label(s: String) = when (s) {
     Tandem.NEEDS -> "Needs you"; Tandem.READY -> "Ready"; Tandem.DONE -> "Done"; Tandem.WAITING -> "Waiting its turn"; else -> "Working"
 }
 
-/** the drawing for each state; a wheel that turns while Aura works */
+/** the drawing for each state; a wheel that turns while Zauric works */
 @Composable
 private fun StateTile(status: String, size: androidx.compose.ui.unit.Dp) = PopTile(status, status == Tandem.NEEDS) { when (status) {
     Tandem.NEEDS -> ArtTile(R.drawable.art_needs, size); Tandem.READY -> ArtTile(R.drawable.art_ready, size); Tandem.DONE -> ArtTile(R.drawable.art_done, size)
@@ -85,8 +85,8 @@ fun TandemScreen(vm: MainVM) {
         LazyColumn(Modifier.weight(1f).testTag("tandem-list"), state = list, contentPadding = PaddingValues(start = 18.dp, end = 18.dp, bottom = 40.dp)) {
             item(key = "new") {
                 TandemHero(Modifier.padding(bottom = 14.dp))
-                Text("Hand work over and get on with your day. Aura carries it in a chat of its own and comes back when it is ready or needs you.", color = A.dim, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(bottom = 12.dp))
-                Field("", text, { text = it }, placeholder = "What should Aura take over?", singleLine = false, minLines = 2, tag = "tandem-text")
+                Text("Hand work over and get on with your day. Zauric carries it in a chat of its own and comes back when it is ready or needs you.", color = A.dim, fontSize = 13.sp, lineHeight = 19.sp, modifier = Modifier.padding(bottom = 12.dp))
+                Field("", text, { text = it }, placeholder = "What should Zauric take over?", singleLine = false, minLines = 2, tag = "tandem-text")
                 PillButton("Hand over", { val t = text.trim(); text = ""; app.background { Tandem.create(app, Tandem.titleOf(t), t) } }, enabled = text.isNotBlank(), icon = R.drawable.ic_tandem,
                     modifier = Modifier.padding(top = 8.dp, bottom = 14.dp).testTag("tandem-hand"))
                 if (noModel) PillButton("Connect a model first", { vm.go(Route.Settings) }, primary = false, modifier = Modifier.padding(bottom = 14.dp).testTag("tandem-page-connect"))
@@ -113,7 +113,7 @@ fun TandemScreen(vm: MainVM) {
             }
             if (all.isEmpty()) item(key = "none") { QuietPage(R.drawable.art_plant, "Nothing handed over yet.", "tandem-empty") }
             item(key = "ideas") {
-                PageHead("What Aura can take on", "Pick one and say what it is about.")
+                PageHead("What Zauric can take on", "Pick one and say what it is about.")
                 IDEAS.chunked(2).forEach { pair ->
                     Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min).padding(bottom = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         for (i in pair) Tile(i.art, i.name, i.about, "tandem-idea", Modifier.weight(1f)) { text = i.start; scope.launch { list.animateScrollToItem(0) } }
@@ -132,7 +132,7 @@ fun TandemScreen(vm: MainVM) {
             item(key = "auto") {
                 CardRow(Modifier.padding(top = 10.dp)) {
                     Column(Modifier.weight(1f)) {
-                        Text("Aura may hand work over", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
+                        Text("Zauric may hand work over", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
                         Text("In your other chats too, long jobs go to Tandem by themselves so the chat stays free.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
                     }
                     Spacer(Modifier.width(10.dp))

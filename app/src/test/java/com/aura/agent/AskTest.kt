@@ -18,7 +18,7 @@ import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 
-/** Aura chooses by itself and finishes; only what the user alone can answer becomes a question card (ask_menu.json, phone and sandbox). */
+/** Zauric chooses by itself and finishes; only what the user alone can answer becomes a question card (ask_menu.json, phone and sandbox). */
 class AskTest {
     private val file = File(javaClass.classLoader!!.getResource("ask_menu.json")!!.toURI())
     private val cases = Json.parseToJsonElement(file.readText()).jsonArray.map { it.jsonObject }

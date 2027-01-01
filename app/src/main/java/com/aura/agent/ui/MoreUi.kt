@@ -37,7 +37,7 @@ private fun Choice(label: String, on: Boolean, tag: String, onClick: () -> Unit)
 fun ReplyStyleRow(vm: MainVM) {
     val style by vm.extras.replyStyle.collectAsState()
     Text("Reply style", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(start = 2.dp, top = 4.dp))
-    Text(ReplyStyles.of(style)?.hint ?: "Normal: Aura picks the length and tone for each question", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp,
+    Text(ReplyStyles.of(style)?.hint ?: "Normal: Zauric picks the length and tone for each question", color = A.dim, fontSize = 13.sp, lineHeight = 18.sp,
         modifier = Modifier.padding(start = 2.dp, bottom = 8.dp).testTag("reply-style-hint"))
     Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(bottom = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Choice("Normal", style.isEmpty(), "style-normal") { vm.extras.setReplyStyle("") }

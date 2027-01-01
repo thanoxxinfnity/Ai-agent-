@@ -23,17 +23,17 @@ import java.util.concurrent.TimeUnit
 /** The built-in choice: chatting works at once, with no account and no key. For the rest of the app it is a provider like any other. */
 object AuraOne {
     const val ID = "aura-one"
-    const val MODEL = "Aura 1.0"
+    const val MODEL = "Zauric 1.0"
     /** never resolves: a sandbox task that uses it hands its model calls to this phone, which routes them */
     const val URL = "https://aura-one.invalid/v1"
-    val provider = Provider(ID, "Aura", URL, models = listOf(MODEL), defaultModel = MODEL, free = listOf(MODEL), priced = true, contexts = mapOf(MODEL to 128_000), reasoning = "off")
+    val provider = Provider(ID, "Zauric", URL, models = listOf(MODEL), defaultModel = MODEL, free = listOf(MODEL), priced = true, contexts = mapOf(MODEL to 128_000), reasoning = "off")
     val pair = provider to MODEL
 
-    const val BUSY = "Aura 1.0 is experiencing a temporary service issue. Please try again in a moment."
+    const val BUSY = "Zauric 1.0 is experiencing a temporary service issue. Please try again in a moment."
     const val OFFLINE = "No internet connection. Please check your network and try again."
     const val INPUT = "Couldn't process this message. Please rephrase and try again."
-    const val CONNECTING = "Aura 1.0 connecting..."
-    const val RETRYING = "Aura 1.0 retrying..."
+    const val CONNECTING = "Zauric 1.0 connecting..."
+    const val RETRYING = "Zauric 1.0 retrying..."
     private val DAY = DateTimeFormatter.ofPattern("d MMMM yyyy", Locale.ENGLISH)
     fun exhausted(today: LocalDate) = "Your quota has been exhausted. Please wait until ${today.plusDays(1).format(DAY)}."
 
@@ -61,7 +61,7 @@ object AuraOne {
 }
 
 /**
- * Sends each request of Aura 1.0 from this phone to one of several free endpoints (assets/providers.json): spread by weight over the
+ * Sends each request of Zauric 1.0 from this phone to one of several free endpoints (assets/providers.json): spread by weight over the
  * healthy ones, silently on to the next when one is busy, slow, empty or down, at most [RouteConfig.attempts] per request.
  */
 class AuraRouter(

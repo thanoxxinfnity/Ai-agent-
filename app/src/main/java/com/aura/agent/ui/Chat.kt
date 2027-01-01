@@ -67,7 +67,7 @@ fun MainScreen(vm: MainVM) {
     crash?.let { report ->
         AlertDialog(
             onDismissRequest = { crash = null }, containerColor = A.surface,
-            title = { Text("Aura crashed last time", fontFamily = HeadFont) },
+            title = { Text("Zauric crashed last time", fontFamily = HeadFont) },
             text = {
                 Text(report.take(2500), color = A.dim, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp, modifier = Modifier.verticalScroll(rememberScrollState()))
             },
@@ -90,7 +90,7 @@ fun MainScreen(vm: MainVM) {
                         Text(ap.detail.take(1500), color = A.text, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.verticalScroll(rememberScrollState()).padding(10.dp))
                     }
                     Spacer(Modifier.height(10.dp))
-                    Text("Aura will wait for your answer. No answer in 10 minutes counts as Deny.", color = A.dim, fontSize = 12.sp)
+                    Text("Zauric will wait for your answer. No answer in 10 minutes counts as Deny.", color = A.dim, fontSize = 12.sp)
                     if (vm.runner.ruleSafe(ap.title)) Text("Approve and always allow this exact action", color = A.accent, fontSize = 13.sp,
                         modifier = Modifier.padding(top = 8.dp).clip(RoundedCornerShape(8.dp)).clickable { vm.runner.resolveApproval(ap.id, true, rule = true) }.padding(vertical = 6.dp).testTag("approve-rule"))
                 }
@@ -165,7 +165,7 @@ fun ChatHost(vm: MainVM) {
     // the words land at once; the tidy version replaces them when it comes, unless they were edited meanwhile
     fun startDictation() = vm.dictation.start(onPolished = { old, new -> if (input.contains(old)) input = input.replace(old, new) }) { t -> input = if (input.isBlank()) t else input.trimEnd() + " " + t }
     val micPermission = androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()) { ok ->
-        if (ok) startDictation() else vm.dictation.error.value = "Aura needs the microphone permission to type what you say. Allow it in the phone's app settings."
+        if (ok) startDictation() else vm.dictation.error.value = "Zauric needs the microphone permission to type what you say. Allow it in the phone's app settings."
     }
     LaunchedEffect(prefill) { prefill?.let { input = it; vm.prefill.value = null } }
     // the "Dictate" app shortcut: a new chat that starts listening at once
@@ -274,7 +274,7 @@ fun ChatHost(vm: MainVM) {
                     }
                 } else Column(Modifier.weight(1f).padding(horizontal = 8.dp)) {
                     Text(
-                        chat?.title ?: "Aura", color = A.text, fontFamily = HeadFont, fontWeight = FontWeight.Medium,
+                        chat?.title ?: "Zauric", color = A.text, fontFamily = HeadFont, fontWeight = FontWeight.Medium,
                         fontSize = 19.sp, lineHeight = 23.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                     )
                 }
@@ -655,7 +655,7 @@ private fun MessageList(messages: List<MessageEntity>, vm: MainVM) {
         AlertDialog(
             onDismissRequest = { confirmTurn = null }, containerColor = A.surface,
             title = { Text("Restore checkpoint?", fontFamily = HeadFont) },
-            text = { Text("Aura puts everything this turn changed back to how it was before: GitHub branches move back (the current state is kept in an aura-backup branch) and files in your codespace are restored.", color = A.dim, fontSize = 14.sp, lineHeight = 20.sp) },
+            text = { Text("Zauric puts everything this turn changed back to how it was before: GitHub branches move back (the current state is kept in an aura-backup branch) and files in your codespace are restored.", color = A.dim, fontSize = 14.sp, lineHeight = 20.sp) },
             confirmButton = { TextButton({ vm.restoreTurn(t); confirmTurn = null }) { Text("Restore", color = A.accent) } },
             dismissButton = { TextButton({ confirmTurn = null }) { Text("Cancel", color = A.dim) } },
         )
@@ -1393,7 +1393,7 @@ private fun VoiceWave(voice: androidx.compose.runtime.FloatState, modifier: Modi
     }
 }
 
-/** the bar shown in the message box while Aura listens: throw it away, the moving voice with its time, stop (the words stay) and send */
+/** the bar shown in the message box while Zauric listens: throw it away, the moving voice with its time, stop (the words stay) and send */
 @Composable
 private fun VoiceBar(level: Float, onCancel: () -> Unit, onStop: () -> Unit, onSend: () -> Unit) {
     val voice = rememberVoice(level)
@@ -1417,7 +1417,7 @@ private fun VoiceBar(level: Float, onCancel: () -> Unit, onStop: () -> Unit, onS
             Text("%d:%02d".format(java.util.Locale.US, seconds / 60, seconds % 60), color = A.dim, fontSize = 12.5.sp, style = TextStyle(fontFeatureSettings = "tnum"), modifier = Modifier.testTag("voice-time"))
         }
         Spacer(Modifier.width(8.dp))
-        // the ring around stop swells with the voice: it is seen at once that Aura hears something
+        // the ring around stop swells with the voice: it is seen at once that Zauric hears something
         Box(
             Modifier.requiredSize(40.dp).drawBehind {
                 val v = voice.floatValue
@@ -1822,7 +1822,7 @@ private fun DrawerContent(
             Row(Modifier.padding(top = 10.dp, bottom = 14.dp, start = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 26.dp)
                 Spacer(Modifier.width(10.dp))
-                Text("Aura", color = A.text, fontFamily = HeadFont, fontSize = 26.sp)
+                Text("Zauric", color = A.text, fontFamily = HeadFont, fontSize = 26.sp)
             }
             Row(
                 Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.accent).clickable(onClick = onNew)
