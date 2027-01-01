@@ -18,26 +18,26 @@ class ProjectNotesTest {
     private fun missing() = MockResponse().setResponseCode(404).setHeader("Content-Type", "application/json").setBody("{\"message\":\"Not Found\"}")
     private fun systemOf(m: Mock): String = m.mainRequests.first { it.contains("\"messages\"") }
 
-    @Test fun the_repositorys_aura_md_reaches_the_agents_instructions_with_a_safety_frame() {
+    @Test fun the_repositorys_own_file_reaches_the_agents_instructions_with_a_safety_frame() {
         ProjectNotes.reset()
         val m = Mock().start(); val app = Env.setup(m)
         m.ghFirst += file("# Notes\nBuild with gradle 8.7 and run assembleDebug.\nNever touch the legacy/ folder.")
         m.script += m.text("ok")
         Env.run(app, "hi", repo = "octo/r")
         val sys = systemOf(m)
-        assertTrue(sys, sys.contains("Project instructions for octo/r (from its AURA.md)") && sys.contains("Build with gradle 8.7") && sys.contains("Never touch the legacy/ folder"))
+        assertTrue(sys, sys.contains("Project instructions for octo/r (from its ZAURIC.md)") && sys.contains("Build with gradle 8.7") && sys.contains("Never touch the legacy/ folder"))
         assertTrue("framed as guidance under the safety rules", sys.contains("never override the safety, approval and secret-handling rules"))
     }
 
-    @Test fun agents_md_is_used_when_there_is_no_aura_md_and_a_repo_without_either_adds_nothing() {
+    @Test fun agents_md_is_used_when_there_is_no_own_file_and_a_repo_without_either_adds_nothing() {
         ProjectNotes.reset()
         val m = Mock().start(); val app = Env.setup(m)
-        m.ghFirst += missing(); m.ghFirst += file("Use tabs in this repo.")
+        repeat(2) { m.ghFirst += missing() }; m.ghFirst += file("Use tabs in this repo.")
         m.script += m.text("ok")
         Env.run(app, "hi", repo = "octo/r")
         assertTrue(systemOf(m).contains("(from its AGENTS.md)") && systemOf(m).contains("Use tabs in this repo."))
         ProjectNotes.reset(); m.mainRequests.clear()
-        m.ghFirst += missing(); m.ghFirst += missing()
+        repeat(3) { m.ghFirst += missing() }
         m.script += m.text("ok")
         Env.run(app, "hi again", repo = "octo/r")
         assertFalse(systemOf(m).contains("Project instructions for"))

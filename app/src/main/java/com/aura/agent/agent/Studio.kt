@@ -111,6 +111,12 @@ class StudioHub(private val app: App) {
     /** the helpers were put on this studio (its address and their text) in this run of the app */
     @Volatile private var helpersOn: String? = null
 
+    /** puts this app's game commands on the studio, when it answers */
+    suspend fun syncHelpers() {
+        val c = client() ?: return
+        try { if (c.healthProblem() == null) ensureHelpers(c) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+    }
+
     private suspend fun ensureHelpers(c: CloudClient) {
         val h = helpers().ifEmpty { return }
         val key = (machine()?.url ?: "") + "|" + h.values.sumOf { it.hashCode().toLong() }

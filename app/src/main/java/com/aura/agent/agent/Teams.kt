@@ -430,7 +430,7 @@ class TeamWork(private val app: App) {
     private suspend fun runMember(team: AiTeam, m: TeamMember, task: String, parent: ToolCtx, writes: Boolean, given: String = ""): String {
         val ctx = if (writes) ToolCtx(
             app, parent.chatId, parent.turnId, parent.cloud, parent.outDir, parent.state, parent.emit,
-            approve = parent.approve, askSecret = parent.askSecret, activeRepo = parent.activeRepo, extraRepos = parent.extraRepos, mode = parent.mode,
+            approve = parent.approve, approvePaid = parent.approvePaid, askSecret = parent.askSecret, activeRepo = parent.activeRepo, extraRepos = parent.extraRepos, mode = parent.mode,
             onStatus = parent.onStatus,
         ) else ToolCtx(app, parent.chatId, parent.turnId, parent.cloud, parent.outDir, RunState(), readOnly = true, approve = { _, _ -> false }, activeRepo = parent.activeRepo, extraRepos = parent.extraRepos)
         val defs = if (writes) (Tools.defs + app.mcp.defs()).filter { it.name !in notForMembers }

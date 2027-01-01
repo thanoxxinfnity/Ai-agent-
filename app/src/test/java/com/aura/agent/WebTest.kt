@@ -212,4 +212,21 @@ class WebTest {
         assertTrue(e2 is WebException && e2.message!!.contains("limit")); assertFalse("a partial file is removed", fresh.exists())
         assertTrue(runCatching { Web.download("$base/nope", dest) }.exceptionOrNull()!!.message!!.contains("HTTP 404"))
     }
+
+    @Test fun when_every_engine_refuses_the_backup_answers_and_news_come_first_for_new_things() {
+        val s = MockWebServer().also { server = it }
+        s.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
+            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse = request.path!!.let { p -> when {
+                p.startsWith("/more") -> MockResponse().setBody("""{"success":true,"items":[{"title":"One","url":"https://a.example/1","snippet":"s"}]}""")
+                p.startsWith("/news") -> MockResponse().setBody("<rss><channel><item><title>Big day</title><link>https://n.example/1</link><pubDate>Fri, 01 Jan 2027</pubDate><source url=\"x\">A Paper</source></item></channel></rss>")
+                else -> MockResponse().setResponseCode(403)
+            } }
+        }
+        s.start(); val b = s.url("/").toString().trimEnd('/')
+        Web.config = WebConfig(ddg = "$b/ddg", lite = "$b/lite", bing = "$b/bing", wiki = "$b/wiki", allowPrivate = true, backoffMs = 1, backup = "$b/more", news = "$b/news")
+        runBlocking {
+            val plain = Web.search("kotlin coroutines"); assertEquals("Backup search", plain.engine); assertEquals("https://a.example/1", plain.results.single().url)
+            val fresh = Web.search("cricket news today"); assertEquals("Google News and Backup search", fresh.engine); assertEquals("Big day", fresh.results[0].title); assertTrue("A Paper" in fresh.results[0].snippet)
+        }
+    }
 }

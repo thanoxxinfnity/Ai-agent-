@@ -569,9 +569,10 @@ fun SettingsScreen(vm: MainVM) {
                 item { Section(stringResource(R.string.sec_codespace), R.drawable.art_key) { CodespaceToken(vm) } }
                 item { Section(stringResource(R.string.sec_vercel), R.drawable.art_web) { VercelSection(vm) } }
             }
-            group("cloud", "Cloud computer", "Sandbox, 3D studio, files", R.drawable.art_cloud) {
+            group("cloud", "Cloud computer", "Sandbox, 3D studio, 3D models, files", R.drawable.art_cloud) {
                 item { Section("Cloud services", R.drawable.art_cloud) { CloudServicesSection(vm) } }
                 item { Section("Headless Blender & Godot Studio (3D Tools)", R.drawable.art_cube) { StudioSection(vm) } }
+                item { Section("3D Models", R.drawable.art_cube) { Models3dSection(vm) } }
                 item { Section("Files Zauric sends", R.drawable.art_folder) { FilesSection(vm) } }
                 item { Section("Environment variables", R.drawable.art_sliders) { EnvSection(vm) } }
             }

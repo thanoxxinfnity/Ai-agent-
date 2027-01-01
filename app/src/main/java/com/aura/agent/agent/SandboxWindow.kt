@@ -61,6 +61,19 @@ class SandboxWindow(private val app: App) {
         return lines.joinToString("\n")
     }
 
+    /**
+     * Brings every machine the user connected up to this app's tools by itself: the server on each sandbox and on the 3D studio, and the
+     * studio's game commands. Called when the app starts and when a machine is added or changed. A machine that is busy or does not
+     * answer is left alone; it is brought up to date when its next task starts.
+     */
+    suspend fun syncTools() {
+        suspend fun one(c: CloudClient, busy: Boolean) {
+            try { if (c.healthProblem() == null) c.updateServerIfOld(busyHere = busy) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
+        }
+        for (sb in app.extras.allSandboxes()) one(app.sandboxes.client(sb), busyElsewhere(null, sb.id))
+        app.studio.client()?.let { c -> one(c, false); app.studio.syncHelpers() }
+    }
+
     private suspend fun updateOne(c: CloudClient, sandboxId: String?): String {
         c.healthProblem()?.let { return "Your sandbox did not answer: $it." }
         val before = c.serverVersion()
@@ -202,7 +215,7 @@ class SandboxWindow(private val app: App) {
                 try { app.mcp.ensureConnected(waitMs = 4000) } catch (e: kotlinx.coroutines.CancellationException) { throw e } catch (_: Exception) { }
             }
             // make_game_apk always goes with the task: the phone packs a game the sandbox wrote into an installable app
-            (app.studio.defs() + (if (mcp.isNotEmpty()) app.mcp.sandboxDefs() else emptyList()) + LocalTools.defs.filter { it.name in PHONE_PACKS })
+            (app.studio.defs() + (if (mcp.isNotEmpty()) app.mcp.sandboxDefs() else emptyList()) + LocalTools.defs.filter { it.name in PHONE_PACKS } + Tools3d.defs)
                 .let { put("phone_tools", StudioHub.forWindow(it)) }
             app.extras.activeImage()?.let { ep ->
                 putJsonObject("image") { put("name", ep.name); put("base", ep.baseUrl); put("key", ep.key); put("model", ep.model) }
@@ -517,6 +530,8 @@ class SandboxWindow(private val app: App) {
                     out to out.startsWith("ERROR")
                 }
             }
+            // the keys for 3D services stay on the phone; the finished model goes to the task's sandbox
+            a.name in Tools3d.NAMES -> Tools3d.run(app, a.name, a.args ?: JsonObject(emptyMap()), java.io.File(app.filesDir, "generated"), c, { app.runner.askPaid(chatId, it) }).let { files += it.files; it.text to it.error }
             a.name in StudioHub.NAMES -> app.studio.run(a.name, a.args ?: JsonObject(emptyMap())) { files += it }
             app.mcp.owns(a.name) -> app.mcp.runFor(a.name, a.args ?: JsonObject(emptyMap()))
             else -> "ERROR: this app cannot run ${a.name}" to true

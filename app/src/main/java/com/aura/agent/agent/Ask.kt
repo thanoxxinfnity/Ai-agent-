@@ -4,14 +4,12 @@ import kotlinx.serialization.json.*
 
 /**
  * Asking the user. Zauric decides and works by itself; a question is only for what nobody else can answer, and it comes as a card with
- * answers to tap (ask_user). An answer that stops in the middle of work with a menu ("A) ... B) ... which one?") is not a question of
- * that kind: the AI is told to take its own best option and finish. The sandbox does the same (exec_server.py), both checked with ask_menu.json.
+ * answers to tap (ask_user). An answer that ends with a menu ("A) ... B) ... which one?") is shown as the same card. Either way the AI
+ * stops there and waits: nothing is chosen in the user's place. The sandbox does the same (exec_server.py), both checked with ask_menu.json.
  */
 object Ask {
     const val TOOL = "ask_user"
     val WHY = listOf("pay", "delete", "publish", "login", "personal", "goal")
-    /** how often one run is sent on by itself after offering a menu */
-    const val MAX_PICKS = 2
 
     data class Option(val label: String, val best: Boolean = false)
     data class Question(val text: String, val options: List<Option>)
@@ -20,7 +18,7 @@ object Ask {
 
     val def = com.aura.agent.net.ToolDef(
         TOOL,
-        "Ask the user one question as a card with 2 to 4 answers to tap, and end your turn. Only for what you cannot decide or find out yourself; why says which: pay (it costs money), delete (their data would be lost), publish (it goes public and they did not ask for that), login (a sign-in or key only they have), personal (a fact or taste only they know, with no sensible default), goal (the request can mean very different things). Never for how to do the work, which source or library to take, what to do first, or whether to go on: choose the best yourself, do it and say what you chose.",
+        "Ask the user one question as a card with 2 to 4 answers to tap, and end your turn. Only for what you cannot decide or find out yourself; why says which: pay (it costs money), delete (their data would be lost), publish (it goes public and they did not ask for that), login (a sign-in or key only they have), personal (a fact or taste only they know, with no sensible default), goal (the request can mean very different things). Never for how to do the work, which source or library to take, what to do first, or whether to go on: choose the best yourself, do it and say what you chose. A question with choices always goes through this tool, never as text, and you never answer it yourself.",
         buildJsonObject {
             put("type", "object")
             putJsonObject("properties") {
@@ -28,14 +26,13 @@ object Ask {
                 putJsonObject("options") { put("type", "array"); put("description", "2 to 4 short answers; put the one you recommend first"); putJsonObject("items") { put("type", "string") } }
                 putJsonObject("why") { put("type", "string"); putJsonArray("enum") { WHY.forEach { add(it) } } }
             }
-            putJsonArray("required") { add("question"); add("options"); add("why") }
+            putJsonArray("required") { add("question"); add("options") }
         },
     )
 
     const val SHOWN = "The user sees the question as a card. End your turn now, without repeating it."
 
     fun run(a: JsonObject): String = when {
-        (a["why"] as? JsonPrimitive)?.contentOrNull !in WHY -> "ERROR: this is yours to decide. Choose the best option yourself, go on, and say in the end what you chose. Ask only with why = ${WHY.joinToString(", ")}."
         parse(a.toString()) == null -> "ERROR: question and 2 to 4 options required."
         else -> SHOWN
     }
@@ -79,8 +76,4 @@ object Ask {
         val own = !theirs.containsMatchIn(opts.joinToString("\n") + "\n" + asks)
         return Menu((before + if (tail.isEmpty()) "" else "\n\n" + tail).trim(), opts.map { Option(it, best.containsMatchIn(it)) }, own)
     }
-
-    const val GO = "[auto-continue, not written by the user] You stopped to let the user choose, but this choice is yours. Take the option you recommend, or the one that gives the best result, do it now, and then do everything that is left until the whole job is finished and checked. When one way is blocked, find another one yourself. Say in the end what you chose. Only if it needs money, deletes their data, publishes something they did not ask to publish, or needs a login or fact only they have, call ask_user instead. You had offered:\n"
-
-    fun goOn(m: Menu): String = GO + m.options.withIndex().joinToString("\n") { (i, o) -> "${'A' + i}) ${o.label}" }
 }

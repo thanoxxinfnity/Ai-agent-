@@ -120,4 +120,33 @@ class WindowManySandboxesTest {
             assertTrue(dao.messagesOnce(c1).last().content.contains("The sandbox this chat worked on was removed"))
         } finally { a.stop(); b.stop(); llm.shutdown() }
     } }
+
+    /** the sandbox's server restarts (it was just updated) while a task is sent and read: the task waits for it and ends normally */
+    @Test fun a_restarting_sandbox_never_ends_a_task() { runBlocking {
+        val app = ApplicationProvider.getApplicationContext<App>(); val a = FakeSandbox("A")
+        val llm = MockWebServer().apply { enqueue(MockResponse().setBody("{}")); start() }
+        try {
+            app.store.setSupabase("", "", false); app.store.upsertProvider(Provider("p", "T", llm.url("/v1").toString().trimEnd('/'), "k", models = listOf("m"), defaultModel = "m")); app.store.select("p", "m")
+            app.extras.extraSandboxes.value.forEach { app.extras.removeSandbox(it.id) }
+            app.extras.setSandboxUrl(a.url); app.window.online = { true }; app.window.schedule = {}
+            val dao = app.db.dao(); val id = Ids.id()
+            dao.upsertChat(ChatEntity(id, "Game", Ids.now(), Ids.now(), titled = true)); dao.upsertMessage(MessageEntity(Ids.id(), id, "user", "build it", Ids.now()))
+            a.away.set(2); app.window.submit(id)
+            assertEquals("waiting, not failed", 0, dao.messagesOnce(id).count { it.isError })
+            assertFalse(app.window.poll(id)); assertNotNull(app.window.pending(id))
+            a.away.set(0); repeat(3) { if (a.starts.isEmpty()) app.window.poll(id) }
+            assertEquals(1, a.starts.size)
+            if (app.window.pending(id) != null) { a.away.set(1); assertFalse(app.window.poll(id)) }
+            repeat(50) { if (app.window.pending(id) != null) { app.window.poll(id); Thread.sleep(30) } }
+            val all = dao.messagesOnce(id); assertTrue(all.any { it.content == "Done on A" }); assertTrue(all.none { it.isError || "<html" in it.content })
+        } finally { a.stop(); llm.shutdown(); app.extras.setSandboxUrl("") }
+    } }
+
+    @Test fun web_pages_never_reach_the_chat_as_errors() {
+        val page = "<!DOCTYPE html><html><head><title>Bad gateway</title></head></html>"
+        assertTrue(com.aura.agent.net.CloudClient.refused(502, page) is java.io.IOException)
+        assertTrue(com.aura.agent.net.CloudClient.refused(404, "<html>ERR_NGROK_3200 offline</html>") is java.io.IOException)
+        assertEquals("Cloud 500: Bad gateway", com.aura.agent.net.CloudClient.refused(500, page).message)
+        assertEquals("Cloud 502: {\"error\":\"x\"}", com.aura.agent.net.CloudClient.refused(502, "{\"error\":\"x\"}").message)
+    }
 }

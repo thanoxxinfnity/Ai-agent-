@@ -146,7 +146,7 @@ object Tools {
 
     /** the tools that only look: they still work while the user has not approved a plan */
     val PLAN_ALLOWED: Set<String> by lazy {
-        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + LocalTools.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "find_skills", "search_memory", "delegate", "delegate_collect", Teams.TOOL, Company.RUN, Company.STATUS, "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list", "list_panels", "read_panel", "suggest_actions", Ask.TOOL)
+        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + LocalTools.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "find_skills", "search_memory", "delegate", "delegate_collect", Teams.TOOL, Company.RUN, Company.STATUS, "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list", "list_panels", "read_panel", "suggest_actions", Tools3d.SEARCH, Ask.TOOL)
     }
 
     suspend fun execute(ctx: ToolCtx, name: String, argsJson: String): String {
@@ -197,6 +197,7 @@ object Tools {
         if (name in ToolsFolders.NAMES) return ToolsFolders.run(ctx, name, a)
         if (name in ToolsAndroid.NAMES) return if (ctx.readOnly) "ERROR: workers cannot operate the phone." else ToolsAndroid.run(ctx, name, a)
         if (name in ToolsExec.NAMES) return if (ctx.readOnly) "ERROR: workers cannot run commands." else ToolsExec.run(ctx, name, a)
+        if (name in Tools3d.NAMES) return Tools3d.run(ctx, name, a)
         if (name in ToolsPanels.NAMES) return if (ctx.readOnly) "ERROR: workers cannot change panels." else ToolsPanels.run(ctx, name, a)
         if (name in ToolsNotes.NAMES) return if (ctx.readOnly) "ERROR: workers cannot write notes." else ToolsNotes.run(ctx, name, a)
         if (name in ToolsTasks.NAMES) return if (ctx.readOnly && name != "task_list") "ERROR: only the lead keeps the task list." else ToolsTasks.run(ctx, name, a)
@@ -522,6 +523,9 @@ object Tools {
         "folder_zip" -> "Packing a ZIP for you"
         "backup_repo_to_folder" -> "Backing up to your phone"
         "push_folder_to_repo" -> "Uploading a folder to GitHub"
+        Tools3d.SEARCH -> "Looking for 3D models"
+        Tools3d.GET -> "Getting a 3D model"
+        Tools3d.MAKE -> "Making a 3D model"
         "web_search" -> "Searching the web"
         "research" -> "Researching the web"
         "web_fetch" -> "Reading a web page"

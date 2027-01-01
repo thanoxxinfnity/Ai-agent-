@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "53"
+VERSION = "54"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -1950,7 +1950,8 @@ def _phone_tool(task, name, a):
     """a tool the app runs itself (the 3D studio): the phone does it and gives back what the model reads"""
     ans = _ask_phone(_root(task), task, {"kind": "tool", "name": name, "args": a, "call": task.get("cur_call") or "", "url": ""},
                      "Working in your 3D studio" if name.startswith("studio_") else
-                     ("Your phone is using %s (MCP)" % name.split("__")[1]) if name.startswith("mcp__") else "Your phone is running " + name,
+                     ("Your phone is using %s (MCP)" % name.split("__")[1]) if name.startswith("mcp__") else
+                     "Working on a 3D model" if name.startswith("model_") else "Your phone is running " + name,
                      "the phone did not run %s (open Zauric so it can)" % name)
     if ans.get("error"):
         return "ERROR: %s" % ans["error"], True
@@ -4564,10 +4565,11 @@ CHAT_TOOLS = [
         "find out yourself; why says which: pay (it costs money), delete (their data would be lost), publish (it goes public and they did "
         "not ask for that), login (a sign-in or key only they have), personal (a fact or taste only they know, with no sensible default), "
         "goal (the request can mean very different things). Never for how to do the work, which source or library to take, what to do "
-        "first, or whether to go on: choose the best yourself, do it and say what you chose.",
+        "first, or whether to go on: choose the best yourself, do it and say what you chose. A question with choices always goes through this "
+        "tool, never as text, and you never answer it yourself.",
         {"question": {"type": "string", "description": "the one question, short, in the user's language"},
          "options": {"type": "array", "items": {"type": "string"}, "description": "2 to 4 short answers; put the one you recommend first"},
-         "why": {"type": "string", "enum": ASK_WHY}}, ["question", "options", "why"]),
+         "why": {"type": "string", "enum": ASK_WHY}}, ["question", "options"]),
     _fn("send_file", "Give the user a file from this machine inside the app: it appears in the chat as a card with Download and Share (and "
         "Preview for text, images and PDF). Any type: an APK you built, a zip, a PDF, a report. Use it whenever the user should get the file "
         "itself, for example right after building an APK (up to 100 MB; up to 2 GB when the user keeps files in GitHub, Drive or their storage, "
@@ -4968,9 +4970,6 @@ def _extra_tool(name, a, task):
         task["wake"] = {"at": time.time() + mins * 60, "note": str(a.get("note") or "")[:1000]}
         return "Scheduled: you will be woken in %g minutes with your note. End your turn now with a short message for the user." % mins, False
     if name == "ask_user":
-        if a.get("why") not in ASK_WHY:
-            return ("ERROR: this is yours to decide. Choose the best option yourself, go on, and say in the end what you chose. "
-                    "Ask only with why = %s." % ", ".join(ASK_WHY)), True
         opts = {str(o).strip() for o in (a.get("options") if isinstance(a.get("options"), list) else []) if str(o).strip()}
         if not str(a.get("question") or "").strip() or len(opts) < 2:
             return "ERROR: question and 2 to 4 options required.", True
@@ -7631,6 +7630,13 @@ def _agent_tool_raw(name, args_json, task):
                 out.append("%s\n%s\n%s" % (strip(m.group(2)), link, strip(m.group(3))))
                 if len(out) >= 8:
                     break
+            if not out:   # this machine's address is often refused there: a free service that asks several search engines itself
+                try:
+                    with urllib.request.urlopen(urllib.request.Request("https://www.grexlabs.in/api/v1/search?q=" + q, headers={"User-Agent": "AuraStudio/1.0"}), timeout=20) as r:
+                        items = json.loads(r.read(400000)).get("items") or []
+                    out = ["%s\n%s\n%s" % (x.get("title") or "", x.get("url") or "", x.get("snippet") or "") for x in items[:8] if isinstance(x, dict)]
+                except Exception:
+                    pass
             return "\n\n".join(out) or "(no results: the search page may have blocked this machine; try fetch_url on a site directly)", False
         if name == "fetch_url":
             url = a["url"]
@@ -7672,10 +7678,6 @@ _ASK_ITEM = re.compile(r"^\s*(?:[-*\u2022]\s+)?[*_]{0,2}(?:(?:option|vikalp|\u09
 _ASK_BEST = re.compile(r"recommend|suggest|suj+ha+[vw]|सुझाव|मेरी सलाह|meri salah", re.I)
 _ASK_CHOOSE = re.compile(r"[?？]|\b(?:choose|pick|decide|which|prefer|tell me|let me know|reply with|tay kar\w*|bata\w*|chun\w*|kaun\s?sa|bol\w*)\b|तय|बता|चुन|कौन", re.I)
 _ASK_THEIRS = re.compile(r"\b(?:delete|erase|wipe|drop|overwrite|force|push|pay|buy|purchase|paid|subscri\w*|refund|credits?|password|otp|log\s?in|sign\s?in|api key|token|paisa|paise|mita\w*|hata\w*)\b|[₹$€]\s?\d|पैसे|हटा|मिटा|डिलीट|पासवर्ड", re.I)
-ASK_GO = ("[auto-continue, not written by the user] You stopped to let the user choose, but this choice is yours. Take the option you "
-          "recommend, or the one that gives the best result, do it now, and then do everything that is left until the whole job is finished "
-          "and checked. When one way is blocked, find another one yourself. Say in the end what you chose. Only if it needs money, deletes "
-          "their data, publishes something they did not ask to publish, or needs a login or fact only they have, call ask_user instead.")
 
 
 def _ask_menu(text):
@@ -8012,17 +8014,12 @@ def _agent_run(tid):
                 if not calls and not cut and not quiet and not premature and not task.get("inbox") and task.get("test_notes", 0) < 4:
                     test_note = (wg.note() if wg is not None else None) or _web_artifact(task, _split_think(text)[0])
                     premature = bool(test_note)
-                # it stopped its work to let the user pick what it can pick itself: it takes its own best option and finishes the job
-                menu = None
                 if stall and not test_note and task.get("stalls", 0):
                     premature = True   # the same announcement is not shown again and again
-                if not calls and not cut and not quiet and not premature and tools_used and task.get("picks", 0) < 2 and not task.get("inbox"):
-                    menu = _ask_menu(_split_think(text)[0])
-                    menu = menu if menu and menu["own"] else None
-                if menu:
-                    _answer, thought = _split_think(text)
-                    text = menu["before"]
-                    reasoning = "\n\n".join(x for x in (reasoning.strip(), thought) if x)
+                # a question with choices ends the turn: the app shows it as a card, and nothing is chosen in the user's place
+                asks_user = not calls and not cut and not quiet and _ask_menu(_split_think(text)[0]) is not None
+                if asks_user:
+                    premature, test_note, stall = False, None, None
                 if (text.strip() or reasoning.strip()) and not cut and not quiet and not premature:
                     # the model's own reasoning (sent apart from the answer by some providers) goes with the text it belongs to
                     ev = {"t": "text", "d": text}
@@ -8035,11 +8032,6 @@ def _agent_run(tid):
                     task["carry"] = task.get("carry", "") + text
                     task["continues"] = task.get("continues", 0) + 1
                     msgs.append({"role": "user", "content": "Continue exactly where you stopped. Do not repeat anything you already wrote."})
-                    continue
-                if menu:
-                    task["picks"] = task.get("picks", 0) + 1
-                    msgs.append({"role": "user", "content": ASK_GO})
-                    task["next_live"] = "Choosing the best option and going on"
                     continue
                 if not calls:
                     if _drain_inbox(task, msgs):   # the user said something while the answer was being written: answer that too

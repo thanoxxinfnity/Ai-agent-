@@ -26,8 +26,8 @@ say = lambda s: (lambda: {"content": s})
 menu = "The page is up.\n\nWhich one next?\nA) Check it on a phone (recommended)\nB) Stop here"
 work = lambda: call("bash", command="echo made-it")
 print(json.dumps({"cases": out,
-    "goes_on": task([work, say(menu), work, say("Checked and finished.")]),
-    "twice_at_most": task([work, say(menu), say(menu), say(menu)]),
+    "waits": task([work, say(menu), work, say("Checked and finished.")]),
     "no_work": task([say(menu)]),
     "theirs": task([work, say("Which?\nA) Delete the old database\nB) Keep it")]),
-    "card": task([lambda: call("ask_user", question="Go on?", options=["Yes", "No"]), lambda: call("ask_user", question="Which account?", options=["Home", "Work"], why="personal")])}))
+    "no_reason": task([lambda: call("ask_user", question="Go on?", options=["Yes", "No"]), say("I went on.")]),
+    "card": task([lambda: call("ask_user", question="Which account?", options=["Home", "Work"], why="personal")])}))

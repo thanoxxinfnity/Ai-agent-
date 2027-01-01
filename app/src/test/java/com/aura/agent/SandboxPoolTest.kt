@@ -20,6 +20,8 @@ import java.util.concurrent.CopyOnWriteArrayList
 
 /** A pretend sandbox: answers /health with how busy it is, starts a task, and finishes it at the first look. */
 class FakeSandbox(val tag: String, @Volatile var busy: Int = 0) {
+    /** this many answers come from the tunnel in front of it, because the server behind it is restarting */
+    val away = java.util.concurrent.atomic.AtomicInteger()
     val server = MockWebServer()
     val starts = CopyOnWriteArrayList<String>()
     private val version = Regex("VERSION = \"(\\d+)\"").find(File("src/main/assets/cloud/exec_server.py").readText())!!.groupValues[1]
@@ -28,6 +30,7 @@ class FakeSandbox(val tag: String, @Volatile var busy: Int = 0) {
             override fun dispatch(r: RecordedRequest): MockResponse {
                 val p = r.path.orEmpty()
                 return when {
+                    p.startsWith("/agent/") && away.getAndUpdate { maxOf(0, it - 1) } > 0 -> MockResponse().setResponseCode(502).setHeader("Content-Type", "text/html").setBody("<!DOCTYPE html>\n<html class=\"h-full\"><head><title>ngrok</title></head>ERR_NGROK_8012</html>")
                     p.startsWith("/health") -> MockResponse().setBody("{\"ok\":true,\"version\":\"$version\",\"busy\":$busy}")
                     p.startsWith("/agent/start") -> { starts += r.body.readUtf8(); MockResponse().setBody("{\"task\":\"t-$tag-${starts.size}\"}") }
                     p.startsWith("/agent/events") -> MockResponse().setBody("{\"events\":[{\"i\":0,\"t\":\"text\",\"d\":\"Done on $tag\"}],\"next\":1,\"done\":true,\"live\":\"\"}")

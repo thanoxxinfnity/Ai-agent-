@@ -14,8 +14,6 @@ class RunState {
     @Volatile var verified = false
     @Volatile var verifyFailures = 0
     @Volatile var nudges = 0
-    /** how often this run was sent on after it offered a menu of choices it could make itself */
-    @Volatile var picks = 0
     /** times the runner told the model to carry on after it stopped half way */
     @Volatile var continues = 0
     val callCounts = java.util.concurrent.ConcurrentHashMap<String, Int>()
@@ -61,6 +59,8 @@ class ToolCtx(
     val emit: (String) -> Unit = {},
     /** asks the user; returns true when approved */
     val approve: suspend (title: String, detail: String) -> Boolean = { _, _ -> true },
+    /** asks before the user's credits are used at a service; nobody to ask means no */
+    val approvePaid: suspend (PaidAsk) -> Boolean = { false },
     /** shows the secure key box and returns what the user typed (null when they decline); the model never receives the key itself */
     val askSecret: suspend (SecretAsk) -> SecretReply? = { null },
     /** read-only worker sub-agents may not modify anything or ask the user */

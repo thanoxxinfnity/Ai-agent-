@@ -78,7 +78,10 @@ fun MainScreen(vm: MainVM) {
     val secretAsk by vm.runner.secretAsk.collectAsState()
     secretAsk?.let { (id, ask) -> SecretKeyDialog(ask, onSave = { vm.runner.resolveSecret(id, it) }, onCancel = { vm.runner.resolveSecret(id, null) }) }
     val approval by vm.runner.approval.collectAsState()
-    approval?.let { ap ->
+    approval?.takeIf { it.paid != null }?.let { ap ->
+        PaidDialog(ap.paid!!, { vm.runner.resolveApproval(ap.id, false) }, { vm.runner.resolveApproval(ap.id, true) }, { vm.runner.resolveApproval(ap.id, true, always = true) })
+    }
+    approval?.takeIf { it.paid == null }?.let { ap ->
         AlertDialog(
             onDismissRequest = {}, containerColor = A.surface,
             title = { Text("Approve this action?", fontFamily = HeadFont) },

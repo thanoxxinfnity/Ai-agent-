@@ -403,6 +403,8 @@ async function engines(query) {
     ['DuckDuckGo', async () => parseDdg((await getPage('https://html.duckduckgo.com/html/', { init: { method: 'POST', body: 'q=' + q, headers: { 'Content-Type': 'application/x-www-form-urlencoded', Referer: 'https://html.duckduckgo.com/' } } })).body)],
     ['DuckDuckGo Lite', async () => parseDdg((await getPage('https://lite.duckduckgo.com/lite/', { init: { method: 'POST', body: 'q=' + q, headers: { 'Content-Type': 'application/x-www-form-urlencoded' } } })).body)],
     ['Bing', async () => parseBing((await getPage('https://www.bing.com/search?q=' + q + '&cc=US&mkt=en-US&setlang=en')).body)],
+    // a free service that asks several search engines itself, for when this machine's address is refused by all of them
+    ['Backup search', async () => (JSON.parse((await getPage('https://www.grexlabs.in/api/v1/search?q=' + q)).body).items || []).filter((x) => x && x.url).map((x) => ({ title: String(x.title || ''), url: String(x.url), snippet: String(x.snippet || '') }))],
   ];
   for (const [name, run] of tries) {
     try { const r = await run(); if (r.length) return { source: name, results: r }; } catch (_) { /* next */ }

@@ -323,6 +323,24 @@ class Extras(ctx: Context) {
     val cloudMcpOn: StateFlow<Boolean> = _cloudMcpOn.asStateFlow()
     fun setCloudMcpOn(on: Boolean) { _cloudMcpOn.value = on; prefs.edit().putBoolean("cloudMcpOn", on).apply() }
 
+    // ---- 3D models: the user's own keys (by service), their own services, and which of them may use credits without asking ----
+    private val _modelKeys = MutableStateFlow(runCatching { AppJson.decodeFromString<Map<String, String>>(prefs.getString("modelKeys", "{}") ?: "{}") }.getOrDefault(emptyMap()))
+    val modelKeys: StateFlow<Map<String, String>> = _modelKeys.asStateFlow()
+    fun modelKey(service: String): String = _modelKeys.value[service].orEmpty()
+    fun setModelKey(service: String, key: String) {
+        _modelKeys.value = if (key.isBlank()) _modelKeys.value - service else _modelKeys.value + (service to key.trim())
+        prefs.edit().putString("modelKeys", AppJson.encodeToString(_modelKeys.value)).apply()
+        if (key.isBlank()) setPaidAllowed(service, false)
+    }
+    private val _modelEps = MutableStateFlow(runCatching { AppJson.decodeFromString<List<com.aura.agent.net.ModelEndpoint>>(prefs.getString("modelEndpoints", "[]") ?: "[]") }.getOrDefault(emptyList()))
+    val modelEndpoints: StateFlow<List<com.aura.agent.net.ModelEndpoint>> = _modelEps.asStateFlow()
+    private fun saveModelEps(l: List<com.aura.agent.net.ModelEndpoint>) { _modelEps.value = l; prefs.edit().putString("modelEndpoints", AppJson.encodeToString(l)).apply() }
+    fun upsertModelEndpoint(e: com.aura.agent.net.ModelEndpoint) { val cur = _modelEps.value; saveModelEps(if (cur.any { it.id == e.id }) cur.map { if (it.id == e.id) e else it } else cur + e) }
+    fun removeModelEndpoint(id: String) { saveModelEps(_modelEps.value.filterNot { it.id == id }); setPaidAllowed("own:$id", false) }
+    private val _paid = MutableStateFlow(prefs.getStringSet("paidAllowed", emptySet()).orEmpty().toSet())
+    val paidAllowed: StateFlow<Set<String>> = _paid.asStateFlow()
+    fun setPaidAllowed(service: String, on: Boolean) { _paid.value = if (on) _paid.value + service else _paid.value - service; prefs.edit().putStringSet("paidAllowed", _paid.value).apply() }
+
     // ---- YouTube: an optional Data API key (stored encrypted) and whether links in a message are read before the answer ----
     private val _ytKey = MutableStateFlow(prefs.getString("youtubeKey", "") ?: "")
     val youtubeKey: StateFlow<String> = _ytKey.asStateFlow()

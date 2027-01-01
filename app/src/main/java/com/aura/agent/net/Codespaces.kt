@@ -5,6 +5,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.Request
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.Base64
 import java.util.concurrent.TimeUnit
@@ -61,6 +62,9 @@ class ExecResult(val exit: Int, val stdout: String, val stderr: String) {
     }
 }
 
+/** The address answers but the sandbox behind it does not (it restarts, or its tunnel dropped); treated like a lost connection. */
+class SandboxAway(val code: Int) : java.io.IOException("Your sandbox is not answering right now (HTTP $code). It may be restarting; if this stays, start Zauric's server on it again.")
+
 /** Talks to the exec server inside a codespace through its private forwarded port, or a user's own tunnelled sandbox. GitHub authenticates
  * the PAT header for a codespace; a sandbox the user runs themselves can instead require a username and password (HTTP Basic). */
 class CloudClient(
@@ -81,6 +85,20 @@ class CloudClient(
         private val updateTried = java.util.concurrent.ConcurrentHashMap<String, Long>()
         private const val RETRY_UPDATE_MS = 10 * 60_000L
         fun resetUpdateTries() = updateTried.clear()
+        /** one update at a time per address: whoever comes second waits until the server is back instead of sending into the restart */
+        private val updating = java.util.concurrent.ConcurrentHashMap<String, kotlinx.coroutines.sync.Mutex>()
+
+        /**
+         * What an answer that is not a success means. A page from the tunnel (502, 503, 504, "offline") says that the sandbox cannot be
+         * reached right now: a [SandboxAway], handled like a lost connection (wait and try again). Anything else is the server's own refusal.
+         */
+        fun refused(code: Int, body: String, what: String = "Cloud"): Exception {
+            if (away(code, body)) return SandboxAway(code)
+            val html = body.trimStart().let { it.startsWith("<") }
+            val said = if (html) Regex("<title[^>]*>([^<]{1,120})", RegexOption.IGNORE_CASE).find(body)?.groupValues?.get(1)?.trim() ?: "it answered with a web page" else body.take(300)
+            return LlmError(if (what == "Cloud") "Cloud $code: $said" else "$what ($code): $said", code)
+        }
+        fun away(code: Int, body: String) = !body.trimStart().startsWith("{") && (code in setOf(502, 503, 504, 520, 521, 522, 523, 524, 530) || code >= 400 && "ERR_NGROK" in body)
         /** git asks this helper for the GitHub token, so it never goes into a URL, a file or the git config */
         val GIT_HELPER = mapOf(
             "GIT_TERMINAL_PROMPT" to "0", "GIT_CONFIG_COUNT" to "2",
@@ -160,6 +178,12 @@ class CloudClient(
      * waits for the user to update it by hand. Tried once per address per app run. True when the sandbox now runs the new version.
      */
     suspend fun updateServerIfOld(busyHere: Boolean = false, force: Boolean = false, onStatus: suspend (String) -> Unit = {}): Boolean {
+        val one = updating.getOrPut(base) { kotlinx.coroutines.sync.Mutex() }
+        one.lock()
+        try { return updateNow(busyHere, force, onStatus) } finally { one.unlock() }
+    }
+
+    private suspend fun updateNow(busyHere: Boolean, force: Boolean, onStatus: suspend (String) -> Unit): Boolean {
         val script = bundledScript?.invoke() ?: run { lastUpdateError = "no bundled script"; return false }
         val want = Regex("VERSION = \"(\\d+)\"").find(script)?.groupValues?.get(1)?.toIntOrNull() ?: run { lastUpdateError = "no version in bundled script"; return false }
         val have = serverVersion() ?: run { lastUpdateError = "the sandbox does not report a version"; return false }
@@ -212,7 +236,7 @@ class CloudClient(
         val r = req(path).post(body.toString().toRequestBody(Http.JSON)).build()
         client(readSeconds).newCall(r).execute().use { resp ->
             val t = resp.body?.string().orEmpty()
-            if (!resp.isSuccessful) throw LlmError("Cloud ${resp.code}: ${t.take(300)}")
+            if (!resp.isSuccessful) throw CloudClient.refused(resp.code, t)
             AppJsonLenient.parseToJsonElement(t)
         }
     }
@@ -223,9 +247,9 @@ class CloudClient(
     suspend fun agentEvents(task: String, after: Int): AgentPoll = withContext(Dispatchers.IO) {
         val enc = java.net.URLEncoder.encode(task, "UTF-8")
         client(30).newCall(req("/agent/events?task=$enc&after=$after").get().build()).execute().use { r ->
-            if (r.code == 404) throw TaskGone()
             val t = r.body?.string().orEmpty()
-            if (!r.isSuccessful) throw LlmError("Cloud ${r.code}: ${t.take(300)}", r.code)
+            if (r.code == 404 && !away(404, t)) throw TaskGone()
+            if (!r.isSuccessful) throw CloudClient.refused(r.code, t)
             val o = AppJsonLenient.parseToJsonElement(t).jsonObject
             AgentPoll((o["events"] as? JsonArray).orEmpty().map { it.jsonObject }, o["done"]?.jsonPrimitive?.booleanOrNull == true, o["next"]?.jsonPrimitive?.intOrNull ?: after,
                 o["live"]?.jsonPrimitive?.contentOrNull.orEmpty(), (o["unread"] as? JsonArray).orEmpty().mapNotNull { it.jsonPrimitive.contentOrNull },
@@ -244,7 +268,7 @@ class CloudClient(
         client(120).newCall(req("/agent/llm_req?task=$enc&id=$i").get().build()).execute().use { r ->
             if (r.code == 404) return@use null
             val t = r.body?.string().orEmpty()
-            if (!r.isSuccessful) throw LlmError("Cloud ${r.code}: ${t.take(300)}", r.code)
+            if (!r.isSuccessful) throw CloudClient.refused(r.code, t)
             AppJsonLenient.parseToJsonElement(t).jsonObject
         }
     }
@@ -254,7 +278,7 @@ class CloudClient(
         client(wait + 20L).newCall(req("/tunnel/pull?wait=$wait").get().build()).execute().use { r ->
             if (r.code == 404) return@use null
             val t = r.body?.string().orEmpty()
-            if (!r.isSuccessful) throw LlmError("Cloud ${r.code}: ${t.take(300)}", r.code)
+            if (!r.isSuccessful) throw CloudClient.refused(r.code, t)
             AppJsonLenient.parseToJsonElement(t).jsonObject
         }
     }
@@ -294,7 +318,7 @@ class CloudClient(
                 if (t.contains("unknown task")) throw TaskGone() else throw LlmError("This sandbox runs an older Zauric server that cannot take messages during a task.", 404)
             }
             val t = r.body?.string().orEmpty()
-            if (!r.isSuccessful) throw LlmError("Cloud ${r.code}: ${t.take(300)}", r.code)
+            if (!r.isSuccessful) throw CloudClient.refused(r.code, t)
             (AppJsonLenient.parseToJsonElement(t) as? JsonObject)?.get("ok")?.jsonPrimitive?.booleanOrNull == true
         }
     }
@@ -370,9 +394,9 @@ class CloudClient(
     private suspend fun execPoll(jobId: String, offset: Int): PollResult = withContext(Dispatchers.IO) {
         val enc = java.net.URLEncoder.encode(jobId, "UTF-8")
         client(60).newCall(req("/exec_poll?job=$enc&offset=$offset").get().build()).execute().use { r ->
-            if (r.code == 404) throw JobGone()
             val t = r.body?.string().orEmpty()
-            if (!r.isSuccessful) throw LlmError("Cloud ${r.code}: ${t.take(300)}")
+            if (r.code == 404 && !away(404, t)) throw JobGone()
+            if (!r.isSuccessful) throw CloudClient.refused(r.code, t)
             val o = AppJsonLenient.parseToJsonElement(t).jsonObject
             PollResult(o["done"]?.jsonPrimitive?.booleanOrNull == true, o["exit"]?.jsonPrimitive?.intOrNull, o["offset"]?.jsonPrimitive?.intOrNull ?: offset, o["output"]?.jsonPrimitive?.contentOrNull.orEmpty())
         }
@@ -445,7 +469,7 @@ class CloudClient(
                         val r = exec(cmd, timeoutSec, cwd, env)
                         onChunk(r.render()); return@withContext r
                     }
-                    if (!resp.isSuccessful) throw LlmError("Cloud ${resp.code}: ${resp.body?.string().orEmpty().take(300)}")
+                    if (!resp.isSuccessful) throw CloudClient.refused(resp.code, resp.body?.string().orEmpty())
                     val full = StringBuilder()
                     var pending = StringBuilder()
                     val sec = secrets()
@@ -472,7 +496,7 @@ class CloudClient(
     suspend fun download(path: String): ByteArray = withContext(Dispatchers.IO) {
         val enc = java.net.URLEncoder.encode(path, "UTF-8")
         client(120).newCall(req("/file?path=$enc").get().build()).execute().use { r ->
-            if (!r.isSuccessful) throw LlmError("Download failed (${r.code}): ${r.body?.string().orEmpty().take(200)}")
+            if (!r.isSuccessful) throw CloudClient.refused(r.code, r.body?.string().orEmpty(), "Download failed")
             r.body!!.bytes()
         }
     }
@@ -481,7 +505,7 @@ class CloudClient(
     suspend fun downloadTo(path: String, dest: java.io.File) = withContext(Dispatchers.IO) {
         val enc = java.net.URLEncoder.encode(path, "UTF-8")
         client(300).newCall(req("/file?path=$enc").get().build()).execute().use { r ->
-            if (!r.isSuccessful) throw LlmError("Download failed (${r.code}): ${r.body?.string().orEmpty().take(200)}")
+            if (!r.isSuccessful) throw CloudClient.refused(r.code, r.body?.string().orEmpty(), "Download failed")
             dest.outputStream().use { out -> r.body!!.byteStream().copyTo(out) }
         }
     }
@@ -489,7 +513,15 @@ class CloudClient(
     suspend fun upload(path: String, bytes: ByteArray) = withContext(Dispatchers.IO) {
         val enc = java.net.URLEncoder.encode(path, "UTF-8")
         client(120).newCall(req("/file?path=$enc").put(bytes.toRequestBody()).build()).execute().use { r ->
-            if (!r.isSuccessful) throw LlmError("Upload failed (${r.code}): ${r.body?.string().orEmpty().take(200)}")
+            if (!r.isSuccessful) throw CloudClient.refused(r.code, r.body?.string().orEmpty(), "Upload failed")
+        }
+    }
+
+    /** a file from the phone, sent without holding it all in memory */
+    suspend fun uploadFile(path: String, file: java.io.File) = withContext(Dispatchers.IO) {
+        val enc = java.net.URLEncoder.encode(path, "UTF-8")
+        client(300).newCall(req("/file?path=$enc").put(file.asRequestBody()).build()).execute().use { r ->
+            if (!r.isSuccessful) throw CloudClient.refused(r.code, r.body?.string().orEmpty(), "Upload failed")
         }
     }
 

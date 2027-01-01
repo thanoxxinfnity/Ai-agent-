@@ -746,6 +746,10 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
             Result.success("Saved. YouTube accepted the key (it read \"${v.title.take(40)}\").")
         } catch (e: com.aura.agent.net.YtException) { Result.failure(e) }
     }
+    /** Checks a 3D service's key with the service itself and keeps it only when it was accepted. */
+    suspend fun saveModelKey(service: String, key: String): Result<String> = withContext(Dispatchers.IO) {
+        try { val said = com.aura.agent.net.Models3d.check(service, key); extras.setModelKey(service, key); Result.success(said) } catch (e: com.aura.agent.net.Model3dError) { Result.failure(e) }
+    }
     fun removeMcp(id: String) { extras.removeMcp(id); mcp.forget(id) }
 
     // ---- phone folders ----

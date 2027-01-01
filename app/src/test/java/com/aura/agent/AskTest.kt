@@ -31,17 +31,17 @@ class AskTest {
             if (m != null) { assertEquals(c.s("why"), c.n("best"), m.options.indexOfFirst { it.best }); assertEquals(c.s("why"), c["own"]!!.jsonPrimitive.boolean, m.own); assertFalse(m.before.contains("B)")) }
         }
         val m = Ask.menu(cases[0].s("text"))!!
-        assertEquals("Blender me khud airliner banau.", m.options[1].label); assertTrue(Ask.goOn(m).contains("B) Blender me khud"))
+        assertEquals("Blender me khud airliner banau.", m.options[1].label)
     }
 
-    @Test fun the_question_tool_refuses_what_the_ai_can_decide() {
+    @Test fun the_question_tool_shows_every_real_question() {
         fun run(s: String) = Ask.run(Json.parseToJsonElement(s).jsonObject)
         assertEquals(Ask.SHOWN, run("""{"question":"Which account?","options":["Home","Work"],"why":"personal"}"""))
-        assertTrue(run("""{"question":"Deploy first or test first?","options":["Deploy","Test"]}""").contains("yours to decide"))
+        assertEquals("a forgotten reason does not stop the card", Ask.SHOWN, run("""{"question":"Deploy first or test first?","options":["Deploy","Test"]}"""))
         assertTrue(run("""{"question":"Which?","options":["One"],"why":"goal"}""").startsWith("ERROR: question and 2"))
     }
 
-    @Test fun the_sandbox_does_the_same_and_finishes_the_job() {
+    @Test fun the_sandbox_does_the_same_and_waits_for_the_answer() {
         Assume.assumeTrue(runCatching { ProcessBuilder("python3", "--version").start().waitFor(20, TimeUnit.SECONDS) }.getOrDefault(false))
         val dir = Files.createTempDirectory("ask").toFile()
         try {
@@ -58,13 +58,12 @@ class AskTest {
             }
             fun ev(k: String) = o[k]!!.jsonObject["events"]!!.jsonArray.map { it.jsonObject }
             fun said(k: String) = ev(k).filter { it.s("t") == "text" }.map { it.s("d") }
-            assertEquals(listOf("The page is up.\n\nWhich one next?", "Checked and finished."), said("goes_on"))
-            assertEquals("it did the next step itself", 2, ev("goes_on").count { it.s("t") == "result" })
-            assertEquals("never pushed on forever", 3, said("twice_at_most").size); assertTrue(said("twice_at_most").last().contains("B) Stop here"))
+            assertEquals("it stops at the question", 2, o["waits"]!!.jsonObject["asked"]!!.jsonArray.size)
+            assertEquals("the phone gets the whole question for its card", 2, Ask.menu(said("waits").last())!!.options.size)
             assertEquals("a plain question of the user is just answered", 1, o["no_work"]!!.jsonObject["asked"]!!.jsonArray.size)
             assertEquals("their data stays their choice", 2, o["theirs"]!!.jsonObject["asked"]!!.jsonArray.size)
-            assertEquals(2, o["card"]!!.jsonObject["asked"]!!.jsonArray.size); assertTrue(ev("card").first { it.s("t") == "result" }.s("d").contains("yours to decide"))
-            for (k in listOf("goes_on", "twice_at_most", "no_work", "theirs", "card")) assertTrue(k, o[k]!!.jsonObject["done"]!!.jsonPrimitive.boolean)
+            for (k in listOf("card", "no_reason")) { assertEquals(k, 1, o[k]!!.jsonObject["asked"]!!.jsonArray.size); assertTrue(ev(k).first { it.s("t") == "result" }.s("d").startsWith("The user sees")) }
+            for (k in listOf("waits", "no_work", "theirs", "card", "no_reason")) assertTrue(k, o[k]!!.jsonObject["done"]!!.jsonPrimitive.boolean)
         } finally { dir.deleteRecursively() }
     }
 }

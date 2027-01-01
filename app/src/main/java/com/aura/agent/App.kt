@@ -1,5 +1,7 @@
 package com.aura.agent
 
+import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
 import android.app.Application
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -99,6 +101,12 @@ class App : Application() {
         // messages kept while there was no network go out as soon as there is one
         // Blender and Godot on the 3D studio: a look for new versions once a day (the studio downloads them, not the phone)
         appScope.launch { kotlinx.coroutines.delay(45_000); runCatching { studio.autoUpdate() } }
+        // every sandbox and studio the user connects gets this app's newest tools by itself, a moment after it was saved
+        if (android.os.Build.FINGERPRINT != "robolectric") appScope.launch {
+            @OptIn(kotlinx.coroutines.FlowPreview::class)
+            kotlinx.coroutines.flow.combine(extras.sandboxUrl, extras.extraSandboxes, extras.studioUrl) { a, b, c -> Triple(a, b.map { it.url }, c) }
+                .debounce(5_000).distinctUntilChanged().collect { runCatching { window.syncTools() } }
+        }
         if (extras.offlineChats.value.isNotEmpty()) com.aura.agent.agent.OfflineSend.listen(this)
         shortcuts()
         appScope.launch { CloudSession.recover(store, ::codespacePat) }

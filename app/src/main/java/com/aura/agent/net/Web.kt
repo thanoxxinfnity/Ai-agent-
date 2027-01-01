@@ -39,6 +39,10 @@ class WebConfig(
     /** only tests talk to localhost */
     val allowPrivate: Boolean = false,
     val backoffMs: Long = 800,
+    /** asked when the engines above refuse this network (it reads several of them itself, no key) */
+    val backup: String = if (allowPrivate) "" else "https://www.grexlabs.in/api/v1/search",
+    /** today's headlines, added when the question is about something new */
+    val news: String = if (allowPrivate) "" else "https://news.google.com/rss/search",
 )
 
 /** Fast direct web access from the phone: search with a fallback chain, and fetch pages as clean Markdown. */
@@ -130,16 +134,38 @@ object Web {
         val own = custom
         val engines: List<Pair<String, suspend () -> List<WebResult>>> = listOfNotNull(
             own?.let { c -> ("Your search (" + (c.url.toHttpUrlOrNull()?.host ?: "custom") + ")") to { customSearch(c, q, n) } },
-            "DuckDuckGo" to { ddg(q) }, "DuckDuckGo Lite" to { ddgLite(q) }, "Bing" to { bing(q) }, "Wikipedia" to { wikipedia(q) },
+            "DuckDuckGo" to { ddg(q) }, "DuckDuckGo Lite" to { ddgLite(q) }, "Bing" to { bing(q) }, "Backup search" to { backup(q) }, "Wikipedia" to { wikipedia(q) },
         )
         var lastError: String? = null
         for ((name, run) in engines) {
             try {
                 val r = run().filter { it.url.startsWith("http") }.distinctBy { it.url }.take(n)
-                if (r.isNotEmpty()) return SearchOutcome(r, name)
+                if (r.isNotEmpty()) {
+                    val fresh = if (NEWSY.containsMatchIn(q)) runCatching { news(q) }.onFailure { if (it is kotlinx.coroutines.CancellationException) throw it }.getOrDefault(emptyList()).take(4) else emptyList()
+                    return SearchOutcome(fresh + r, if (fresh.isEmpty()) name else "Google News and $name")
+                }
             } catch (e: WebException) { lastError = "$name: ${e.message}" } catch (e: Exception) { lastError = "$name: ${e.message}" }
         }
         throw WebException("No search engine answered" + (lastError?.let { " ($it)" } ?: "") + ". Try again in a moment, or use web_fetch on a known URL.")
+    }
+
+    private val NEWSY = Regex("\\b(news|today|latest|breaking|headlines?|score|match|election|price now|this week|yesterday|khabar|aaj|taza)\\b|खबर|समाचार|आज|ताज़ा|ताजा", RegexOption.IGNORE_CASE)
+
+    private suspend fun backup(q: String): List<WebResult> {
+        if (config.backup.isBlank()) return emptyList()
+        val r = send(get("${config.backup}?q=${java.net.URLEncoder.encode(q, "UTF-8")}"), retries = 0)
+        if (r.code != 200) throw WebException("HTTP ${r.code}")
+        return parseCustom(String(r.body))
+    }
+
+    /** headlines with their paper and date */
+    private suspend fun news(q: String): List<WebResult> {
+        if (config.news.isBlank()) return emptyList()
+        val r = send(get("${config.news}?hl=en-IN&gl=IN&ceid=IN:en&q=${java.net.URLEncoder.encode(q, "UTF-8")}"), retries = 0)
+        if (r.code != 200) return emptyList()
+        return Jsoup.parse(String(r.body), "", org.jsoup.parser.Parser.xmlParser()).select("item").map { i ->
+            WebResult(i.selectFirst("title")?.text().orEmpty(), i.selectFirst("link")?.text().orEmpty(), listOfNotNull(i.selectFirst("source")?.text(), i.selectFirst("pubDate")?.text()).joinToString(", "))
+        }
     }
 
     internal fun customUrl(template: String, q: String, n: Int): String {
