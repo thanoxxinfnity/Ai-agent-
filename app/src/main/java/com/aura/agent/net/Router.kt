@@ -120,15 +120,16 @@ object LlmRouter {
     }
 
     /** Auto mode: the models to try for [ask], in order; a provider's free model comes last, for when its paid one has no balance left */
-    fun autoOrder(store: Store, ask: String): Pair<IntentRouter.Intent, List<Pair<Provider, String>>> {
-        val cands = store.candidates(); val intent = IntentRouter.classify(ask)
+    fun autoOrder(store: Store, ask: String, before: List<String> = emptyList()): Pair<IntentRouter.Intent, List<Pair<Provider, String>>> {
+        val cands = store.candidates(); val deep = store.coreCode.value || store.thinkMode.value.let { it == com.aura.agent.agent.ThinkMode.KILLER || it == com.aura.agent.agent.ThinkMode.ULTRA }
+        val intent = IntentRouter.classify(ask, before, deep)
         val order = IntentRouter.route(cands, cands.associate { (p, _) -> p to p.models.filter { ModelGuard.reason(p, it) == null } }, intent)
-        return intent to order + store.freeSpares(order)
+        return intent to (order + store.freeSpares(order)).distinctBy { it.first.id to it.second }
     }
 
     /** The models a sandbox task may use, in order: the chosen one first, then what may take over (Auto mode's models, or the backup provider). */
-    fun chain(store: Store, lead: Pair<Provider, String>?, ask: String): List<Pair<Provider, String>> {
-        val auto = if (store.autoMode.value) autoOrder(store, ask).second else emptyList()
+    fun chain(store: Store, lead: Pair<Provider, String>?, ask: String, before: List<String> = emptyList()): List<Pair<Provider, String>> {
+        val auto = if (store.autoMode.value) autoOrder(store, ask, before).second else emptyList()
         val first = lead ?: auto.firstOrNull() ?: store.current() ?: return emptyList()
         return (listOf(first) + auto + listOfNotNull(store.fallbackFor(first.first))).distinctBy { it.first.id to it.second }
     }
@@ -149,7 +150,7 @@ object LlmRouter {
         var cands = if (lead != null) listOf(lead) else if (auto) store.candidates() else listOfNotNull(store.current())
         // Auto mode: heavy coding and reasoning to the strongest model, quick questions to the fastest, by what the latest message asks
         if (auto && cands.isNotEmpty()) {
-            val (intent, order) = autoOrder(store, msgs.lastOrNull { it.role == "user" }?.content.orEmpty())
+            val (intent, order) = msgs.filter { it.role == "user" && !it.content.startsWith("[Summary of") }.map { it.content }.asReversed().let { autoOrder(store, it.firstOrNull().orEmpty(), it.drop(1)) }
             cands = order
             hooks.onRoute(intent)
         }
@@ -164,12 +165,14 @@ object LlmRouter {
         val queue = ready + cooling.take(1)
         var emitted = false
         var lastErr: Exception? = null
-        var why = ""
+        var why = ""; var gone = ""
+        var refused = emptySet<String>()   // providers that rejected the key: their other models would too
         for ((i, c) in queue.withIndex()) {
+            if (c.first.id in refused) continue
             val key = Cooldowns.key(c.first, c.second)
             val rem = Cooldowns.remaining(key)
             if (rem > 0) for (left in (rem / 1000).toInt().coerceIn(1, 60) downTo 1) { hooks.onWait(left); delay(1000) }
-            if (i > 0) hooks.onSwitch("Switched to ${c.second} (${c.first.name}) because ${queue[i - 1].second} $why.")
+            if (i > 0) hooks.onSwitch("Switched to ${c.second} (${c.first.name}) because $gone $why.")
             try {
                 // the model is told its own name, also when Auto mode picked it or it took over from a provider that failed
                 val r = Llm.stream(c.first, c.second, ModelIdentity.swap(system, c.first.name, c.second), msgs, tools, { emitted = true; onText(it) }, if (i == queue.lastIndex) 3 else 0, hooks.onWait, effort, hooks.onUsage, { Quota.tokens(c.first, it.prompt + it.completion); hooks.onTokens(c.first, c.second, it) }, think, hooks.onThinking, hooks.onThinkSig, hooks.terminal)
@@ -177,10 +180,10 @@ object LlmRouter {
                 return r
             } catch (e: LlmError) {
                 if (emitted || !switchable(e)) throw e
-                penalize(key, e); lastErr = e; why = "is not available: " + reason(e).removePrefix("it ")
+                penalize(key, e); lastErr = e; gone = c.second; if (e.code == 401) refused = refused + c.first.id; why = "is not available: " + reason(e).removePrefix("it ")
             } catch (e: IOException) {
                 if (emitted) throw e
-                Cooldowns.markFailure(key); lastErr = e; why = "did not answer (network)"
+                Cooldowns.markFailure(key); lastErr = e; gone = c.second; why = "did not answer (network)"
             }
         }
         throw lastErr ?: LlmError("No provider answered.")

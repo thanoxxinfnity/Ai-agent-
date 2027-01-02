@@ -4,6 +4,8 @@ Animated videos made with code: titles, logos, explainers, product clips, charts
 
 No sandbox: say that a video needs one (Settings > Sandbox) and offer the same animation as a web page (skill `web-animation`).
 
+**More styles.** The skill library holds over a hundred motion graphics skills, one per look (logo sting, liquid glass, paper collage, whiteboard, pixel art, product launch, captions). When the user wants a certain look, call find_skills with words like "motion logo glass" and load the one that fits with this one; use this one for rendering. A "what happens if" question belongs to the `what-if-shorts` skill.
+
 ## 1. Choose the tool
 
 | The user wants | Tool | Why |

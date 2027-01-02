@@ -3,7 +3,7 @@
 request there), so no secret of its own is needed. Run on your own machine behind a tunnel (ngrok/cloudflared/...)
 instead, and set AURA_USER + AURA_PASS so a guessed tunnel URL cannot run commands on it. VERSION is compared by
 the app to decide on updates."""
-VERSION = "57"
+VERSION = "58"
 
 import base64, gzip, hashlib, hmac, json, math, mimetypes, os, re, shutil, signal, subprocess, sys, threading, time, urllib.error, urllib.parse, urllib.request, uuid
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -7842,7 +7842,7 @@ def _iris_clean(x):
         if not isinstance(spec, dict) or not str(spec.get("url", "")).startswith(("http://", "https://")) or not spec.get("model"):
             return None
         spec = dict(spec, backups=[b for b in (spec.get("backups") or []) if isinstance(b, dict) and b.get("model")
-                                   and str(b.get("url", "")).startswith(("http://", "https://"))][:8])
+                                   and str(b.get("url", "")).startswith(("http://", "https://"))][:12])
         return {"spec": spec, "name": str(m.get("name") or spec["model"])[:80]}
 
     roles = {}
@@ -9102,7 +9102,7 @@ def _agent_start(data):
     if not str(spec.get("url", "")).startswith(("http://", "https://")) or not spec.get("model"):
         raise ValueError("spec needs url and model")
     spec["backups"] = [b for b in (spec.get("backups") or []) if isinstance(b, dict) and b.get("model")
-                       and str(b.get("url", "")).startswith(("http://", "https://"))][:8]
+                       and str(b.get("url", "")).startswith(("http://", "https://"))][:12]
     tid = "t%d-%d" % (int(time.time() * 1000), threading.get_ident() % 100000)
     with AGENTS_LOCK:
         now = time.time()

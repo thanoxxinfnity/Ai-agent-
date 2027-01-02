@@ -177,7 +177,7 @@ class AutoPickerUiTest : UiBase() {
         rule.waitForIdle()
         assertTrue(text("model-one"))
         rule.onNodeWithTag("model-chip").performClick()
-        assertTrue("picker shows Auto", text("Switches provider when busy"))
+        assertTrue("picker shows Auto", text("Fits the work, switches if busy"))
         rule.onNodeWithText("Auto", substring = false).performClick()
         rule.waitForIdle()
         assertTrue(app.store.autoMode.value)

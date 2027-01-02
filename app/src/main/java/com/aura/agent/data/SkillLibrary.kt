@@ -92,6 +92,29 @@ object SkillLibrary {
             hits.joinToString("\n") { "- ${it.name}: ${it.description.take(220)}" }
     }
 
+    /** one line of the list that opens when the user types @ */
+    class Pick(val name: String, val description: String, val id: String? = null)
+
+    /** every skill for the @ list: the app's and the user's own first, then the library by name. Typed letters keep the names with them, then the descriptions */
+    fun picks(own: List<Skill>, all: List<Entry>, typed: String): List<Pick> {
+        val mine = own.map { Pick(it.name, it.description, it.id) }; val have = mine.map { it.name.lowercase() }.toSet()
+        val rows = mine + all.filter { it.name.lowercase() !in have }.sortedBy { it.name }.map { Pick(it.name, it.description) }
+        if (typed.isBlank()) return rows
+        return rows.mapNotNull { r ->
+            val rank = when { r.name.startsWith(typed, true) -> 0; r.name.contains(typed, true) -> 1; typed.length > 2 && r.description.contains(typed, true) -> 2; else -> return@mapNotNull null }
+            rank to r
+        }.sortedBy { it.first }.map { it.second }
+    }
+
+    private val at = Regex("(?<![\\w@])@([a-z0-9][a-z0-9-]*)", RegexOption.IGNORE_CASE)
+
+    /** tells the AI to load the library skills the user named with @ (those in [own] are already in the message) */
+    fun namedNote(all: List<Entry>, own: List<Skill>, text: String): String {
+        val asked = at.findAll(text).map { it.groupValues[1] }.filter { n -> own.none { it.name.equals(n, true) } }.toList()
+        val hits = if (asked.isEmpty()) emptyList() else all.filter { e -> asked.any { it.equals(e.name, true) } }.distinctBy { it.name }
+        return hits.joinToString("") { "\n\n[The user chose the library skill @${it.name} for this message. Before anything else load it with use_skill, name \"${it.name}\", and work by it.]" }
+    }
+
     fun listing(all: List<Entry>, query: String): String {
         val hits = find(all, query)
         if (hits.isEmpty()) return "No skill in the library matches '$query'. Try other English keywords once, or go on without a skill."

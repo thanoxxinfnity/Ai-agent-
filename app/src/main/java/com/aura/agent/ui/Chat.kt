@@ -383,11 +383,13 @@ fun ChatHost(vm: MainVM) {
                     }
                 }
             }
-            val mention = remember(input) { Regex("(?:^|\\s)@([a-z0-9-]*)$").find(input) }
+            val mention = remember(input) { Regex("(?:^|\\s)@([A-Za-z0-9-]*)$").find(input) }
             if (mention != null) {
-                val q = mention.groupValues[1]
-                val list = remember(q) { vm.store.allSkills().filter { q.isEmpty() || it.name.contains(q, true) }.take(8) }
-                if (list.isNotEmpty()) SkillPopup(list, vm.store.skillsOff.collectAsState().value) { sk ->
+                val q = mention.groupValues[1]; val lib = vm.appRef.extras.skillLibrary.collectAsState().value
+                val list by produceState(emptyList<com.aura.agent.data.SkillLibrary.Pick>(), q, lib) {
+                    value = withContext(Dispatchers.Default) { com.aura.agent.data.SkillLibrary.picks(vm.store.allSkills(), if (lib) com.aura.agent.data.SkillLibrary.entries(vm.appRef) else emptyList(), q) }
+                }
+                if (list.isNotEmpty()) SkillPopup(list, q, vm.store.skillsOff.collectAsState().value) { sk ->
                     input = input.substring(0, mention.range.last + 1 - mention.groupValues[1].length) + sk.name + " "
                 }
             }
@@ -1707,19 +1709,21 @@ private fun AttachmentChip(a: Attachment, onRemove: () -> Unit) {
     }
 }
 
+/** Every skill, opened by typing @: scroll, or type on to search; a tap puts its name in the message. */
 @Composable
-private fun SkillPopup(skills: List<com.aura.agent.data.Skill>, off: Set<String>, onPick: (com.aura.agent.data.Skill) -> Unit) {
-    Column(
-        Modifier.padding(horizontal = 12.dp).fillMaxWidth().heightIn(max = 260.dp).glass(RoundedCornerShape(18.dp))
-            .border(1.dp, A.border, RoundedCornerShape(18.dp)).verticalScroll(rememberScrollState()).testTag("skills"),
-    ) {
-        skills.forEach { sk ->
-            Column(Modifier.fillMaxWidth().clickable { onPick(sk) }.padding(horizontal = 16.dp, vertical = 10.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("@" + sk.name, color = A.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                    if (sk.id in off) Text("  off in settings, still works here", color = A.dim, fontSize = 11.sp)
+private fun SkillPopup(skills: List<com.aura.agent.data.SkillLibrary.Pick>, typed: String, off: Set<String>, onPick: (com.aura.agent.data.SkillLibrary.Pick) -> Unit) {
+    val state = rememberLazyListState()
+    LaunchedEffect(typed) { state.scrollToItem(0) }
+    Column(Modifier.padding(horizontal = 12.dp).fillMaxWidth().heightIn(max = 300.dp).glass(RoundedCornerShape(18.dp)).border(1.dp, A.border, RoundedCornerShape(18.dp)).testTag("skills")) {
+        Text("${skills.size} skill${if (skills.size == 1) "" else "s"}" + if (typed.isEmpty()) " · type to search" else "", color = A.dim, fontSize = 11.sp,
+            modifier = Modifier.padding(start = 16.dp, top = 10.dp, bottom = 2.dp).testTag("skills-count"))
+        LazyColumn(Modifier.fillMaxWidth().testTag("skills-list"), state) {
+            items(skills) { sk ->
+                Column(Modifier.fillMaxWidth().clickable { onPick(sk) }.padding(horizontal = 16.dp, vertical = 9.dp)) {
+                    Text("@" + sk.name, color = A.accent, fontSize = 15.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (sk.id != null && sk.id in off) Text("Off in settings, still works here", color = A.dim, fontSize = 11.sp)
+                    Text(sk.description, color = A.dim, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
-                Text(sk.description, color = A.dim, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -2062,7 +2066,7 @@ private fun ModelPicker(
             val top: @Composable () -> Unit = {
                 Column {
                     SheetLabel("AI MODELS")
-                    SlimRow(R.drawable.ic_bolt, "Auto", "Switches provider when busy", auto, Modifier.testTag("auto-row"), onClick = { if (!auto) onAuto() }) {
+                    SlimRow(R.drawable.ic_bolt, "Auto", "Fits the work, switches if busy", auto, Modifier.testTag("auto-row"), onClick = { if (!auto) onAuto() }) {
                         SlimSwitch(auto, "auto-toggle") { if (it) onAuto() else if (providers.any { p -> p.id == activeProvider } && activeModel.isNotBlank()) onPick(activeProvider, activeModel) else one() }
                     }
                     IrisRow(irisOn, irisStrong, irisQuick, onIris, onIrisModels)

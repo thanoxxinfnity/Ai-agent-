@@ -503,7 +503,7 @@ object Llm {
         val others = (listOf(p.defaultModel) + p.models).filter { it.isNotBlank() && it != model }.distinct()
             .filter { ModelGuard.reason(p, it) == null }
         val pool = if (free(model)) others.filter(free) else others
-        return pool.take(3)
+        return IntentRouter.nearest(model, pool).take(3)
     }
 
     /** the user's provider whose chat address is [url] (as [windowSpec] gave it to the sandbox), or null */
@@ -557,7 +557,7 @@ object Llm {
             windowSpec(p, m)?.let { s -> JsonObject(s + mapOf("name" to JsonPrimitive("$m (${p.name})"), "say" to JsonPrimitive(ModelIdentity.line(m, p.name)))) }
         }
         val first = specs.firstOrNull() ?: return null
-        return if (specs.size == 1) first else JsonObject(first + ("backups" to JsonArray(specs.drop(1).take(8))))
+        return if (specs.size == 1) first else JsonObject(first + ("backups" to JsonArray(specs.drop(1).take(12))))
     }
 
     /** The provider says this model id does not exist (any more): a missing or retired model, not a wrong address or key. */

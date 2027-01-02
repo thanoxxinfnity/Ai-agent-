@@ -68,15 +68,40 @@ class IntentRouterTest {
         assertEquals(IntentRouter.Intent.LIGHT, IntentRouter.classify("hi baba ji kaise ho"))
     }
 
-    @Test fun heavy_work_goes_to_the_strongest_model_and_quick_chat_to_the_fastest() {
+    @Test fun heavy_work_goes_to_the_strongest_model_and_chat_to_a_good_light_one() {
         assertTrue(IntentRouter.strength("claude-opus-5-5") > IntentRouter.strength("claude-haiku-5-5"))
         assertTrue(IntentRouter.strength("gemini-2.5-pro") > IntentRouter.strength("gemini-2.5-flash-lite"))
         val a = p("a"); val b = p("b")
         val cands = listOf(a to "llama-3.1-8b-instant", b to "gemini-2.5-flash")
         val pool = mapOf(a to listOf("llama-3.1-8b-instant", "llama-3.3-70b"), b to listOf("gemini-2.5-flash", "gemini-2.5-pro"))
         assertEquals("gemini-2.5-pro", IntentRouter.route(cands, pool, IntentRouter.Intent.HEAVY).first().second)
-        assertEquals("llama-3.1-8b-instant", IntentRouter.route(cands, pool, IntentRouter.Intent.LIGHT).first().second)
-        assertEquals("a neutral request keeps the user's order", cands, IntentRouter.route(cands, pool, IntentRouter.Intent.NORMAL))
+        assertEquals("gemini-2.5-flash", IntentRouter.route(cands, pool, IntentRouter.Intent.LIGHT).first().second)
+        assertEquals("a neutral request starts with the user's choice", cands.first(), IntentRouter.route(cands, pool, IntentRouter.Intent.NORMAL).first())
+    }
+
+    @Test fun after_a_limit_the_next_model_suits_the_work_and_is_never_the_smallest() {
+        val a = p("a"); val g = p("g"); val d = p("d")
+        // the smallest one is the first in the provider's list, as it often is
+        val google = listOf("gemini-2.5-flash-lite", "gemini-2.5-flash", "gemini-4-helium", "gemini-4-hydrogen", "gemini-3.8-flash")
+        val cands = listOf(a to "claude-fable-5-2", g to google[0], d to "deepseek-v4.1-flash-1214"); val pool = mapOf(a to listOf("claude-fable-5-2"), g to google, d to listOf("deepseek-v4.1-flash-1214"))
+        val hard = IntentRouter.route(cands, pool, IntentRouter.Intent.HEAVY).map { it.second }
+        assertEquals(listOf("claude-fable-5-2", "gemini-4-helium", "gemini-4-hydrogen"), hard.take(3))
+        assertTrue(hard.toString(), "gemini-3.8-flash" in hard && "deepseek-v4.1-flash-1214" in hard && "gemini-2.5-flash-lite" !in hard)
+        val chat = IntentRouter.route(cands, pool, IntentRouter.Intent.LIGHT).map { it.second }
+        assertTrue(chat.toString(), chat.take(2).toSet() == setOf("gemini-3.8-flash", "deepseek-v4.1-flash-1214") && chat.last() == "claude-fable-5-2")
+        val mid = IntentRouter.route(cands, pool, IntentRouter.Intent.NORMAL).map { it.second }
+        assertTrue(mid.toString(), mid[0] == "claude-fable-5-2" && "gemini-2.5-flash-lite" !in mid.take(4))
+        assertEquals("gemini-4-hydrogen", IntentRouter.nearest("gemini-4-helium", google - "gemini-4-helium").first())
+        assertEquals("gemini-2.5-flash-lite", IntentRouter.nearest("gemini-3.8-flash", google - "gemini-3.8-flash").last())
+    }
+
+    @Test fun work_is_recognised_in_hinglish_and_from_the_chat_before() {
+        val heavy = IntentRouter.Intent.HEAVY; val light = IntentRouter.Intent.LIGHT
+        for (t in listOf("ek racing game bana do", "मेरे लिए एक गेम बनाओ", "website ka error theek karo")) assertEquals(t, heavy, IntentRouter.classify(t))
+        assertEquals(heavy, IntentRouter.classify("isko aur accha karo", listOf("ek racing game bana do")))
+        assertEquals(light, IntentRouter.classify("isko aur accha karo", listOf("kya hal hai")))
+        assertEquals("a greeting stays a greeting", light, IntentRouter.classify("thanks bhai", listOf("ek racing game bana do"), hard = true))
+        for ((m, v) in listOf("gemini-2.5-flash-preview-05-20" to "gemini-3-flash", "claude-opus-4-6-20260101" to "claude-opus-5-6", "gemma-3-27b" to "gemma-4-31b")) assertTrue(m, IntentRouter.rating(m, listOf(m, v)) < IntentRouter.rating(v, listOf(m, v)))
     }
 }
 

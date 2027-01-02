@@ -178,8 +178,8 @@ class SandboxWindow(private val app: App) {
         val team = Teams.active(app)
         // a team whose lead has its own model runs on it; else the chat's model, or in Auto mode the one that suits the message. What may
         // take over when it gives no answer (Auto mode's other models, a backup provider) goes with the task
-        val ask = dao.messagesOnce(chatId).lastOrNull { it.role == "user" }?.content.orEmpty()
-        val spec = Llm.windowSpec(com.aura.agent.net.LlmRouter.chain(app.store, Teams.leadOf(team, app.store) ?: Company.ceoModel(app) ?: Iris.lead(app), ask)) ?: return null
+        val said = dao.messagesOnce(chatId).filter { it.role == "user" }.map { it.content }.takeLast(4).asReversed(); val ask = said.firstOrNull().orEmpty()
+        val spec = Llm.windowSpec(com.aura.agent.net.LlmRouter.chain(app.store, Teams.leadOf(team, app.store) ?: Company.ceoModel(app) ?: Iris.lead(app), ask, said.drop(1))) ?: return null
         val ghToken = app.store.githubToken.value
         return buildJsonObject {
             put("spec", spec)

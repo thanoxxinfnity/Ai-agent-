@@ -154,6 +154,18 @@ class AttachmentsAndReposTest {
         app.store.setSkillEnabled("skill-creator", true)
     }
 
+    @Test fun a_library_skill_named_with_at_is_loaded_first() {
+        val m = Mock().start(); val app = setup(m)
+        val e = SkillLibrary.entries(app).first { l -> app.store.allSkills().none { it.name == l.name } }
+        m.script += m.text("ok"); run(app, "use @${e.name} for my page, mail me@${e.name}.com")
+        assertTrue(m.mainRequests.last().contains("chose the library skill @${e.name} "))
+        m.script += m.text("ok"); run(app, "the @nosuchskill thing")
+        assertFalse(m.mainRequests.last().contains("chose the library skill @nosuchskill"))
+        val p = SkillLibrary.picks(app.store.allSkills(), SkillLibrary.entries(app), "godot")
+        assertTrue(p.size > 3 && p.first().name.startsWith("godot"))
+        assertEquals("no name twice", p.size, p.map { it.name.lowercase() }.distinct().size)
+    }
+
     @Test fun skill_creator_is_a_builtin_skill() {
         val sk = Skills.builtin.first { it.name == "skill-creator" }
         assertTrue(sk.instructions.contains("create_skill") && sk.instructions.contains("@name"))
@@ -239,12 +251,19 @@ class AttachmentsAndReposTest {
 
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
+@org.robolectric.annotation.GraphicsMode(org.robolectric.annotation.GraphicsMode.Mode.NATIVE)
 class ComposerUiTest : UiBase() {
     @Test fun at_popup_attachment_chip_and_placeholder() {
         rule.onNodeWithText("Skip for now").performClick(); rule.waitForIdle()
         val app = rule.activity.application as App
         assertTrue("placeholder", text("type @ for skills"))
-        rule.onNodeWithTag("input").performTextInput("hello @skill")
+        rule.onNodeWithTag("input").performTextInput("hello @")
+        val all = SkillLibrary.picks(app.store.allSkills(), SkillLibrary.entries(app), "")
+        assertTrue("all of them: ${all.size}", all.size > 700 && text("${all.size} skills"))
+        screenAll("build/shots/skills-at.png")
+        rule.onNodeWithTag("skills-list").performScrollToIndex(all.size - 1)
+        assertTrue("the last one is there", text("@" + all.last().name))
+        rule.onNodeWithTag("input").performTextInput("skill")
         assertTrue("skill popup", text("@skill-creator"))
         rule.onNodeWithText("@skill-creator", substring = true).performClick()
         rule.waitForIdle()

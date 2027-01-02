@@ -858,6 +858,7 @@ class AgentRunner(private val app: App) {
         for (sk in Skills.mentioned(m.content, store.allSkills())) {
             sb.append("\n\n[Skill @${sk.name} was requested for this message. Follow these instructions:]\n${sk.instructions}")
         }
+        if ('@' in m.content && app.extras.skillLibrary.value) sb.append(com.aura.agent.data.SkillLibrary.namedNote(com.aura.agent.data.SkillLibrary.entries(app), store.allSkills(), m.content))
         return LlmMsg("user", sb.toString(), images = images)
     }
 
