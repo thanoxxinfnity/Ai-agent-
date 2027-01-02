@@ -179,7 +179,7 @@ class SandboxWindow(private val app: App) {
         // a team whose lead has its own model runs on it; else the chat's model, or in Auto mode the one that suits the message. What may
         // take over when it gives no answer (Auto mode's other models, a backup provider) goes with the task
         val ask = dao.messagesOnce(chatId).lastOrNull { it.role == "user" }?.content.orEmpty()
-        val spec = Llm.windowSpec(com.aura.agent.net.LlmRouter.chain(app.store, Teams.leadOf(team, app.store) ?: Company.ceoModel(app), ask)) ?: return null
+        val spec = Llm.windowSpec(com.aura.agent.net.LlmRouter.chain(app.store, Teams.leadOf(team, app.store) ?: Company.ceoModel(app) ?: Iris.lead(app), ask)) ?: return null
         val ghToken = app.store.githubToken.value
         return buildJsonObject {
             put("spec", spec)
@@ -195,7 +195,7 @@ class SandboxWindow(private val app: App) {
             val tasks = app.tasks.of(chatId)
             val tandem = Tandem.toolFor(app, chatId)
             put("system", app.runner.windowPrompt(github = ghToken.isNotBlank(), team = team, tandem = tandem, game = game,
-                tasks = listOf(Tandem.prompt(app, chatId), Canvas.prompt(app, chatId), com.aura.agent.data.TaskList.promptBlock(tasks)).filter { it.isNotBlank() }.joinToString("\n\n")) + app.runner.skillHint(chatId))
+                tasks = listOf(Tandem.prompt(app, chatId), Canvas.prompt(app, chatId), com.aura.agent.data.TaskList.promptBlock(tasks)).filter { it.isNotBlank() }.joinToString("\n\n")) + if (Iris.on(app)) "" else app.runner.skillHint(chatId))
             if (tandem.isNotBlank()) put("tandem", tandem)
             // the chat's task list: the sandbox keeps its own copy while it works and sends back each task it changes
             put("tasks", com.aura.agent.data.AppJson.encodeToJsonElement(kotlinx.serialization.builtins.ListSerializer(com.aura.agent.data.ChatTask.serializer()), tasks))
@@ -203,6 +203,8 @@ class SandboxWindow(private val app: App) {
             if (team != null) put("team", Teams.forWindow(team, app.store, dao.chat(chatId)?.repo.orEmpty(), TEAM_NOTE))
             // the Company: its seats on their models, the limits; the sandbox keeps the board in the project
             if (team == null && Company.on(app)) put("company", Company.forWindow(app.extras.company.value, app.store))
+            // Iris: the boss only plans; the sandbox starts a fresh agent for every step, on the quick or the strong model
+            if (Iris.on(app)) put("iris", Iris.forWindow(app, ask, app.runner.irisPlace("", window = true, github = ghToken.isNotBlank()), app.runner.irisCraft(chatId)))
             put("messages", history(dao.messagesOnce(chatId), resume, saveAttachments(chatId, dao.messagesOnce(chatId).filter { it.role == "user" && !it.compacted }.takeLast(12))))
             put("chat", chatId)
             // a sandbox that cannot reach the model's provider (a host that lets only a few sites through) gives its model calls to this
@@ -351,6 +353,7 @@ class SandboxWindow(private val app: App) {
                 "switch" -> dao.upsertMessage(MessageEntity("w-$id-$i", chatId, "switch", s("d"), ++t))
                 "game_lesson" -> app.store.addGameLesson(s("d"))
                 "summary" -> app.extras.addWorkLog(chatId, s("d"))
+                "iris" -> (ev["d"] as? JsonObject)?.let { Iris.update(chatId, it) }
                 "company" -> (ev["d"] as? JsonObject)?.let { Company.update(chatId, it) }
                 "browser" -> {
                     // the task opened a browser: the chat shows it live; when the agent needs the user there, they are told

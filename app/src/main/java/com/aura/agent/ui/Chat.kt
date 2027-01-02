@@ -232,9 +232,12 @@ fun ChatHost(vm: MainVM) {
     val hasModel = remember(providers, activeProvider, activeModel, auto) { current != null || (auto && vm.store.candidates().isNotEmpty()) }
     // a team with its own lead model answers on that model, so the chip names it
     val company by vm.extras.company.collectAsState()
-    val teamLead = remember(providers, activeTeam, myTeams, company) {
+    val iris by vm.extras.iris.collectAsState()
+    var irisSheet by remember { mutableStateOf(false) }
+    val teamLead = remember(providers, activeTeam, myTeams, company, iris, auto) {
         com.aura.agent.agent.Teams.leadOf(com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store), vm.store)
-            ?: if (activeTeam == com.aura.agent.agent.Company.ID) com.aura.agent.agent.Company.ceoOf(company, vm.store) else null
+            ?: if (activeTeam == com.aura.agent.agent.Company.ID) com.aura.agent.agent.Company.ceoOf(company, vm.store)
+            else if (activeTeam == com.aura.agent.agent.Iris.ID) com.aura.agent.agent.Iris.lead(vm.store, iris) else null
     }
     // only the model's own name: no provider, no "org/" path before it
     val modelLabel = teamLead?.second?.let { shortModelName(it) } ?: if (auto) "Auto" else current?.second?.let { shortModelName(it) } ?: "Choose model"
@@ -424,6 +427,7 @@ fun ChatHost(vm: MainVM) {
             TaskStrip(chatTasks, running || remoteBusy) { taskSheet = true }
             // the Company at work: tickets done, who works on what, Pause and Resume
             CompanyStrip(vm, currentId)
+            IrisStrip(currentId)
             // work handed over from this chat, or, in a chat that carries such work, where it came from
             TandemStrip(vm, currentId)
             CanvasStrip(vm, currentId)
@@ -474,7 +478,7 @@ fun ChatHost(vm: MainVM) {
                 attachments = pending, onRemoveAttachment = vm::removePending,
                 onPickImages = { pickImages.launch("image/*") }, onPickFiles = { pickFiles.launch("*/*") },
                 mode = runMode, plan = planOn, onPlan = { vm.setPlan(it) },
-                team = teamLabel, onTeam = { teamSheet = true },
+                team = teamLabel, onTeam = { if (activeTeam == com.aura.agent.agent.Iris.ID) irisSheet = true else teamSheet = true },
                 onModel = { picker = true }, gameDev = gameActive,
                 // sending while the mic listens ends listening and takes the words still being heard along; nothing is ever sent without this tap
                 onSend = { val rest = vm.dictation.endForSend(); vm.send(if (rest.isBlank()) input else (input.trimEnd() + " " + rest).trim()); input = "" }, onStop = { if (remoteBusy && !running) vm.cloudStopWaiting() else vm.stop() },
@@ -513,7 +517,10 @@ fun ChatHost(vm: MainVM) {
         priceFilter = priceFilter, onPriceFilter = { vm.extras.setPriceFilter(it) },
         mode = if (gameActive) gameEffort else thinkMode, onMode = { if (gameActive) vm.store.setGameEffort(it) else vm.store.setThinkMode(it) }, gameChat = gameActive, plan = planOn, onPlan = { vm.setPlan(it) },
         core = coreOn, coreReady = coreReady, onCore = { vm.store.setCoreCode(it) }, game = gameOn, onGame = { vm.store.setGameDev(it); if (it) vm.gameIntro.value = true }, lessons = gameLessons.size, onLessons = { lessonsDialog = true },
-        team = teamLabel, teamSize = remember(activeTeam, myTeams, providers, company) {
+        irisOn = activeTeam == com.aura.agent.agent.Iris.ID, irisStrong = remember(providers, activeProvider, activeModel, auto, iris) { com.aura.agent.agent.Iris.strongLabel(vm.store, iris) },
+        irisQuick = remember(providers, activeProvider, activeModel, auto, iris) { com.aura.agent.agent.Iris.quickLabel(vm.store, iris) },
+        onIris = { vm.extras.setActiveTeam(if (it) com.aura.agent.agent.Iris.ID else "") }, onIrisModels = { irisSheet = true },
+        team = teamLabel?.takeIf { activeTeam != com.aura.agent.agent.Iris.ID }, teamSize = remember(activeTeam, myTeams, providers, company) {
             if (activeTeam == com.aura.agent.agent.Company.ID) company.seats.size else com.aura.agent.agent.Teams.resolve(activeTeam, myTeams, vm.store)?.members?.size ?: 0
         },
         teamLead = remember(activeTeam, myTeams, providers, company) {
@@ -525,6 +532,7 @@ fun ChatHost(vm: MainVM) {
         onDismiss = { picker = false }, onSetup = { picker = false; vm.go(Route.Settings) },
     )
     if (teamSheet) TeamSheet(vm) { teamSheet = false }
+    if (irisSheet) IrisSheet(vm) { irisSheet = false }
 }
 
 // ---------------------------------------------------------------- messages
@@ -1973,6 +1981,7 @@ private fun ModelPicker(
     providers: List<com.aura.agent.data.Provider>, activeProvider: String, activeModel: String, auto: Boolean, onAuto: () -> Unit, priceFilter: String, onPriceFilter: (String) -> Unit,
     mode: com.aura.agent.agent.ThinkMode, onMode: (com.aura.agent.agent.ThinkMode) -> Unit, plan: Boolean, onPlan: (Boolean) -> Unit,
     core: Boolean = false, coreReady: Boolean = false, onCore: (Boolean) -> Unit = {}, game: Boolean = false, onGame: (Boolean) -> Unit = {}, gameChat: Boolean = false, lessons: Int = 0, onLessons: () -> Unit = {},
+    irisOn: Boolean = false, irisStrong: String = "", irisQuick: String = "", onIris: (Boolean) -> Unit = {}, onIrisModels: () -> Unit = {},
     team: String? = null, teamSize: Int = 0, teamLead: String? = null, onTeam: () -> Unit = {},
     onPick: (String, String) -> Unit, onDismiss: () -> Unit, onSetup: () -> Unit,
 ) {
@@ -1985,11 +1994,14 @@ private fun ModelPicker(
                 IconBtn(R.drawable.ic_refresh, { appCtx.refreshModels(true) }, tint = A.dim)
             }
             if (providers.isEmpty()) {
+                Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
                 BuiltInRow("Auto", "Switches to another provider when one is busy or rate limited. Only active while selected.", R.drawable.ic_bolt, auto, "auto-row", onAuto)
                 BuiltInRow(com.aura.agent.net.AuraOne.MODEL, AURA_ONE_SUB, R.drawable.ic_sparkle, !auto, "aura-one") { onPick(com.aura.agent.net.AuraOne.ID, com.aura.agent.net.AuraOne.MODEL) }
+                IrisRow(irisOn, irisStrong, irisQuick, onIris, onIrisModels)
                 EffortSection(mode, onMode, plan, onPlan, core, coreReady, onCore, game, onGame, gameChat, lessons, onLessons)
                 Spacer(Modifier.height(16.dp))
                 PillButton("Use my own API key", onSetup, primary = false)
+                }
                 return@Column
             }
             Row(
@@ -2010,6 +2022,7 @@ private fun ModelPicker(
                 item(key = "aura-one") {
                     BuiltInRow(com.aura.agent.net.AuraOne.MODEL, AURA_ONE_SUB, R.drawable.ic_sparkle, !auto && providers.none { it.id == activeProvider }, "aura-one") { onPick(com.aura.agent.net.AuraOne.ID, com.aura.agent.net.AuraOne.MODEL) }
                 }
+                item(key = "iris") { IrisRow(irisOn, irisStrong, irisQuick, onIris, onIrisModels) }
                 item(key = "effort") { EffortSection(mode, onMode, plan, onPlan, core, coreReady, onCore, game, onGame, gameChat, lessons, onLessons) }
                 item(key = "team") { TeamRow(team, teamSize, teamLead, onTeam) }
                 item(key = "price-filter") { PriceFilterRow(priceFilter, onPriceFilter, Modifier.padding(top = 6.dp)) }

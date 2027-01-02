@@ -223,7 +223,7 @@ private fun ColumnScope.SeatEditor(vm: MainVM, start: CompanySeat, setup: Compan
 
 /** A model for the CEO or a seat: the first option is Auto (or the chat's model), then every usable model, strongest first, with a search. */
 @Composable
-private fun ColumnScope.ModelPicker(vm: MainVM, title: String, note: String, autoLabel: String, autoSub: String, providerId: String, model: String, tagPrefix: String,
+internal fun ColumnScope.ModelPicker(vm: MainVM, title: String, note: String, autoLabel: String, autoSub: String, providerId: String, model: String, tagPrefix: String,
                                     onBack: () -> Unit, onPick: (String, String) -> Unit) {
     val ranked = remember { Teams.ranked(vm.store) }
     var q by remember { mutableStateOf("") }

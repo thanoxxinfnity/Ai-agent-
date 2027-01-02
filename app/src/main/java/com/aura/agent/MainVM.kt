@@ -433,7 +433,7 @@ class MainVM(private val app: Application) : AndroidViewModel(app) {
     fun delete(id: String) = viewModelScope.launch(Dispatchers.IO) {
         runner.stop(id)
         val files = dao.attachmentJsonOf(id)
-        dao.deleteMessages(id); dao.deleteChat(id); a.tasks.forget(id)
+        dao.deleteMessages(id); dao.deleteChat(id); a.tasks.forget(id); com.aura.agent.agent.Iris.forget(a, id)
         a.extras.tandem.value.filter { it.chatId == id }.forEach { a.extras.removeTandem(it.id) }
         a.extras.setDesign(id, null)
         runCatching { com.aura.agent.agent.Tandem.pump(a) }

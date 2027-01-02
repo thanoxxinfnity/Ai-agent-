@@ -146,7 +146,7 @@ object Tools {
 
     /** the tools that only look: they still work while the user has not approved a plan */
     val PLAN_ALLOWED: Set<String> by lazy {
-        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + LocalTools.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "find_skills", "search_memory", "delegate", "delegate_collect", Teams.TOOL, Company.RUN, Company.STATUS, "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list", "list_panels", "read_panel", "suggest_actions", Tools3d.SEARCH, Ask.TOOL)
+        ToolsPro.READ_ONLY + ToolsFolders.READ_ONLY + LocalTools.READ_ONLY + setOf("web_search", "web_fetch", "use_skill", "find_skills", "search_memory", "delegate", "delegate_collect", Teams.TOOL, Company.RUN, Company.STATUS, Iris.RUN, Iris.NOTES, "mcp_list", "mcp_search", "api_list", "github_whoami", "github_list_repos", "github_latest_release", "github_list_runs", "github_run_logs", "folder_list", "list_panels", "read_panel", "suggest_actions", Tools3d.SEARCH, Ask.TOOL)
     }
 
     suspend fun execute(ctx: ToolCtx, name: String, argsJson: String): String {
@@ -187,6 +187,7 @@ object Tools {
         }
         if (name == Teams.TOOL) return if (ctx.readOnly) "ERROR: team members cannot assign work; report back to the lead instead." else Teams.run(ctx, a)
         if (name in Company.RUN_NAMES) return if (ctx.readOnly) "ERROR: only the CEO runs Aurion." else Company.run(ctx, a)
+        if (name == Iris.RUN || name == Iris.NOTES) return Iris.run(ctx, name, a)
         if (name in Tandem.NAMES) return if (ctx.readOnly) "ERROR: only the lead does that." else Tandem.run(ctx.app, ctx.chatId, name, a)
         if (name in Company.STATUS_NAMES) return Company.status(ctx, a)
         if (name in ToolsPro.NAMES) return ToolsPro.run(ctx, name, a)
@@ -544,6 +545,8 @@ object Tools {
         Teams.TOOL -> "Team at work"
         Company.RUN, "company_run" -> "Aurion is at work"
         Company.STATUS, "company_status" -> "Checking the Aurion board"
+        Iris.RUN -> "${Iris.NAME} is at work"
+        Iris.NOTES -> "Reading the shared notes"
         "delegate_collect" -> "Collecting research"
         "use_skill" -> "Loading skill"
         "find_skills" -> "Looking for a skill"

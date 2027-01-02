@@ -43,6 +43,14 @@ object IntentRouter {
         return up * 2 - down
     }
 
+    /** A small, quick and usually cheap model that can still use tools (flash, mini, haiku, lite...), not one of the very small ones. */
+    fun isQuick(model: String): Boolean {
+        val parts = model.lowercase().split(Regex("[^a-z0-9]+")).toSet()
+        return parts.any { it in quickMarks } && parts.none { it in tinyMarks }
+    }
+    private val quickMarks = setOf("nano", "lite", "flash", "haiku", "mini", "small", "instant", "turbo", "fast", "air", "8b", "9b", "14b")
+    private val tinyMarks = setOf("tiny", "1b", "2b", "3b", "4b")
+
     /** How quick a model looks (higher = quicker). */
     fun speed(model: String): Int = -strength(model)
 

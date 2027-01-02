@@ -60,6 +60,8 @@ class AgentRunner(private val app: App) {
         dao.touch(chatId, Ids.now())
         return items.size
     }
+    /** a message the user typed during the run is waiting to be read */
+    fun hasQueued(chatId: String) = queue[chatId].orEmpty().isNotEmpty()
     val status = MutableStateFlow("")
     /** what the current step works on, or how a slow network is being retried: the second line of the working status */
     val statusDetail = MutableStateFlow("")
@@ -480,6 +482,7 @@ class AgentRunner(private val app: App) {
         val toolCtx = mk(emit)
         val result = try {
             if (seen > 3) "ERROR: LOOP_DETECTED: you already made this exact call $seen times. Do something different or ask the user."
+            else if (Iris.on(app) && c.name !in Iris.BOSS_TOOLS && !c.id.startsWith(LinkReader.PREFIX)) Iris.refused(c.name)   // the boss only plans: this is code, not a wish
             else if (c.name !in LOOP_EXEMPT && (mk {}.state.toolFails[c.name] ?: 0) >= TOOL_FAIL_LIMIT) "ERROR: ${Tools.label(c.name)} failed $TOOL_FAIL_LIMIT times in a row, so it is switched off for this answer. Do not call ${c.name} again: use another tool, or tell the user plainly what is blocking you."
             else if (c.name in ToolsPro.READ_ONLY && c.name !in LOOP_EXEMPT) {
                 // the same read-only call a moment ago: reuse its answer instead of asking the network again
@@ -558,7 +561,7 @@ class AgentRunner(private val app: App) {
                     },
                 ),
                 effort = gameMode.effort, think = gameMode,
-                lead = Teams.leadModel(app) ?: Company.ceoModel(app),
+                lead = Teams.leadModel(app) ?: Company.ceoModel(app) ?: Iris.lead(app),
             ) { chunk ->
                 if (tStart > 0L && tEnd == 0L) { tEnd = System.currentTimeMillis(); liveThink.update { it + (id to ThinkLive(tsb.toString(), tStart)) } }
                 sb.append(chunk)
@@ -570,7 +573,7 @@ class AgentRunner(private val app: App) {
             throw e
         }
         // a model without tool support wrote the call as text ({"tool":"read_lines",...}): run it as a real call instead of stopping on the JSON
-        val known = (Tools.defs.map { it.name } + app.mcp.defs().map { it.name } + Teams.defs(app).map { it.name } + Company.defs(app).map { it.name } + app.studio.defs().map { it.name } + CoreCode.defs(app).map { it.name } + Tandem.NAMES).toSet()
+        val known = (Tools.defs.map { it.name } + app.mcp.defs().map { it.name } + Teams.defs(app).map { it.name } + Company.defs(app).map { it.name } + Iris.defs(app).map { it.name } + app.studio.defs().map { it.name } + CoreCode.defs(app).map { it.name } + Tandem.NAMES).toSet()
         val recovered = if (streamed.isEmpty()) Persist.textCalls(sb.toString(), known) else null
         val calls = recovered ?: streamed
         // a closing think tag with no opening one (the reasoning began in an earlier step) moves what came before it into the reasoning
@@ -623,7 +626,7 @@ class AgentRunner(private val app: App) {
         realUsage.update { it + (chatId to used) }
     }
 
-    private suspend fun toolDefs(chatId: String) = Tools.defs + app.mcp.defs() + Teams.defs(app) + Company.defs(app) + app.studio.defs() + Tools3d.defs + CoreCode.defs(app) + Tandem.defs(app, chatId)
+    private suspend fun toolDefs(chatId: String) = if (Iris.on(app)) Iris.defs(app) + Tandem.defs(app, chatId) else Tools.defs + app.mcp.defs() + Teams.defs(app) + Company.defs(app) + app.studio.defs() + Tools3d.defs + CoreCode.defs(app) + Tandem.defs(app, chatId)
 
     /** Measures the instructions and the tools of a chat's next request, for the header meter. */
     suspend fun measure(chatId: String): ContextMeter.Fixed {
@@ -752,10 +755,17 @@ class AgentRunner(private val app: App) {
         ?.let { com.aura.agent.data.SkillLibrary.fitNote(com.aura.agent.data.SkillLibrary.entries(app), it.content) }.orEmpty()
 
     /** Window mode: the same instructions Zauric always has, plus which tools exist when the sandbox itself runs the task. */
-    fun windowPrompt(github: Boolean = false, team: com.aura.agent.data.AiTeam? = null, tasks: String = "", tandem: String = "", game: Boolean = store.gameDev.value): String = systemPrompt(team = team, mode = CoreCode.mode(store, team, game), game = game) + (if (tasks.isNotBlank()) "\n\n" + tasks else "") + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
+    fun windowPrompt(github: Boolean = false, team: com.aura.agent.data.AiTeam? = null, tasks: String = "", tandem: String = "", game: Boolean = store.gameDev.value): String = if (Iris.on(app)) systemPrompt(mode = CoreCode.mode(store, null, game), game = game) + (if (tasks.isNotBlank()) "\n\n" + tasks else "") else systemPrompt(team = team, mode = CoreCode.mode(store, team, game), game = game) + (if (tasks.isNotBlank()) "\n\n" + tasks else "") + "\n\nWINDOW MODE: you are running ON the user's own sandbox machine (Linux), and the user only watches from their phone. " +
         "Your tools here are exactly: bash, read_file, view_image, write_file, edit_file, list_dir, search_files, web_search, research, fetch_url, job_output, job_stop, job_list, schedule_check, watch, watch_stop, send_file, ask_user, use_skill, " + (if (app.extras.skillLibrary.value) "find_skills, " else "") + "task_create, task_update, task_list, browser_open, browser_handoff, ${Tools3d.SEARCH}, ${Tools3d.GET}, ${Tools3d.MAKE}" + (if (tandem.isNotBlank()) ", $tandem" else "") + (if (team != null) ", ${Teams.TOOL}" else "") + (if (Company.on(app)) ", ${Company.RUN}, ${Company.STATUS}" else "") +
         (if (CoreCode.guarded(CoreCode.mode(store, team, game))) ", restore_file, lesson_save" else "") +
         (if (github) ", plus github_list_runs, github_wait_run, github_run_logs, github_latest_release, github_run_workflow and github_api" else "") + ". " +
+        windowGuide(github) +
+        "Any other tool named above (folder_*, android_*, mcp_*, memory, panels, api_request, cloud_exec, agent_browser and so on) is NOT available in this mode: do the same work with bash " +
+        "(git, curl, python, node) and never pretend to have called a tool you do not have. Never write a tool result yourself: results only come from real tool calls. Work in ~/aura-work unless told otherwise. " +
+        "Secrets: never print or save a key; the sandbox has no access to the phone's key vault."
+
+    /** how the machine is used in window mode: the same for the chat's AI and for the agents of Iris */
+    private fun windowGuide(github: Boolean): String =
         "For current facts, news, prices or versions call research (free live search across the web, news, Wikipedia and developer sites that also reads the best pages). " +
         "Anything that keeps running or takes long (a dev server, a watcher, a long build) goes to bash with background true; then job_output reads it and can wait for a line like 'ready', and job_stop ends it. " +
         "To come back later to something slow (a deploy, a site that should come up), call schedule_check and end your turn; you are woken with your note. " +
@@ -763,10 +773,19 @@ class AgentRunner(private val app: App) {
         "For a website that needs a real browser (logging in, clicking through pages, forms, pages built by JavaScript) call browser_open with the address: the browser_* tools appear and the user watches it live on their phone; take a browser_snapshot to read the page. If a site does not work or looks broken, call browser_open again with browser full. When a site needs the user (a login, a one-time code, a captcha, a payment), call browser_handoff and say exactly what they should do, never ask for their password in the chat. " +
         "When the user should get a file itself (an APK you built, a zip, a PDF, a report), call send_file with its path: it appears in their chat as a card they can download and share. After building an APK, always send it this way as well as giving any link. " +
         (if (github) "GitHub is connected: git clone/push and gh work in bash with no setup (never put a token in a URL or a file). To build an Android APK on GitHub Actions call use_skill android-apk-ci and follow it: push, github_wait_run with the commit sha, on failure fix from the logs and push again until the run is green, then give the APK link from github_latest_release. "
-         else "GitHub is not connected in the app, so pushing and Actions are not available here; say so if the user asks for them. ") +
-        "Any other tool named above (folder_*, android_*, mcp_*, memory, panels, api_request, cloud_exec, agent_browser and so on) is NOT available in this mode: do the same work with bash " +
-        "(git, curl, python, node) and never pretend to have called a tool you do not have. Never write a tool result yourself: results only come from real tool calls. Work in ~/aura-work unless told otherwise. " +
-        "Secrets: never print or save a key; the sandbox has no access to the phone's key vault."
+         else "GitHub is not connected in the app, so pushing and Actions are not available here; say so if the user asks for them. ")
+
+    /** Iris: where its agents work. On the sandbox that is the machine itself, on this phone the chat's repository. */
+    internal fun irisPlace(repo: String, window: Boolean = false, github: Boolean = false): String =
+        if (window) "You run ON the user's own sandbox machine (Linux). Work in ~/aura-work unless the task says otherwise. " + windowGuide(github)
+        else "You work from the user's Android phone with the tools you are given." + (if (repo.isNotBlank()) " The chat's repository is $repo." else "")
+
+    /** Iris: what an agent that makes things also gets: the way games are made, and the skills that fit what the user asked */
+    internal suspend fun irisCraft(chatId: String): String {
+        val names = store.enabledSkills().joinToString { it.name }
+        return (if (GameDev.active(app, chatId)) "\n\n" + GameDev.prompt(store) + "\n(You do only your own step of this.)" else "") +
+            (if (names.isNotBlank()) "\n\nSkills (load one with use_skill when it fits your step): $names" else "") + skillHint(chatId)
+    }
 
     private fun systemPrompt(repos: List<String> = emptyList(), mode: ThinkMode = ThinkMode.DEFAULT, memory: String = "", long: Boolean = false, notes: String = "", plan: Boolean = false, team: com.aura.agent.data.AiTeam? = null, game: Boolean = store.gameDev.value): String {
         val skills = store.enabledSkills()
@@ -774,7 +793,7 @@ class AgentRunner(private val app: App) {
         val others = repos.drop(1)
         // the model that answers: the team lead's own model while that team is in use, else the chat's (the router corrects it for Auto mode and backups)
         val company = if (Company.on(app)) app.extras.company.value else null
-        val answering = Teams.leadOf(team, store) ?: company?.let { Company.ceoOf(it, store) } ?: store.current()
+        val answering = Teams.leadOf(team, store) ?: company?.let { Company.ceoOf(it, store) } ?: Iris.lead(app) ?: store.current()
         val base = SYSTEM + identityLine(answering?.second.orEmpty(), answering?.first?.name.orEmpty()) + "\n\nThe user's selected app language is ${com.aura.agent.ui.AppLocale.aiName(app.extras.language.value)}; reply in that language unless the user writes in another one (Hinglish stays Hinglish)." + (if (long) "\n\n" + LONG_ANSWERS else "") + (com.aura.agent.data.ReplyStyles.of(app.extras.replyStyle.value)?.let { "\n\n" + it.prompt } ?: "") + (if (mode.prompt.isNotBlank()) "\n\n" + mode.prompt else "") + (if (memory.isNotBlank()) "\n\n" + memory else "") + (if (notes.isNotBlank()) "\n\n" + notes else "") + (if (plan) "\n\n" + PLAN_MODE else "") + ToolsVault.promptBlock(app.extras.vault.value).let { if (it.isBlank()) "" else "\n\n" + it } + (if (app.extras.hasSandbox()) SandboxKeys.promptNote(SandboxKeys.of(app)).let { if (it.isBlank()) "" else "\n\nOn the sandbox (the cloud_* tools): " + it } else "") + (if (repo.isNotBlank()) "\n\nActive repository for this chat: $repo. Repo tools use it by default and the codespace opens it automatically. Other repositories can be cloned with cloud_clone." + (if (others.isNotEmpty()) "\nAlso attached to this chat: ${others.joinToString(", ")}. The user connected them on purpose: pass repo to a tool to work in one of them (for example repo=\"${others.first()}\"), and use cloud_clone to bring one into the codespace." else "") else "\n\nNo repository is attached to this chat. If the user wants code written, ask in their language where it should go: a GitHub repository (an existing one or a new one with github_create_repo) or their phone (the phone workspace). Do not push anything to GitHub unless they choose it.")
         val studio = if (game) "\n\n" + GameDev.prompt(store) else ""
         val withTeam = when {
@@ -783,6 +802,7 @@ class AgentRunner(private val app: App) {
             else -> base
         }
         val library = if (app.extras.skillLibrary.value) com.aura.agent.data.SkillLibrary.PROMPT else ""
+        if (Iris.on(app)) return base + studio + "\n\n" + Iris.bossPrompt()
         if (skills.isEmpty()) return withTeam + studio + library
         return withTeam + "\n\nAvailable skills (call use_skill with the name to load the full instructions when the task matches):\n" +
             skills.joinToString("\n") { "- ${it.name}: ${it.description}" } + (if (skills.any { it.name == "game-dev" }) com.aura.agent.data.StudioSkills.GAME_RULE else "") + studio + library

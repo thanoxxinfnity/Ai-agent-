@@ -34,6 +34,7 @@ fun teamName(active: String, teams: List<AiTeam>): String? = when (active) {
     "" -> null
     Teams.AUTO -> "Auto team"
     com.aura.agent.agent.Company.ID -> com.aura.agent.agent.Company.NAME
+    com.aura.agent.agent.Iris.ID -> com.aura.agent.agent.Iris.NAME
     else -> teams.firstOrNull { it.id == active }?.name
 }
 

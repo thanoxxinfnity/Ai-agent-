@@ -96,6 +96,10 @@ data class AiTeam(
     val leadProviderId: String = "", val leadModel: String = "", val leadNote: String = "", val leadAssigns: Boolean = false,
 )
 
+/** The two models of Iris: the strong one plans and does the hard steps, the quick one the simple steps. Empty = the app picks. */
+@Serializable
+data class IrisSetup(val strongProviderId: String = "", val strongModel: String = "", val quickProviderId: String = "", val quickModel: String = "")
+
 /**
  * One seat of the Company: the head of a department ([dept] app, game, ai or qa) or one of its workers, on the model the user gave it
  * ([providerId]/[model]; empty = Auto: the AI picks one). The AI may move an unlocked seat to another model for a ticket; a [locked]
@@ -237,6 +241,11 @@ class Extras(ctx: Context) {
         _company.value = com.aura.agent.agent.Company.tidy(c)
         prefs.edit().putString("company", AppJson.encodeToString(_company.value)).apply()
     }
+
+    // ---- Iris: its strong and its quick model (used while activeTeam is "iris") ----
+    private val _iris = MutableStateFlow(runCatching { AppJson.decodeFromString<IrisSetup>(prefs.getString("iris", "") ?: "") }.getOrNull() ?: IrisSetup())
+    val iris: StateFlow<IrisSetup> = _iris.asStateFlow()
+    @Synchronized fun setIris(s: IrisSetup) { _iris.value = s; prefs.edit().putString("iris", AppJson.encodeToString(s)).apply() }
 
     // ---- chats pinned to the top of the list ----
     private val _pinned = MutableStateFlow(prefs.getStringSet("pinnedChats", emptySet())?.toSet() ?: emptySet())
