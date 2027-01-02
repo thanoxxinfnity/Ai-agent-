@@ -96,6 +96,8 @@ class ChatToolsUiTest : UiBase() {
         // the parts are counted off the main thread: under a busy full test run this can take a while
         val end = System.currentTimeMillis() + 25000
         while (System.currentTimeMillis() < end && (rule.onAllNodesWithTag("context-part").fetchSemanticsNodes().isEmpty() || !text("tokens used by the next request") || !text("AI replies"))) { step(); Thread.sleep(50) }
+        // it once stayed at "Counting..." on a loaded machine: write down what everything was doing
+        if (!text("AI replies")) { val b = StringBuilder(); val r = runBlocking { kotlinx.coroutines.withTimeoutOrNull(8000) { kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { vm().runner.inspectContext("cx1") } } }; b.append("direct: $r msgs=${vm().messages.value.size} cur=${vm().currentId.value}\n"); Thread.getAllStackTraces().forEach { (k, t) -> b.append(k.name + " " + k.state + "\n" + t.take(18).joinToString("\n") { "   $it" } + "\n") }; java.io.File("build/context-dump.txt").writeText(b.toString()) }
         assertTrue(text("Instructions (system prompt)")); assertTrue(text("Your messages")); assertTrue(text("AI replies")); assertTrue(text("tokens used by the next request"))
         // the header behind it and the page say the same number
         fun words(tag: String) = rule.onAllNodesWithTag(tag, true).fetchSemanticsNodes().flatMap { n -> (listOf(n) + n.children).flatMap { it.config.getOrNull(androidx.compose.ui.semantics.SemanticsProperties.Text).orEmpty() } }.joinToString(" ") { it.text }

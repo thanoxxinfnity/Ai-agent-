@@ -1975,7 +1975,7 @@ internal fun SlimRow(
 @Composable
 internal fun SheetLabel(text: String, note: String = "", noteTag: String = "", lines: Int = 1) = Row(Modifier.padding(start = 2.dp, end = 2.dp, top = 12.dp, bottom = 6.dp)) {
     Text(text, color = A.dim, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
-    if (note.isNotEmpty()) Text(" • $note", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp, maxLines = lines, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).then(if (noteTag.isEmpty()) Modifier else Modifier.testTag(noteTag)))
+    if (note.isNotEmpty()) Text(" • $note", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp, maxLines = lines, textAlign = androidx.compose.ui.text.style.TextAlign.Start, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).then(if (noteTag.isEmpty()) Modifier else Modifier.testTag(noteTag)))
 }
 
 /** one of the four abilities, half the sheet wide: icon, name and switch in one line, what it does below */
@@ -1989,7 +1989,7 @@ private fun CapCard(
     Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
         AIcon(icon, tint = A.accent, size = 17.dp)
         Spacer(Modifier.width(7.dp))
-        Text(name, color = A.text, fontSize = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 390) 12.5.sp else 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(name, color = A.text, fontSize = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 390) 12.5.sp else 13.5.sp, lineHeight = 15.5.sp, fontWeight = FontWeight.Medium, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
         end()
     }
     Text(sub, color = A.dim, fontSize = 12.sp, lineHeight = 15.5.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp, end = 4.dp).then(if (subTag.isEmpty()) Modifier else Modifier.testTag(subTag)))
@@ -2145,7 +2145,7 @@ private fun EffortSection(
     Column(Modifier.fillMaxWidth().testTag("effort")) {
         SheetLabel(if (gameChat) "EFFORT FOR GAMES" else "EFFORT", when {
             need && !coreReady -> "CoreCode needs one of the strongest models: pick one first"
-            killer -> "Core Killer is on and decides. Pick a level to switch it off"
+            killer -> "Core Killer is on"
             live -> "Most precise way to write code"
             else -> mode.blurb
         }, "effort-blurb", 2)

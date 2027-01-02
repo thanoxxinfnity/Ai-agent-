@@ -558,7 +558,7 @@ class CoreCodeUiTest : UiBase() {
         rule.runOnUiThread { st.select("pt", "claude-fable-5-2") }; rule.waitForIdle()
         // Core Killer is an ability now: on it decides, CoreCode takes its place, a level switches CoreCode off
         rule.onNodeWithTag("killer-toggle").assertIsOff(); rule.onNodeWithTag("killer-toggle").performClick(); rule.waitForIdle()
-        assertEquals(ThinkMode.KILLER, st.thinkMode.value); assertTrue(text("Core Killer is on and decides"))
+        assertEquals(ThinkMode.KILLER, st.thinkMode.value); assertTrue(text("Core Killer is on"))
         rule.onNodeWithTag("effort-corecode").performClick(); rule.waitForIdle()
         assertTrue(st.coreCode.value); assertEquals(ThinkMode.HIGH, st.thinkMode.value); rule.onNodeWithTag("killer-toggle").assertIsOff()
         rule.onNodeWithTag("effort-ultra").performClick(); rule.waitForIdle(); assertTrue(!st.coreCode.value && st.thinkMode.value == ThinkMode.ULTRA)

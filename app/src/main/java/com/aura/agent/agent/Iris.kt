@@ -39,7 +39,7 @@ import java.io.File
 object Iris {
     const val ID = "iris"
     const val NAME = "Iris"
-    const val BLURB = "A boss plans, a fresh AI does each step"
+    const val BLURB = "A boss plans, fresh AI per step"
     const val RUN = "iris_run"
     const val NOTES = "iris_notes"
     /** all the boss can call; with a shared chat also the tool that hands over to the other AI */
