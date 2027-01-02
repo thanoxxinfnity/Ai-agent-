@@ -65,6 +65,7 @@ car.material_override = RealLook.rim(RealLook.surface(Color(0.1, 0.3, 0.5), Colo
 fire.material_override = RealLook.glowing(Color(1, 0.4, 0.1))   # 11
 ```
 - Phone games use the Mobile renderer (`renderer/rendering_method="mobile"`). Screen-space occlusion and true volumetric fog exist only in Forward+; the kit then uses height fog and the occlusion texture instead. Set nothing that the renderer does not have.
+- A colour written in a shader (`ALBEDO = vec3(0.2)`) is nearly black in the Compatibility renderer, which also draws the test pictures: `shader.code = RealAir.even(code)` makes both alike.
 - Noise textures are computed in the background: they can be missing in the first frames. Show the loading screen a moment longer.
 
 ### Other engines
@@ -109,9 +110,63 @@ Free .hdr skies under CC0 exist on Poly Haven: take the 1K size and note the sou
 
 three.js has most of it built in (names only, look up how to use them): `displacementMap`, `MeshPhysicalMaterial.clearcoat`, an HDR loader with `scene.environment`, `Points` for spray, `BokehPass`, `LUTPass`; for puddles use `K.water` in shapes cut to the puddles.
 
-## 2c. A city, a camera and a rope (Godot 4)
-For every game in a town, and for every hero seen from behind. `real_city.gd` was played by a test hero for minutes in 4.4.1 and 4.8: the camera was never inside a wall, and the rope never held on air. It is a part, not a game: the hero, the moves, the goal and the enemies are yours.
+## 2c. A whole realistic world: a town or a dinosaur island (Godot 4)
+For every game with people in a town (walk, run, drive, swing, shoot, deliver, chase) and for every island, jungle or dinosaur game: **do not build the world from boxes or rows.** One command brings it into the project, with real people, animals, light, sounds and the things on the screen:
 
+```
+aura-game new <project> "Title"
+aura-game world <project> town                 # or: park.  Add names to take only those: ranger_man velociraptor triceratops
+```
+It prints every part with its calls: read that, it is the manual. What you get:
+| | |
+|---|---|
+| `RealTown` | a town that grew: streets at every angle, dense old middle, towers, market square, parks, traffic that gives way, people on the pavements, woods and hills around it. `town_seed` makes another town |
+| `RealPark` | a wild island: hills, lake, jungle, winding trails between far places (`places`), a fenced camp, dinosaurs that graze, flee, hear, hunt and bite (`park.dino(kind, at, herd)`). `park_seed` makes another island |
+| `RealHero` | a real person with the right clip at every speed, a camera that never enters a wall, jump, sneak, a rope, aim and shoot |
+| `RealHud` | health, the mark with metres, a round map, cross and hit mark, text |
+| `RealAir` | light and sky of a mood, rain, sounds and music |
+
+More models, in real metres and light enough for a phone: `aura-game free find <word>`, then `aura-game free get <project> <name> height=1.8` (or `long=4.5`). Only people: `aura-game world` with their names.
+
+**It is the stage. The game is still yours**: own title, idea, goals, enemies, levels, colours, seed. Write that into `game/rules.gd`. This one was played by the test player through three levels; take the way it is put together, not its story:
+```gdscript
+extends Node3D
+const ABOUT := "Bring every parcel before its time runs out"
+const PAD := {stick = ["left", "right", "up", "down"], buttons = [["Jump", "jump"], ["Run", "sprint"]], look = true}
+const LOOK := {ink = Color("10151c"), tint = Color("f2b233"), round = 14}
+var player: RealHero; var town: RealTown; var hud := RealHud.new(); var rng := RandomNumberGenerator.new()
+var full := false; var done := 0; var left := 60.0
+
+func _ready() -> void:
+	rng.seed = Shell.level * 31
+	RealAir.light(self, ["day", "overcast", "dusk"][(Shell.level - 1) % 3]); RealAir.air(self, "air_town", -14)      # every level another light and another town
+	town = RealTown.new(); town.town_seed = 40 + Shell.level; add_child(town)
+	player = RealHero.make(self, "hoodie_man", town.start()); player.add_to_group("player"); town.follow = player
+	hud.hero = player; hud.map = town; hud.tint = LOOK.tint; add_child(hud)
+	player.died.connect(func() -> void: Shell.lose("Robbed", done))
+	_next(25)                                                         # the first thing to do is near, the next ones further
+func begin() -> void: hud.say("Fetch the parcel. Follow the mark.")
+func look(v: Vector2) -> void: player.cam.turn(v)
+func _next(far: float) -> void: hud.target = town.pavement(rng, player.global_position, far)
+func _physics_process(dt: float) -> void:
+	player.move = Input.get_vector("left", "right", "up", "down"); player.sprint = Input.is_action_pressed("sprint")
+	if Input.is_action_just_pressed("jump"): player.jump()
+	left -= dt; hud.note = "%d s" % maxi(0, ceili(left)); Shell.goal("Bring it to the mark" if full else "Fetch the parcel"); Shell.score("%d / %d" % [done, 2 + Shell.level])
+	if left <= 0: Shell.lose("Too late", done)
+	if player.global_position.distance_to(hud.target) < 2.5: _arrive()
+func _arrive() -> void:
+	full = not full; Shell.sound("coin"); left += 25
+	if full: _next(90)
+	else: done += 1; _next(40); if done >= 2 + Shell.level: Shell.win("All parcels delivered", done * 100 + int(left))
+```
+On the island the same way: `park = RealPark.new(); park.park_seed = 3; add_child(park); player = RealHero.make(self, "ranger_man", park.camp + Vector3.UP); player.cam.yaw = park.gate; player.arm(); park.follow = player; hud.map = park`, goals at `park.places`, and `var d := park.dino("velociraptor", park.near(place, 32), 0)`, `d.died.connect(...)`. Shooting with rounds: `if Input.is_action_pressed("fire") and rounds > 0 and player.loaded(): rounds -= 1; player.fire()`. A person who hunts the player is another `RealHero`: set its `cam.yaw` towards the next point of `town.way(from, to)` and its `move` to `Vector2(0, -1)`, then call `player.cam.make_current()` again.
+
+**What makes it a good game and not a walk:** a reason in one sentence; something to do within ten seconds; every goal a small story of its own (start the generator and the noise calls a hunter); quiet and danger take turns, and the music with them (`music_calm`, `music_danger`); a last stand at the end; every level another light, another place, one new danger; winning and losing both possible. Dinosaurs: herds to see first, one hunter at a time, later two from the sides. A hunter close to the start of a new player is no fun.
+
+Ugly signs, all seen in real tries: streets like a ruler, houses as plain boxes, one street only, a hero made of a pill, enemies that are red boxes, an empty plain behind the last house. `aura-game test` looks for the first ones.
+
+## 2d. The parts alone: an endless city, a camera and a rope
+For a town without end, or a game that only needs the camera: `real_city.gd`, already in the project after `aura-game world`, or alone:
 ```
 curl -fsSL https://raw.githubusercontent.com/thanoxxinfnity/Ai-agent-/74b4d9a871c40bf0aa20f0d561ae7b088de4b6bc/kits/real_city.gd -o real_city.gd
 echo "737bab5073c48fb57a3ef54363dd4a26f18384e9f0bebbe4b37d0f361d7f4f57  real_city.gd" | sha256sum -c
@@ -132,7 +187,7 @@ rope.step(way, delta); hero.move_and_slide()
 ```
 **At night** the haze must be dark too, or white towers stand before a black sky: `city.haze(env, Color(0.07, 0.09, 0.16)); city.night = 0.6; env.background_energy_multiplier = 1.0; env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR; env.ambient_light_color = Color(0.45, 0.55, 0.85); env.ambient_light_energy = 0.55`, a cool DirectionalLight3D as the moon (energy 0.5, shadows), glow on, and warm OmniLight3D only near the hero (at most six). The player must still see the ground, the next house and the hero clearly.
 
-Houses are in the group `building`, so walls to climb or break can ask for it. `RealCity.crossing(p)` gives a free place to start. The hero needs a model with animations for running, jumping, hanging and landing. Never a bare pill or box: `aura-game add <project> heroes Rogue_Hooded` gives one in a moment. Those heroes look along +Z, so turn them with `model.look_at(model.global_position + way, Vector3.UP, true)` and the camera sees their back; hide the weapons the game does not need, and switch idle, run, jump and land with what happens.
+Houses are in the group `building`, so walls to climb or break can ask for it. `RealCity.crossing(p)` gives a free place to start. The hero needs a model with animations for running, jumping, hanging and landing. Never a bare pill or box: `RealHero` above is a real person; for a cartoon look `aura-game add <project> heroes Rogue_Hooded` (those look along +Z: `model.look_at(model.global_position + way, Vector3.UP, true)`).
 
 What players called bad in a city game, and what to do instead:
 | They saw | Do |
@@ -149,6 +204,6 @@ What players called bad in a city game, and what to do instead:
 - Too slow? Take away in this order: glow, mirror size, pixel ratio, shadow map size. Colours, normal maps, roughness and tone mapping stay: they cost almost nothing.
 
 ## 4. Check with your eyes
-In Godot `aura-game look <project> 20` plays the game and puts six pictures on one sheet: open it, name the worst thing in it, repair that, and look again, at least three rounds. For a browser game take six pictures the same way while it is played. A game nobody has looked at is not finished.
+In Godot `aura-game look <project> 20 hold=up` plays the game and puts six pictures on one sheet: open it, name the worst thing in it, repair that, and look again, at least three rounds. For a browser game take six pictures the same way while it is played. A game nobody has looked at is not finished.
 
 Take a picture from the player's camera and look at it: ground (grain, no tiles), an edge in the light, a corner, the shadow under the car or person, chrome beside rubber, the flag with the sun behind it, the lake from flat above and along the surface, far rocks in the fog, fire, bright areas that are not burnt out. Repair what looks flat, grey or burnt and look again. Then measure the time per frame. A test in a browser without a graphics card says nothing about a phone's speed: tell the user that.

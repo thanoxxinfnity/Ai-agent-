@@ -4,6 +4,10 @@
 #   aura-game new <project> ["Title"]            an empty frame (menu, touch buttons, end screen, sounds, test); the game itself you write
 #   aura-game real find <word> [models|textures|hdris]     scanned, realistic models, surfaces and skies (Poly Haven, CC0)
 #   aura-game real add <project> <name>... [tris=8000]     puts them into the project (res://real/<name>/), made light enough for a phone
+#   aura-game world <project> town|park [person or dinosaur]...     a whole realistic world: a town with streets at every angle, or a wild
+#                                                island with dinosaurs; real people, light, sounds and the screen around it. You write the game
+#   aura-game free find <word>                   thousands of free realistic models: cars, houses, trees, animals, machines, props (CC0)
+#   aura-game free get <project> <name> height=1.8|long=4.5 [tris=5000] [turn=90]     one of them in real metres, light enough for a phone
 #   aura-game packs                              cartoon model packs (only for a cartoon look)
 #   aura-game models <pack> [word]               the models in a pack
 #   aura-game add <project> <pack> <model>...    copies models into the project (res://models/<pack>/) and prints their sizes and animations
@@ -14,13 +18,13 @@
 #
 # No finished game is handed out here: a game whose code comes from an example or from an older project is refused, also by aura-apk.
 # Model packs come from public repositories, each tied to one commit: Kenney's starter kits (code MIT, models and sounds CC0) and the
-# KayKit packs by Kay Lousberg (CC0). They are kept in ~/aura-studio/kits. The last line is AURA_GAME_OK or AURA_GAME_FAILED.
-AURA_GAME_VERSION=6
+# KayKit packs by Kay Lousberg (CC0). The worlds come from kits/ of the app's own repository. They are kept in ~/aura-studio/kits. The last line is AURA_GAME_OK or AURA_GAME_FAILED.
+AURA_GAME_VERSION=7
 set -u
 S="$HOME/aura-studio"; KITS="$S/kits"; export PATH="$S/bin:$PATH"
 say() { echo "[game] $*"; }
 fail() { echo "AURA_GAME_FAILED $*"; exit 1; }
-usage() { sed -n '4,13p' "$0" | sed 's/^#  *//'; }
+usage() { sed -n '4,17p' "$0" | sed 's/^#  *//'; }
 
 PACKS="racing-kit|KenneyNL/Starter-Kit-Racing|2f2e5f2646dda89cb21d4e8539bab60c6e955dc8|models|trucks, a motorcycle, race track pieces, tents, forest
 platformer-kit|KenneyNL/Starter-Kit-3D-Platformer|3fa8a04b1c01ab23db43123d4ce814a34c3fc7f0|models|a little robot hero, platforms, coin, flag, bricks, clouds
@@ -90,8 +94,24 @@ look() {
   command -v xvfb-run >/dev/null 2>&1 || { say "no picture: xvfb-run is not installed on the studio"; return 1; }
   mkdir -p "$d"; rm -f "$d"/f*.png "$d"/f*.wav
   timeout 900 godot --headless --path "$p" --import >/dev/null 2>&1
-  timeout 280 xvfb-run -a -s "-screen 0 2400x2400x24" godot --path "$p" --rendering-driver opengl3 --rendering-method gl_compatibility --audio-driver Dummy \
-    --write-movie "$d/f.png" --fixed-fps 15 --quit-after $((secs * 15)) -- play "$@" >"$S/work/look-$(basename "$p").log" 2>&1
+  cat >"$d/eye.gd" <<'GD'
+extends SceneTree
+# plays the project's own first scene; of all pictures only six are drawn (each after one to warm up), the rest of the time the game just runs
+var dir := ""; var all := 90; var n := 0; var due := 1
+func _initialize():
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("eye="): dir = a.substr(4)
+		if a.begins_with("frames="): all = int(a.substr(7))
+	change_scene_to_file(ProjectSettings.get_setting("application/run/main_scene"))
+func _process(_d) -> bool:
+	n += 1; var at := maxi(12 + 3 * due, all * due / 6)
+	if n == at + 1: root.get_texture().get_image().save_png("%s/f%d.png" % [dir, due]); due += 1
+	root.scaling_3d_scale = 1.0 if n == at else 0.25
+	RenderingServer.render_loop_enabled = n < 12 or n >= at - 1 and n <= at     # the sky needs a few pictures before its light is there
+	return due > 6
+GD
+  timeout 420 xvfb-run -a -s "-screen 0 2400x2400x24" godot --path "$p" --rendering-driver opengl3 --rendering-method gl_compatibility --resolution 960x540 --audio-driver Dummy \
+    --fixed-fps 15 -s "$d/eye.gd" -- play "$@" "eye=$d" "frames=$((secs * 15))" >"$S/work/look-$(basename "$p").log" 2>&1
   grep -E 'SCRIPT ERROR|Parse Error|Compile Error|Failed to load' -A2 "$S/work/look-$(basename "$p").log" | head -20
   local last n all pick=() i; all="$(ls "$d"/f*.png 2>/dev/null)"; last="$(echo "$all" | tail -1)"; [ -n "$last" ] || { say "no picture could be taken"; return 1; }
   n="$(echo "$all" | wc -l)"; for i in 1 2 3 4 5 6; do pick+=("$(echo "$all" | sed -n "$((n * i / 6 > 0 ? n * i / 6 : 1))p")"); done
@@ -921,7 +941,7 @@ func _hero():
 	if h == null: return
 	var all := h.find_children("*", "MeshInstance3D", true, false).filter(func(m): return m.mesh and m.is_visible_in_tree()); var bare := all.filter(func(m): return m.mesh is PrimitiveMesh and not m.mesh is SphereMesh)
 	var pill := all.any(func(m): return m.mesh is CapsuleMesh)
-	if all.size() == bare.size() and bare and (pill or bare.size() < 6): check(false, "the hero is only a plain %s, a stand-in. Put in a real figure or vehicle with its own animations (aura-game models heroes, then aura-game add <project> heroes <name>; or make one in Blender), and play run, jump and idle" % ("pill" if pill else "block"))
+	if all.size() == bare.size() and bare and (pill or bare.size() < 6): check(false, "the hero is only a plain %s, a stand-in. Put in a real figure or vehicle with its own animations (aura-game world <project> town hoodie_man with RealHero; for a cartoon look aura-game add <project> heroes <name>), and play run, jump and idle" % ("pill" if pill else "block"))
 
 func tap(p: Vector2, down: bool, i := 0):
 	var e := InputEventScreenTouch.new(); e.index = i; e.pressed = down; e.position = get_viewport().get_screen_transform() * p; Input.parse_input_event(e)
@@ -929,7 +949,7 @@ func tap(p: Vector2, down: bool, i := 0):
 func _process(_d):
 	f += 1
 	if not is_instance_valid(Shell.rules) or not Shell.rules.is_inside_tree(): return
-	if screen: _fingers()
+	if screen: RenderingServer.render_loop_enabled = f < 3; _fingers()      # fingers need a window, not pictures: a rich world would take minutes
 	else: _levels()
 
 func _fingers():
@@ -1042,7 +1062,7 @@ fresh() {
   python3 -I - "$0" "$S" "$name" "$p" <<'PY' || fail "this is not a new game. Design and write the one the user asked for: its own world, movement, camera, goal and levels. Example games that lie in the project unused are taken out. A newer version of an old game is made in that game's own project, not in a copy."
 import glob, os, re, sys
 me, S, name, p = sys.argv[1:]
-SKIP = {"shell.gd", "test.gd", "real.gd", "real_look.gd", "real_road.gd", "real_city.gd", "terrain.gd", "sfx.gd", "skins.gd"}
+SKIP = {"shell.gd", "test.gd", "real.gd", "real_look.gd", "real_road.gd", "real_city.gd", "real_air.gd", "real_hero.gd", "real_hud.gd", "real_town.gd", "real_park.gd", "terrain.gd", "sfx.gd", "skins.gd"}
 def lines(t):      # what a line does: without notes, names of things in quotes, numbers and spaces
     out = []
     for l in t.splitlines():
@@ -1179,6 +1199,124 @@ PY
   echo "AURA_GAME_OK"
 }
 
+# a whole realistic world. The parts lie in the app's own repository, tied to one commit, each file with its checksum
+WORLDS="${AURA_WORLDS:-https://raw.githubusercontent.com/thanoxxinfnity/Ai-agent-/d1f017494b94bf8bfd91864be0a0b1f139ccdce9/kits}"; WORLDS_ID="d1f017494b94bf8bfd91864be0a0b1f139ccdce9"
+world() {
+  [ $# -ge 2 ] || fail "usage: aura-game world <project> town|park [person or dinosaur]..."
+  project "$1"; local name="$1" kind="$2" d="$KITS/worlds-${WORLDS_ID:0:8}" who=() want=() f x gd; shift 2
+  [ -f "$P/project.godot" ] || fail "there is no project $name: aura-game new $name \"Title\" comes first"
+  case "$kind" in town) gd="city air hero hud town";; park) gd="city air hero hud park";; *) fail "the world is town or park";; esac
+  mkdir -p "$d/packs"
+  for x in packs/SUMS $(for f in $gd; do echo "real_$f.gd"; done); do
+    [ -s "$d/$x" ] || { curl -fsSL --retry 3 --connect-timeout 20 --max-time 120 "$WORLDS/$x" -o "$d/$x.new" && mv "$d/$x.new" "$d/$x"; } || fail "$x could not be fetched from github.com"
+  done
+  local sums="$d/packs/SUMS" people dinos; people="$(sed -n 's/.* people\/\(.*\)\.glb$/\1/p' "$sums")"; dinos="$(sed -n 's/.* dinos\/\(.*\)\.glb$/\1/p' "$sums")"
+  for x in "$@"; do
+    if echo "$people" | grep -qx -- "$x"; then who+=("people/$x.glb"); elif echo "$dinos" | grep -qx -- "$x"; then want+=("dinos/$x.glb")
+    else fail "there is no '$x'. People: $(echo $people). Dinosaurs: $(echo $dinos)"; fi
+  done
+  if [ "$kind" = town ]; then [ ${#who[@]} -gt 0 ] || who=(people/hoodie_man.glb people/city_man.glb people/city_woman.glb people/office_man.glb people/office_woman.glb people/older_man.glb people/street_woman.glb people/police_man.glb)
+  else [ ${#who[@]} -gt 0 ] || who=(people/ranger_man.glb people/soldier_woman.glb); [ ${#want[@]} -gt 0 ] || want=($(grep -o 'dinos/.*' "$sums")); fi
+  local all=("${who[@]}" "${want[@]+"${want[@]}"}" $(grep -o 'sounds/.*' "$sums") $(if [ "$kind" = town ]; then grep -o ' town/.*' "$sums"; else grep -o ' jungle/.*' "$sums"; fi)) need=()
+  for x in "${all[@]}"; do [ -s "$d/packs/$x" ] || { need+=(--create-dirs -o "$d/packs/$x" "$WORLDS/packs/$x"); }; done
+  if [ ${#need[@]} -gt 0 ]; then say "fetching $((${#need[@]} / 4)) models and sounds (once)..."; curl -fsSL --retry 3 --connect-timeout 20 --max-time 900 -Z --parallel-max 8 "${need[@]}" || say "some files did not arrive, trying them again"; fi
+  for x in "${all[@]}"; do
+    f="$(grep -F " $x" "$sums" | cut -d' ' -f1)"
+    [ "$(sha256sum "$d/packs/$x" 2>/dev/null | cut -d' ' -f1)" = "$f" ] && continue
+    curl -fsSL --retry 3 --max-time 300 --create-dirs -o "$d/packs/$x" "$WORLDS/packs/$x"; [ "$(sha256sum "$d/packs/$x" 2>/dev/null | cut -d' ' -f1)" = "$f" ] || fail "$x arrived damaged: run it again"
+  done
+  mkdir -p "$P/sounds" "$P/game"; for x in "${all[@]}"; do case "$x" in sounds/*) cp -f "$d/packs/$x" "$P/sounds/";; *) mkdir -p "$P/models/${x%/*}"; cp -f "$d/packs/$x" "$P/models/$x";; esac; done
+  for x in $gd; do cp -f "$d/real_$x.gd" "$P/game/"; done
+  local c="$P/CREDITS.md"; [ -f "$c" ] || printf '# Credits\n\n' >"$c"
+  grep -q 'Rocketbox' "$c" || echo "- People: Microsoft Rocketbox Avatar Library, MIT licence, Copyright (c) Microsoft Corporation" >>"$c"
+  grep -q 'mint.gg' "$c" || echo "- Houses, vehicles, props and animals: Mint free 3D library (mint.gg), CC0" >>"$c"
+  timeout 900 godot --headless --path "$P" --import >"$S/work/world-$name.log" 2>&1; ! grep -E 'Parse Error:|Compile Error:' -A2 "$S/work/world-$name.log" | head -12 | grep . || fail "the world does not run with this Godot (errors above)"
+  say "the parts of the world are in res://game; how they are used, and what each one can do:"
+  for x in $gd; do echo; echo "== real_$x.gd"; sed -n '/^##/p' "$P/game/real_$x.gd" | sed 's/^##* //'; grep -E '^(static func|func [a-z]|signal|var [a-z]|@export|class )' "$P/game/real_$x.gd" | sed -E 's/^(static func|func)([^:]*\)( -> [A-Za-z0-9_.\[\]]+)?):.*/\1\2/' | cut -c1-170; done
+  echo; say "people here: $(ls "$P/models/people" | sed -n 's/\.glb$//p' | paste -sd' ' -). In all: $(echo $people)"
+  [ "$kind" = town ] || say "dinosaurs here: $(ls "$P/models/dinos" | sed -n 's/\.glb$//p' | paste -sd' ' -)"
+  say "sounds (RealAir.play, RealAir.air): $(ls "$P/sounds" | sed -n 's/\.ogg$//p' | paste -sd' ' -)"
+  say "this is the stage, not the game: take a seed of your own, and write the idea, the goals, the enemies and the levels in game/rules.gd."
+  echo "AURA_GAME_OK $P"
+}
+
+# realistic models that anyone may use (CC0), one by one: found by word, then made the right size and light enough for a phone
+free() {
+  local what="${1:-}"; [ $# -eq 0 ] || shift
+  case "$what" in
+    find) [ -n "${1:-}" ] || fail "usage: aura-game free find <word> [word]";;
+    get) project "${1:-}"; [ -f "$P/project.godot" ] || fail "there is no project ${1:-}"; [ $# -ge 3 ] || fail "usage: aura-game free get <project> <name> height=<metres> or long=<metres> [tris=5000] [turn=degrees]"
+      case " $* " in *" height="*|*" long="*) ;; *) fail "say how big it is in real life: height=<metres> or long=<metres>";; esac
+      command -v blender >/dev/null 2>&1 || fail "Blender is not installed on the studio: run the setup in Zauric (Settings > Headless Blender & Godot Studio)."; shift;;
+    *) fail "usage: aura-game free find <word>, or: aura-game free get <project> <name> height=<metres>";;
+  esac
+  mkdir -p "$S/work/free"
+  python3 -I - "$S/work/free" "$what" "$@" <<'PY' || fail "nothing was found (see above)"
+import os, re, sys, time, urllib.request
+work, what, *a = sys.argv[1:]; SITE = os.environ.get("AURA_FREE_SITE") or "https://mint.gg"
+def get(u):
+    for i in range(3):
+        try: return urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "AuraStudio/1.0 (game assets)"}), timeout=120).read()
+        except Exception as e:
+            if getattr(e, "code", 0) == 404 or i == 2: raise SystemExit("[game] %s: %s" % (u, e))
+            time.sleep(2)
+f = work + "/names.txt"
+if not os.path.isfile(f) or time.time() - os.path.getmtime(f) > 7 * 86400:
+    names = sorted(set(re.findall(r"<loc>[^<]*/free-3d-models/([a-z0-9-]+)</loc>", get(SITE + "/sitemap/sitemap/free-3d-models.xml").decode("utf-8", "replace"))))
+    if len(names) < 1: raise SystemExit("[game] the list of free models could not be read")
+    open(f, "w").write("\n".join(names))
+names = open(f).read().split()
+if what == "find":
+    words = [w.lower().rstrip("s") for w in " ".join(a).split()]
+    hits = [n for n in names if all(any(p.startswith(w) for p in n.split("-")) for w in words)]
+    if not hits: hits = [n for n in names if any(p.startswith(w) for w in words for p in n.split("-"))]
+    if not hits: raise SystemExit("[game] nothing for '%s'. Try one plain English word: truck, wolf, temple, palm, robot, boat" % " ".join(a))
+    hits.sort(key=lambda n: (-("realistic" in n), "low-poly" in n or "cartoon" in n, len(n))); print("\n".join(hits[:40])); print("[game] %d found. Nothing that copies a known film, game or brand." % len(hits)); sys.exit(0)
+n = a[0]
+if n not in names: raise SystemExit("[game] there is no '%s' (see: aura-game free find <word>)" % n)
+if b"CC0" not in get(SITE + "/free-3d-models/" + n): raise SystemExit("[game] the page of %s does not say that it is free (CC0)" % n)
+b = get(SITE + "/free-3d-models/download/" + n)
+if b[:4] != b"glTF": raise SystemExit("[game] %s is no GLB file" % n)
+open("%s/%s.glb" % (work, n), "wb").write(b)
+PY
+  if [ "$what" = get ]; then
+    local n="$1" out="$P/models/free"; shift; mkdir -p "$out"
+    cat >"$S/work/size.py" <<'PY'
+import bpy, math, os, sys
+from mathutils import Matrix as M, Vector as V
+a = sys.argv[sys.argv.index("--") + 1:]; src, out = a[:2]; o = dict(x.split("=", 1) for x in a[2:] if "=" in x)
+bpy.ops.wm.read_factory_settings(use_empty=True); bpy.ops.import_scene.gltf(filepath=src); bpy.context.view_layer.update()
+ms = [x for x in bpy.data.objects if x.type == "MESH"]
+for x in ms: w = x.matrix_world.copy(); x.parent = None; x.matrix_world = w
+for x in list(bpy.data.objects):
+    if x not in ms: bpy.data.objects.remove(x)
+for x in ms: x.select_set(True)
+bpy.context.view_layer.objects.active = ms[0]
+if len(ms) > 1: bpy.ops.object.join()
+b = bpy.context.view_layer.objects.active; bpy.ops.object.transform_apply(location=True, rotation=True, scale=True)
+b.data.transform(M.Rotation(math.radians(float(o.get("turn", 0))), 4, "Z"))
+c = [v.co for v in b.data.vertices]; lo = V([min(v[i] for v in c) for i in range(3)]); hi = V([max(v[i] for v in c) for i in range(3)]); d = hi - lo
+k = float(o["height"]) / d.z if "height" in o else float(o["long"]) / max(d.x, d.y)
+b.data.transform(M.Scale(k, 4) @ M.Translation(-V(((lo.x + hi.x) / 2, (lo.y + hi.y) / 2, lo.z))))
+count = lambda: sum(len(p.vertices) - 2 for p in b.data.polygons); was = count(); most = max(100, int(o.get("tris", 5000)))
+if was > most:
+    bpy.ops.object.mode_set(mode="EDIT"); bpy.ops.mesh.select_all(action="SELECT"); bpy.ops.mesh.remove_doubles(threshold=k * 2e-4); bpy.ops.object.mode_set(mode="OBJECT")
+    m = b.modifiers.new("less", "DECIMATE"); m.ratio = most / was; m.use_collapse_triangulate = True; bpy.ops.object.modifier_apply(modifier="less")
+t = int(o.get("tex", 1024))
+for im in bpy.data.images:
+    if im.size[0] > t: im.scale(t, max(1, int(t * im.size[1] / im.size[0])))
+b.name = os.path.basename(out)[:-4]
+bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", export_image_format="JPEG", export_jpeg_quality=85, export_animations=False)
+print("LIGHTER %d -> %d triangles" % (was, count()))
+PY
+    timeout 300 blender -b --factory-startup --python-exit-code 3 --python "$S/work/size.py" -- "$S/work/free/$n.glb" "$out/$n.glb" "$@" 2>&1 | grep -E '^LIGHTER|Error' | sed 's/^LIGHTER/[game] lighter:/'
+    [ -s "$out/$n.glb" ] || fail "$n could not be made the right size"
+    [ -f "$P/CREDITS.md" ] || printf '# Credits\n\n' >"$P/CREDITS.md"; grep -q "^- $n:" "$P/CREDITS.md" || echo "- $n: Mint free 3D library (mint.gg), CC0" >>"$P/CREDITS.md"
+    measure "$out/$n.glb"; timeout 900 godot --headless --path "$P" --import >/dev/null 2>&1; say "res://models/free/$n.glb stands on the ground, its middle at 0. Look at it once: turn=90 if its front is not at -Z."
+  fi
+  echo "AURA_GAME_OK"
+}
+
 # plays the game as a tester would; every "TEST bad" and every error the game prints is a bug
 # what a person would see at once, for both test players: a camera in a wall, a hero who is hidden or tiny, a world that ends
 eyes() { cat <<'GD'
@@ -1187,7 +1325,7 @@ var _seen := {"n": 0, "wall": 0, "hidden": 0, "tiny": 0, "edge": 0}
 func _eyes(top: Window):
 	var c := top.get_camera_3d(); if c == null or top.get_tree().paused: return
 	var space := c.get_world_3d().direct_space_state; if space == null: return
-	_seen.n += 1
+	_seen.n += 1; if _seen.n == 20: _town(top)
 	var q := PhysicsPointQueryParameters3D.new(); q.position = c.global_position
 	for h in space.intersect_point(q): if h.collider is StaticBody3D: _seen.wall += 1; break
 	var hero: Node3D = null
@@ -1204,6 +1342,19 @@ func _eyes(top: Window):
 		var d := at + Vector3.FORWARD.rotated(Vector3.UP, i * TAU / 8) * 45.0
 		if space.intersect_ray(PhysicsRayQueryParameters3D.create(d + Vector3.UP * 150, d + Vector3.DOWN * 150)).is_empty(): open += 1
 	var fog := c.get_world_3d().environment; if open >= 3 and not (fog and fog.fog_enabled): _seen.edge += 1
+
+# houses that are bare boxes, and a town on a ruler
+func _town(top: Window):
+	var bare := 0; var square := 0; var all := 0
+	for m: MeshInstance3D in top.find_children("*", "MeshInstance3D", true, false):
+		if not m.is_visible_in_tree() or not m.mesh: continue
+		var b := m.get_aabb().size * m.global_basis.get_scale()
+		if b.y < 5.0 or minf(b.x, b.z) < 3.0 or maxf(b.x, b.z) > 60.0 or b.y < 0.4 * maxf(b.x, b.z): continue      # not a hill or a piece of ground
+		all += 1; if absf(wrapf(m.global_rotation.y, -PI / 4, PI / 4)) < 0.03: square += 1
+		var a := m.get_active_material(0)
+		if m.mesh is BoxMesh and (a == null or a is StandardMaterial3D and a.albedo_texture == null and a.detail_albedo == null): bare += 1
+	if bare >= 8: print("TEST bad %d houses or blocks are bare boxes of one colour. Take a real town (aura-game world <project> town) or real models (aura-game free find house), or RealCity from your skill realistic-graphics" % bare)
+	elif all >= 16 and square == all and bare == 0 and top.find_children("*", "RealTown", true, false).is_empty() and not top.find_children("*", "", true, false).any(func(n): return n.get_script() and n.get_script().get_global_name() in ["RealTown", "RealPark"]): print("TEST note all %d large things stand square to each other like on a ruler: a grown place has streets and houses at many angles (aura-game world <project> town)" % all)
 
 func _tell():
 	var n := float(maxi(_seen.n, 1)); if _seen.n < 20: return
@@ -1359,6 +1510,7 @@ tests() {
   else : >"$l.touch"; say "the touch buttons were not tried: xvfb-run is not installed"; fi
   wait "$a"
   grep -h '^TEST ' "$l" "$l.touch" | sort -u
+  ! command -v xvfb-run >/dev/null 2>&1 || grep -q '^TEST .*button' "$l.touch" || say "note: the touch buttons could not be tried in time on this machine"
   bugs="$(grep -hE '^TEST bad|SCRIPT ERROR|SHADER ERROR|Parse Error|Compile Error|Failed to load|^ERROR: ' "$l" "$l.touch" | grep -vE 'resources still in use|ObjectDB|RID allocations|Compatibility renderer|only (available|supported)|leaked|V-Sync|Pages in use|never freed|Unreferenced static string' | sort | uniq -c | sort -rn | head -12)"
   ! grep -q 'played three levels, 0 times to an end' "$l" || grep -v '^[[:space:]]*#' "$p/game/rules.gd" "$p"/scripts/*.gd 2>/dev/null | grep -qE 'Shell\.(win|lose)\(' || bugs="$bugs
 the game never ends: nothing calls Shell.win(text, points) or Shell.lose(text, points), so the player can neither win nor lose"
@@ -1386,6 +1538,8 @@ known
 case "${1:-}" in
   new) shift; new "$@";;
   real) shift; real "$@";;
+  world) shift; world "$@";;
+  free) shift; free "$@";;
   example) case " $KINDS " in *" ${2:--} "*) echo "# To learn from only. A game made of these lines is refused."; kit_gd "$2"; echo "AURA_GAME_OK";; *) fail "the kind is one of: $KINDS";; esac;;
   fresh) shift; [ -n "${1:-}" ] || fail "name the project"; case "$1" in /*) P="$1";; *) project "$1";; esac; [ -f "$P/project.godot" ] || fail "there is no project $1"; fresh "$(basename "$P")" "$P"; echo "AURA_GAME_OK a game of its own";;
   add) shift; add "$@";;

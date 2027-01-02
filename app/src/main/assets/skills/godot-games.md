@@ -33,9 +33,11 @@ No ready-made game is handed out. `aura-game new <project> "Title"` (studio_shel
 
 **1. Design first.** Write into `GAME.md`, before any code: the place (where, what time of day, what weather), what the player does, the camera, the controls, what works against the player, how one wins and loses, three levels that differ in place and task, three colours. Then three things that set it apart from the last games you made. "A racing game" may be a night rally in the rain, a hill climb on a mule track, a harbour chase by boat: choose, do not take the first thing that comes to mind. When the user names a place, a person or a vehicle, that is what the game is about.
 
-**2. Realistic is the normal look** unless the user wants cartoon, low-poly or pixels. `aura-game real` brings scanned things from Poly Haven (free, also in sold games):
+**2. Realistic is the normal look** unless the user wants cartoon, low-poly or pixels. **A game in a town, in a jungle or with dinosaurs starts with `aura-game world <project> town` or `park`** (skill realistic-graphics, 2c): streets at every angle, real people who walk and run, traffic, animals, light, sounds. Never rows of boxes. Anything else:
 ```bash
-aura-game real find rock models        # also: tree, plant, barrel, crate, chair, lamp ... then textures (asphalt, sand, brick), hdris (sunset, overcast, night)
+aura-game free find police car         # cars, houses, trees, animals, props (CC0), then:
+aura-game free get <project> <name> long=4.6            # or height=1.8, in metres
+aura-game real find rock models        # scans from Poly Haven; also textures (asphalt, sand, brick) and hdris (sunset, overcast, night)
 aura-game real add <project> rock_moss_set_01 aerial_asphalt_01 kloppenheim_06      # prints files, triangles and sizes in metres
 ```
 `game/real.gd` puts them into the world:
@@ -45,11 +47,11 @@ ground.material_override = Real.surface("aerial_asphalt_01", 4.0)       # one pi
 Real.put(self, "wooden_crate_02", Vector3(3, 0, -5), 20)                # solid, true to size
 Real.scatter(self, "rock_moss_set_01", spots, 0.6, 1.8)                 # hundreds at once; spots: Array[Vector3]
 ```
-- Budget for a phone: about 300,000 triangles in view, 10 to 25 different models, 4 to 6 surfaces, one sky. `add` makes each model light by itself (8,000 triangles; `tris=20000` for the one thing the camera is close to, `tris=1500` for what is scattered by the hundred). Leafy trees lose their leaves that way: use small plants, stumps, dead trunks and rocks from the scans, and make trees with leaf cards in Blender.
+- Budget for a phone: about 300,000 triangles in view, 10 to 25 different models, 4 to 6 surfaces, one sky. `add` makes each model light by itself (8,000 triangles; `tris=20000` for the one thing the camera is close to, `tris=1500` for what is scattered by the hundred). Scanned leafy trees lose their leaves that way: take trees from `free` or a world.
 - Ground is never one flat plane: heights (a noise in an ArrayMesh or HeightMapShape3D), two surfaces, a road or path, edges with rocks and plants, something large far away.
-- Poly Haven has hardly any people, animals or cars. A car, a person, an animal: make it in Blender (skills blender-models, blender-vehicle-artist, blender-character-artist, and game-maker-models-people for a person with bones and walk cycles), with several parts, real proportions and materials (paint, glass, rubber). Tell the user honestly that a figure made that way does not look like a photograph.
+- People: `aura-game world <project> town <person>` (hoodie_man, police_man, soldier_woman ...) with `RealHero`. What no library has, make in Blender (skills blender-models, blender-character-artist) from several parts with real proportions and materials.
 - Then the effects of your skill realistic-graphics. A line "Models: Poly Haven" belongs into the menu or the credits (`CREDITS.md` is written for you).
-- For a cartoon look: `aura-game packs`, `aura-game models <pack> [word]`, `aura-game add <project> <pack> <model>...` (cars, houses, heroes with 76 animations, skeletons, dungeon, medieval, space, halloween, restaurant, furniture).
+- For a cartoon look: `aura-game packs`, `aura-game models <pack> [word]`, `aura-game add <project> <pack> <model>...`.
 
 **3. Write the game.** What the frame asks of `game/rules.gd`: `ABOUT` (one line for the menu), `PAD` (stick or steer, up to four buttons, look), `LOOK` (colours, font, round corners and end texts that fit this game: every game its own), `player` (or `car`, `hero`: the thing the user moves), `begin()`, `look(v)`, and calls to `Shell.score()`, `goal()`, `flash()`, `sound()`, `win()`, `lose()`; `Shell.level` is the level. The world is built in `_ready()`. Delete the line `EMPTY_FRAME`. You may rewrite `shell.gd` as well, as long as Play, pause and the buttons go on working. Stuck on one thing (steering a car, a sword fight)? `aura-game example <city|racing|platformer|shooter|adventure>` prints code to read; learn how it is done and write your own.
 

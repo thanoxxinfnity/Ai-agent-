@@ -11,6 +11,8 @@ pro-website is Zauric's own text. It points to these projects, which are fetched
 - react-bits, Copyright (c) 2026 David Haz, MIT + Commons Clause
 - impeccable, Apache-2.0: https://github.com/pbakaus/impeccable
 
+The worlds of `aura-game world` (kits/packs/ in Zauric's repository) are not part of this app; they are fetched when used. People: Microsoft Rocketbox Avatar Library, Copyright (c) Microsoft Corporation, MIT, changed (https://github.com/microsoft/Microsoft-Rocketbox). Houses, vehicles, props and animals: Mint free 3D library (https://mint.gg), CC0, changed. Dinosaur movements, trees and sounds are Zauric's own, MIT.
+
 realistic-graphics and game-sound are Zauric's own text. The kits realistic-graphics fetches (kits/ in Zauric's repository) are Zauric's own, MIT. In three.js, MIT, Copyright (c) 2010-2026 three.js authors, they use the parts Water, EffectComposer and UnrealBloomPass. game-sound points to earshot (https://github.com/Leonxlnx/earshot), Copyright (c) 2026 Leon Lin, MIT, which is installed from its own repository when used.
 
 The skill library (skill_library.txt) is a list of names, descriptions and addresses; each line names the licence and the repository its text is fetched from.

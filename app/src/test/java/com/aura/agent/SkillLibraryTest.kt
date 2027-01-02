@@ -68,6 +68,10 @@ class SkillLibraryTest {
         assertTrue(prompt, "load the skill game-dev before the first line of code" in prompt && "- realistic-graphics: " in prompt)
         assertTrue(guide("game-dev").let { "realistic-graphics" in it && "game-sound" in it && (1..8).all { n -> "\n$n. **" in it } })
         val look = guide("realistic-graphics"); assertEquals((1..12).toList(), Regex("(?m)^\\| (\\d+) \\|").findAll(look).map { it.groupValues[1].toInt() }.toList())
+        // a town or a dinosaur island: the whole world is one command, its files tied to one commit
+        assertTrue("aura-game world <project> town" in look && "RealPark" in look && "aura-game world" in guide("godot-games") && "section 2c" in guide("game-dev"))
+        val tool = java.io.File("src/main/assets/cloud/aura_game.sh").readText()
+        assertTrue(Regex("WORLDS_ID=\"[0-9a-f]{40}\"").containsMatchIn(tool) && "@KITS@" !in tool)
         for (f in listOf("realkit.js", "real_look.gd", "real_road.gd")) { // the hash in the guide is that of the kit in this repository
             val sum = java.security.MessageDigest.getInstance("SHA-256").digest(File("../kits/$f").readBytes()).joinToString("") { "%02x".format(it) }
             assertTrue(f, "$sum  $f" in look)

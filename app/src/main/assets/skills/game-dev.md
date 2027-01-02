@@ -62,7 +62,7 @@ For a new game go through all eight. For an upgrade, look at which steps are wea
 4. **Feel.** Every action answers within 0.1 s: easing instead of straight lines, a stop of 0.05 to 0.1 s on a hit, a short camera shake that fades, squash, particles, sound. A switch to turn shake off. (`game-feel`, `camera-systems`)
 5. **Menus and display.** Start, pause, settings, end, restart. Built for a phone first: touch areas of at least 48 dp, thumbs at the lower corners, nothing under the notch, readable at 360 px width, upright and sideways or locked to one of them. (`game-ui-ux`)
 6. **Dialogue**, only when the game tells a story: branches as data, not in code; every branch ends somewhere, choices are remembered. (`dialogue-systems`)
-7. **One look.** Decide a palette of 8 to 16 colours, one light direction, one pixel or detail size, one outline rule, and hold every sprite, tile and texture to it. (`create-game-assets`, `game-visuals`) **Every 3D game: load your skill realistic-graphics and put its twelve effects in place of flat colours.**
+7. **One look.** Decide a palette of 8 to 16 colours, one light direction, one pixel or detail size, one outline rule, and hold every sprite, tile and texture to it. (`create-game-assets`, `game-visuals`) **Every 3D game: load your skill realistic-graphics and put its twelve effects in place of flat colours; a town, an island or dinosaurs: its section 2c has the whole world ready.**
 8. **Sound and mix.** Load your skill game-sound: effects, ambience and button sounds made in code, then the mix.
 
 ## 6. Before you call it done
