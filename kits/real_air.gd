@@ -13,7 +13,7 @@ const MOODS := {   # sun angle, sun colour, sun power, sky above, horizon, fill,
 	"night": [Vector3(-48, 30, 0), Color(0.62, 0.74, 1), 0.34, Color(0.015, 0.025, 0.07), Color(0.08, 0.11, 0.19), 2.2, 0.4, Color(0.13, 0.16, 0.25)]}
 
 static func light(parent: Node, mood := "day", far := 420.0) -> Environment:
-	var k: Array = MOODS.get(mood, MOODS.day); var sun := DirectionalLight3D.new(); sun.rotation_degrees = k[0]; sun.light_color = k[1]; sun.light_energy = k[2]; sun.shadow_enabled = true
+	var k: Array = MOODS.get(mood, MOODS.day); var sun := DirectionalLight3D.new(); sun.rotation_degrees = k[0]; sun.light_color = k[1]; sun.light_energy = k[2] * (0.7 if RenderingServer.get_current_rendering_method() == "gl_compatibility" else 1.0); sun.shadow_enabled = true
 	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS; sun.directional_shadow_max_distance = 110; sun.shadow_blur = 1.2; parent.add_child(sun)
 	var n := FastNoiseLite.new(); n.frequency = 0.012; n.fractal_octaves = 5; var t := NoiseTexture2D.new(); t.width = 256; t.height = 256; t.seamless = true; t.noise = n; t.generate_mipmaps = true
 	var m := ShaderMaterial.new(); m.shader = Shader.new(); m.shader.code = SKY; m.set_shader_parameter("noise", t); m.set_shader_parameter("top", k[3]); m.set_shader_parameter("low", k[4]); m.set_shader_parameter("cover", k[6]); m.set_shader_parameter("cloud", k[7]); m.set_shader_parameter("stars", 1.0 if mood == "night" else 0.0)
@@ -56,3 +56,13 @@ void sky() {
 	COLOR = c;
 }
 """
+
+## leaves and grass from a picture with holes: the same in every renderer, no shine
+static func leaf(t: Texture2D, tint := Color(0.9, 0.82, 0.78)) -> ShaderMaterial:
+	var m := ShaderMaterial.new(); m.shader = Shader.new(); m.shader.code = "shader_type spatial;\nrender_mode cull_disabled, specular_disabled;\nuniform sampler2D t : source_color, filter_linear_mipmap_anisotropic;\nuniform vec3 tint : source_color;\nvoid fragment() { vec4 c = texture(t, UV); if (c.a < 0.3) discard; ALBEDO = c.rgb * tint; ROUGHNESS = 1.0; }"
+	m.set_shader_parameter("t", t); m.set_shader_parameter("tint", tint); return m
+
+## colours worked out in a shader: the Compatibility renderer wants them in another form, without this its ground is nearly black
+static func even(code: String) -> String:
+	var r := RegEx.create_from_string("ALBEDO = ([^;]*);")
+	return r.sub(code, "\n#if CURRENT_RENDERER == RENDERER_COMPATIBILITY\nALBEDO = pow($1, vec3(0.4545));\n#else\nALBEDO = $1;\n#endif\n", true)

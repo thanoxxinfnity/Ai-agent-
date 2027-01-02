@@ -24,10 +24,11 @@ func _text(p: Vector2, s: String, size: int, c: Color, mid := true) -> void:
 	var w := _font.get_string_size(s, 0, -1, size).x; var q := p - Vector2(w / 2 if mid else 0.0, 0); _c.draw_string_outline(_font, q, s, 0, -1, size, 6, Color(0, 0, 0, 0.55 * c.a)); _c.draw_string(_font, q, s, 0, -1, size, c)
 
 func _draw_all() -> void:
-	var z := _c.size; var cam := get_viewport().get_camera_3d(); if not is_instance_valid(hero) or cam == null: return
+	var z := _c.size; var cam := get_viewport().get_camera_3d(); if not is_instance_valid(hero) or cam == null or z.x < 420 or z.y < 320: return
+	if typeof(target) == TYPE_OBJECT and not is_instance_valid(target): target = null
 	if _red > 0:                                                         # red edges
 		for i in 10: var k := i * 9.0; _c.draw_rect(Rect2(Vector2(k, k), z - Vector2(k, k) * 2), Color(0.75, 0.05, 0.03, _red * 0.34 * (1 - i / 10.0)), false, 10)
-	var goal: Variant = target.global_position if target is Node3D and is_instance_valid(target) else target if target is Vector3 else null
+	var goal: Variant = target.global_position if target is Node3D else target if target is Vector3 else null
 	if "health" in hero:                                                 # health, in the middle below
 		var h := clampf(hero.health / 100.0, 0, 1); _bar = move_toward(_bar, h, 0.006); var r := Rect2(z.x / 2 - 150, z.y - 44, 300, 13); _c.draw_rect(r.grow(3), Color(0, 0, 0, 0.5)); _c.draw_rect(Rect2(r.position, Vector2(300 * _bar, 13)), Color(0.9, 0.35, 0.2)); _c.draw_rect(Rect2(r.position, Vector2(300 * h, 13)), Color(0.93, 0.95, 0.93) if h > 0.3 else Color(0.95, 0.25, 0.15))
 		if note != "": _text(Vector2(z.x / 2, z.y - 58), note, 22, Color.WHITE)

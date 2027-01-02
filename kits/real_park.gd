@@ -2,7 +2,7 @@ class_name RealPark
 extends Node3D
 ## A wild island for Godot 4: hills, a lake, jungle, winding trails between places that lie far apart, a fenced camp, and dinosaurs that live there.
 ## Needs real_air.gd. Models: aura-game add <project> jungle, and dinos.
-##   park = RealPark.new(); park.park_seed = 3; add_child(park); RealAir.light(self, "morning", 300); hero.position = park.camp + Vector3.UP; park.follow = hero
+##   park = RealPark.new(); park.park_seed = 3; add_child(park); RealAir.light(self, "morning", 300); hero.position = park.camp + Vector3.UP; hero.cam.yaw = park.gate; park.follow = hero
 ##   park.dino("velociraptor", park.near(park.places[2], 30))        # lives on its own; hurt(points, from); signals died, bit
 ## places: camp first, then the others {at, kind: "tower" | "nest" | "ruin" | "meadow" | "pad"}. It is a part, not a game: the game is yours to write.
 
@@ -12,6 +12,7 @@ extends Node3D
 @export var models := "res://models/jungle"
 @export var beasts := "res://models/dinos"
 var follow: Node3D
+var gate := 0.0                         # hero.cam.yaw = park.gate looks out of the gate of the camp
 var camp := Vector3.ZERO
 var places: Array[Dictionary] = []
 var water := -1.5
@@ -87,7 +88,7 @@ func _flatten(p: Vector2, r: float, k := 1.0) -> void: var y := maxf(height(p.x,
 func _stain(a: Vector2, b: Vector2, r: float) -> void: _near((a + b) / 2, r + 5 + a.distance_to(b) / 2, func(i, _d): var s := size * 2 / N; var q := Vector2(i % (N + 1) * s - size, i / (N + 1) * s - size); _way[i] = maxf(_way[i], 1 - smoothstep(r * 0.6, r + 1.4, q.distance_to(Geometry2D.get_closest_point_to_segment(q, a, b)))))
 
 func _earth() -> void:
-	var w := N + 1; var s := size * 2 / N; var mat := ShaderMaterial.new(); mat.shader = Shader.new(); mat.shader.code = EARTH; mat.set_shader_parameter("grime", _noise); mat.set_shader_parameter("water", water); var part := 28
+	var w := N + 1; var s := size * 2 / N; var mat := ShaderMaterial.new(); mat.shader = Shader.new(); mat.shader.code = RealAir.even(EARTH); mat.set_shader_parameter("grime", _noise); mat.set_shader_parameter("water", water); var part := 28
 	for cj in N / part: for ci in N / part:
 		var st := SurfaceTool.new(); st.begin(Mesh.PRIMITIVE_TRIANGLES); var mid := Vector3((ci + 0.5) * part * s - size, 0, (cj + 0.5) * part * s - size)
 		for j in range(cj * part, (cj + 1) * part + 1): for i in range(ci * part, (ci + 1) * part + 1):
@@ -100,10 +101,10 @@ func _earth() -> void:
 	for k in 4: var b := BoxShape3D.new(); b.size = Vector3(size * 2.2, 160, 2); var e := CollisionShape3D.new(); e.shape = b; e.transform = Transform3D(Basis(Vector3.UP, k * PI / 2), Vector3(0, 40, -size * 0.93).rotated(Vector3.UP, k * PI / 2)); body.add_child(e)
 
 func _sea() -> void:
-	var m := MeshInstance3D.new(); var p := PlaneMesh.new(); p.size = Vector2.ONE * size * 1.1; m.mesh = p; m.position = Vector3(_lake.x, water, _lake.y); var t := ShaderMaterial.new(); t.shader = Shader.new(); t.shader.code = WATER; t.set_shader_parameter("grime", _noise); m.material_override = t; add_child(m)
+	var m := MeshInstance3D.new(); var p := PlaneMesh.new(); p.size = Vector2.ONE * size * 1.1; m.mesh = p; m.position = Vector3(_lake.x, water, _lake.y); var t := ShaderMaterial.new(); t.shader = Shader.new(); t.shader.code = RealAir.even(WATER); t.set_shader_parameter("grime", _noise); m.material_override = t; add_child(m)
 
 func _camp() -> void:
-	var c := Vector2(camp.x, camp.z); var out := trails[0][2] - c; var a := atan2(out.x, out.y); var at := func(x: float, z: float) -> Vector2: return c + Vector2(x, z).rotated(-a)
+	var c := Vector2(camp.x, camp.z); var out := trails[0][2] - c; var a := atan2(out.x, out.y); gate = atan2(-out.x, -out.y); var at := func(x: float, z: float) -> Vector2: return c + Vector2(x, z).rotated(-a)
 	_put("cabin", at.call(-8, -7), a + 0.5, 1.0, true); _put("jeep", at.call(7, 2), a + 2.6, 1.0, true); _put("generator", at.call(4, -10), a, 1.0, true); _put("watchtower", at.call(11, -9), a + 0.3, 1.0, true)
 	for i in 5: _put("crate", at.call(-4 + i * 1.3, -11 + (i % 2) * 1.2), i * 0.7, 1.0, true)
 	var ring := PackedVector2Array(); for i in 25: if i > 0 and i < 24: ring.append(c + Vector2.from_angle(PI / 2 - a + i * TAU / 24) * 19)
@@ -161,7 +162,7 @@ func _scene(name_: String) -> Dictionary:
 			while k != n and k is Node3D: x = (k as Node3D).transform * x; k = k.get_parent()
 			for i in m.mesh.get_surface_count():
 				var t := m.mesh.surface_get_material(i) as BaseMaterial3D
-				if t and t.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED: t.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR; t.alpha_scissor_threshold = 0.3; t.cull_mode = BaseMaterial3D.CULL_DISABLED; t.specular_mode = BaseMaterial3D.SPECULAR_DISABLED; t.albedo_color = Color(0.86, 0.82, 0.74)
+				if t and t.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED: m.mesh.surface_set_material(i, RealAir.leaf(t.albedo_texture, Color(1.0, 0.95, 0.72) if name_.begins_with("grass") else Color(0.86, 0.82, 0.74)))
 				elif t and name_ in DARK: t.albedo_color = DARK[name_]; t.roughness = 0.95; t.specular_mode = BaseMaterial3D.SPECULAR_DISABLED
 			r = {"mesh": m.mesh, "x": x, "box": x * m.get_aabb()}; break
 		n.free()
@@ -231,7 +232,7 @@ class Dino extends CharacterBody3D:
 		_m = (load("%s/%s.glb" % [park.beasts, kind]) as PackedScene).instantiate(); add_child(_m); _a = _m.find_child("AnimationPlayer", true, false); _a.playback_default_blend_time = 0.25; 
 		for g: GeometryInstance3D in _m.find_children("*", "GeometryInstance3D", true, false): g.extra_cull_margin = 3; g.visibility_range_end = 260; for i in (g.mesh.get_surface_count() if g is MeshInstance3D else 0):
 				var t := g.mesh.surface_get_material(i) as BaseMaterial3D
-				if t: t.albedo_color = Color(0.68, 0.65, 0.6); t.roughness = 0.8; t.metallic = 0; t.metallic_specular = 0.25
+				if t: t.albedo_color = Color(0.78, 0.75, 0.69); t.roughness = 0.8; t.metallic = 0; t.metallic_specular = 0.25
 		var r := minf(tall * 0.3, 1.5); var s := SphereShape3D.new(); s.radius = r; var c := CollisionShape3D.new(); c.shape = s; c.position.y = r; add_child(c)
 		var b := CapsuleShape3D.new(); b.radius = minf(tall * 0.24, 1.3); b.height = long * 0.62; var d := CollisionShape3D.new(); d.shape = b; d.rotation.x = PI / 2; d.position = Vector3(0, minf(tall * 0.62, 4.5), 0); add_child(d)
 		rotation.y = _rng.randf() * TAU; _home = global_position; (func(): _home = global_position; _goal = _home).call_deferred(); _t = _rng.randf_range(0, 4); _play("idle")

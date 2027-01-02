@@ -339,7 +339,7 @@ func _scene(name_: String) -> Dictionary:
 			while k != n and k is Node3D: x = (k as Node3D).transform * x; k = k.get_parent()
 			for k2 in m.mesh.get_surface_count():
 				var mt := m.mesh.surface_get_material(k2) as BaseMaterial3D
-				if mt and mt.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED: mt.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA_SCISSOR; mt.alpha_scissor_threshold = 0.3; mt.cull_mode = BaseMaterial3D.CULL_DISABLED; mt.specular_mode = BaseMaterial3D.SPECULAR_DISABLED; mt.albedo_color = Color(0.9, 0.82, 0.78)   # leaves: far trees keep their crown
+				if mt and mt.transparency != BaseMaterial3D.TRANSPARENCY_DISABLED: m.mesh.surface_set_material(k2, RealAir.leaf(mt.albedo_texture))   # leaves: far trees keep their crown
 			r = {"mesh": m.mesh, "x": x, "box": x * m.get_aabb()}; break
 		n.free()
 	_scenes[name_] = r; return r
@@ -444,7 +444,7 @@ func _process(delta: float) -> void:
 			if v.length() < 0.5: w.k = posmod(w.k + w.way, w.b.walk.size()); continue
 			v = v.normalized(); n.position += Vector3(v.x, 0, v.y) * w.v * delta; n.rotation.y = lerp_angle(n.rotation.y, atan2(v.x, v.y), 1 - exp(-6 * delta))
 
-func _shader(code: String, t: Texture2D) -> ShaderMaterial: var m := ShaderMaterial.new(); m.shader = Shader.new(); m.shader.code = code; m.set_shader_parameter("grime", t); return m
+func _shader(code: String, t: Texture2D) -> ShaderMaterial: var m := ShaderMaterial.new(); m.shader = Shader.new(); m.shader.code = RealAir.even(code); m.set_shader_parameter("grime", t); return m
 
 const ASPHALT := """
 shader_type spatial;

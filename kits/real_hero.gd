@@ -115,6 +115,8 @@ func _process(dt: float) -> void:
 	if not _dead and (aim or _wait > -0.35) and not rope.on: var a := -cam.global_basis.z.lerp((l.origin - r.origin).normalized(), 0.25 if aim else 0.6).normalized(); gun.global_transform = Transform3D(Basis.looking_at(a, Vector3.UP), r.origin + Vector3.UP * 0.07)
 	else: var s := _bone("Spine2"); var back := -model.global_basis.z; gun.global_transform = Transform3D(Basis.looking_at((Vector3.UP + model.global_basis.x * 0.45).normalized(), back), s.origin + back * 0.19 + Vector3.DOWN * 0.1)
 
+## may it shoot now? For counting rounds: if hero.loaded(): rounds -= 1; hero.fire()
+func loaded() -> bool: return gun != null and not _dead and _wait <= 0 and not rope.on
 ## one shot to the middle of the picture; near misses on the group "enemy" are helped a little, as thumbs need it. Returns what it hit ({} = nothing)
 func fire() -> Dictionary:
 	if gun == null or _dead or _wait > 0 or rope.on: return {}
