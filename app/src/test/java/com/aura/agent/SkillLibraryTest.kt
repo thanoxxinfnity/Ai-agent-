@@ -37,7 +37,7 @@ class SkillLibraryTest {
         val craft = guide("blender-models").substringAfter("### Deeper skills").substringBefore("## 2."); assertEquals(emptyList<String>(), Regex("`([a-z0-9]+(?:-[a-z0-9]+)+)`").findAll(craft).map { it.groupValues[1] }.filter { it !in names }.toList())
         for ((q, want) in listOf("blender car vehicle model" to "blender-vehicle-artist", "3d head from face video" to "face-3d", "make a 3d avatar of my face" to "face-3d", "blender character rig bones" to "blender-character-rigging", "threejs game effects explosions" to "threejs-aaa-vfx-builder", "godot 3 api errors in godot 4" to "godot-4-api-pitfalls"))
             assertTrue("$q -> ${SkillLibrary.find(all, q).map { it.name }}", SkillLibrary.find(all, q, 5).any { it.name == want })
-        val section = guide("game-dev").substringAfter("## 3.").substringBefore("## 5."); assertEquals(emptyList<String>(), Regex("`([^`]+)`").findAll(section).map { it.groupValues[1] }.filter { it !in names }.toList())
+        val section = guide("game-dev").substringAfter("## 3.").substringBefore("## 5."); assertEquals(emptyList<String>(), Regex("`([^`]+)`").findAll(section).map { it.groupValues[1] }.filter { it !in names && it != "godot-2d-platformer" }.toList())      // that one is bundled
         // game-maker: the page is bundled, its parts are library rows of this repository's own kit, and the page names every part and only parts that exist
         val maker = guide("game-maker"); val parts = all.filter { it.repo == "thanoxxinfnity/Ai-agent-" }
         assertEquals(File("../kits/game-maker").listFiles()!!.filter { it.name.endsWith(".md") }.map { "game-maker-" + it.name.removeSuffix(".md") }.sorted(), parts.map { it.name }.sorted())

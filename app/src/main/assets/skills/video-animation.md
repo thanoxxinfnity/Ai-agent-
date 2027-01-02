@@ -13,6 +13,7 @@ No sandbox: say that a video needs one (Settings > Sandbox) and offer the same a
 | Many videos from data, long videos with clips, captions and sound, a React project | **Remotion** (section 5) | sequences, media and captions are built in; read its licence note |
 | A drawn explainer told step by step, vector scenes with exact timing | **Motion Canvas** (section 6) | the scene reads like a script, one step after the other |
 | Pixel-art story with little characters | skill `create-pixel-art-video` | |
+| "What happens if...", a 3D Short that explains something | skill `what-if-shorts` | |
 | A 3D object or scene | skill `blender-models`, or three.js in section 3 | |
 
 If they name a tool, use that one. If not, choose yourself and say which in half a sentence. `3b1b/manim` (ManimGL, package `manimgl`) is the original author's own version: it needs a graphics window and its code differs from the Community one. Use it only when the user has ManimGL code; never mix the two, `from manimlib import *` is ManimGL and `from manim import *` is Community.

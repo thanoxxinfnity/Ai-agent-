@@ -45,14 +45,14 @@ internal fun CardRow(modifier: Modifier = Modifier, content: @Composable RowScop
 }
 
 @Composable
-internal fun AuraSwitch(checked: Boolean, tag: String, onChange: (Boolean) -> Unit) {
+internal fun AuraSwitch(checked: Boolean, tag: String, tint: Color = A.accent, onChange: (Boolean) -> Unit) {
     if (A.sketch) return Switch(
         checked = checked, onCheckedChange = onChange, modifier = Modifier.testTag(tag),
         colors = SwitchDefaults.colors(checkedTrackColor = A.ok, checkedThumbColor = A.surface, checkedBorderColor = A.text, uncheckedTrackColor = A.surface, uncheckedThumbColor = A.dim, uncheckedBorderColor = A.text),
     )
     Switch(
         checked = checked, onCheckedChange = onChange, modifier = Modifier.testTag(tag),
-        colors = SwitchDefaults.colors(checkedTrackColor = A.accent, checkedThumbColor = A.onAccent, uncheckedTrackColor = A.border, uncheckedThumbColor = A.dim, uncheckedBorderColor = Color.Transparent),
+        colors = SwitchDefaults.colors(checkedTrackColor = tint, checkedThumbColor = if (tint == A.accent || A.dark) A.onAccent else Color.White, uncheckedTrackColor = A.border, uncheckedThumbColor = A.dim, uncheckedBorderColor = Color.Transparent),
     )
 }
 

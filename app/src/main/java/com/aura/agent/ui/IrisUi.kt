@@ -28,13 +28,15 @@ import com.aura.agent.agent.Iris
 
 /** Iris in the model sheet, one slim line: tap it to switch it on or off; while it is on, a second line shows its two models. */
 @Composable
-internal fun IrisRow(on: Boolean, strong: String, quick: String, onToggle: (Boolean) -> Unit, onModels: () -> Unit) =
-    SlimRow(R.drawable.ic_eye, Iris.NAME, Iris.BLURB, on, Modifier.testTag("iris"), onClick = { onToggle(!on) }, under = if (!on) null else ({
+internal fun IrisRow(on: Boolean, strong: String, quick: String, onToggle: (Boolean) -> Unit, onModels: () -> Unit) {
+    val blue = if (A.sketch) A.accent else if (A.dark) Color(0xFF93A4FF) else Color(0xFF3B4FD8)
+    SlimRow(R.drawable.ic_eye, Iris.NAME, Iris.BLURB, on, Modifier.testTag("iris"), tint = blue, onClick = { onToggle(!on) }, under = if (!on) null else ({
         Row(Modifier.fillMaxWidth().clickable(onClick = onModels).padding(start = 39.dp, end = 12.dp, top = 2.dp, bottom = 8.dp).testTag("iris-models"), verticalAlignment = Alignment.CenterVertically) {
             Text(if (quick == strong) strong else "$strong + $quick", color = A.text, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).testTag("iris-pair"))
-            Text("Change", color = A.accent, fontSize = 12.5.sp)
+            Text("Change", color = blue, fontSize = 12.5.sp)
         }
-    })) { SlimSwitch(on, "iris-toggle") { onToggle(it) } }
+    })) { SlimSwitch(on, "iris-toggle", blue) { onToggle(it) } }
+}
 
 /** Which model plans and does the hard steps, and which one the simple steps; Auto lets the app pick from the models the user has. */
 @OptIn(ExperimentalMaterial3Api::class)

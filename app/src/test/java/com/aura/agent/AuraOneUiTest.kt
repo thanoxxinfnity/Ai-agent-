@@ -25,7 +25,7 @@ class AuraOneUiTest : UiBase() {
         val app = rule.activity.application as App; val store = app.store
         assertFalse(has("Connect a model first")); assertTrue(has(AuraOne.MODEL)); assertEquals(AuraOne.pair, store.current())
         rule.onNodeWithTag("model-chip", useUnmergedTree = true).performClick(); settle(); Thread.sleep(300); settle()
-        assertTrue(has("Auto")); assertTrue(has("No account or key needed")); screenAll("build/aura-picker.png")
+        assertTrue(has("Auto")); assertTrue(has("No account needed")); screenAll("build/aura-picker.png")
         rule.onNodeWithTag("aura-one", useUnmergedTree = true).performClick(); settle()
         // with a provider of your own it is still there, and yours is used when you pick it
         store.upsertProvider(Provider("p", "Mine", "https://x.example/v1", "k", models = listOf("m"), defaultModel = "m"))

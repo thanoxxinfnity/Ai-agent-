@@ -66,6 +66,7 @@ class App : Application() {
         com.aura.agent.agent.StudioHub.GAME_TOOL = { runCatching { assets.open("cloud/aura_game.sh").bufferedReader().readText() }.getOrNull() }
         com.aura.agent.data.StudioSkills.read = { id -> runCatching { assets.open("skills/$id.md").bufferedReader().readText() }.getOrNull() }
         com.aura.agent.net.TermBridges.relayScript = { runCatching { assets.open("cloud/aura_relay.py").bufferedReader().readText() }.getOrNull() }
+        com.aura.agent.net.LiveSearch.key = { extras.envVars.value.firstOrNull { it.name == com.aura.agent.net.LiveSearch.KEY }?.value.orEmpty() }
         com.aura.agent.net.Gateway.bundledScript = { runCatching { assets.open("cloud/aura_gateway.js").bufferedReader().readText() }.getOrNull() }
         val prev = Thread.getDefaultUncaughtExceptionHandler()
         Thread.setDefaultUncaughtExceptionHandler { t, e ->

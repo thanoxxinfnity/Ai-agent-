@@ -378,7 +378,7 @@ class ModeChipUiTest : UiBase() {
         assertTrue(rule.onNodeWithTag("model-label", useUnmergedTree = true).fetchSemanticsNode().config[androidx.compose.ui.semantics.SemanticsProperties.Text].joinToString().endsWith(" · Medium"))
         rule.onNodeWithTag("model-chip").performClick(); rule.waitForIdle()
         assertTrue(text("EFFORT"))
-        for (m in ThinkMode.PICKER) rule.onNodeWithTag("effort-" + m.id).assertExists()
+        for (m in ThinkMode.PICKER - ThinkMode.KILLER + ThinkMode.CORE) rule.onNodeWithTag("effort-" + m.id).assertExists()
         assertTrue(text("Thinks step by step before it answers."))
         rule.onNodeWithTag("effort-ultra").performClick(); rule.waitForIdle()
         assertEquals(ThinkMode.ULTRA, app.store.thinkMode.value)

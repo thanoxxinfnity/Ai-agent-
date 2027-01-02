@@ -14,7 +14,7 @@ import org.robolectric.annotation.Config
 @RunWith(AndroidJUnit4::class)
 @Config(sdk = [34])
 class StudioSkillsTest {
-    private val names = listOf("godot-games", "godot-editor", "blender-models", "godot-ads", "godot-pixel-25d")
+    private val names = listOf("godot-games", "godot-editor", "blender-models", "godot-ads", "godot-2d-platformer", "godot-pixel-25d")
 
     @Test fun the_studio_skills_show_only_while_a_studio_is_set() {
         val app = ApplicationProvider.getApplicationContext<App>()

@@ -213,20 +213,33 @@ class WebTest {
         assertTrue(runCatching { Web.download("$base/nope", dest) }.exceptionOrNull()!!.message!!.contains("HTTP 404"))
     }
 
-    @Test fun when_every_engine_refuses_the_backup_answers_and_news_come_first_for_new_things() {
-        val s = MockWebServer().also { server = it }
-        s.dispatcher = object : okhttp3.mockwebserver.Dispatcher() {
-            override fun dispatch(request: okhttp3.mockwebserver.RecordedRequest): MockResponse = request.path!!.let { p -> when {
-                p.startsWith("/more") -> MockResponse().setBody("""{"success":true,"items":[{"title":"One","url":"https://a.example/1","snippet":"s"}]}""")
-                p.startsWith("/news") -> MockResponse().setBody("<rss><channel><item><title>Big day</title><link>https://n.example/1</link><pubDate>Fri, 01 Jan 2027</pubDate><source url=\"x\">A Paper</source></item></channel></rss>")
-                else -> MockResponse().setResponseCode(403)
+    @Test fun live_search_comes_first_keeps_answers_and_respects_its_limit() {
+        var hits = 0; var mode = "ok"; val auth = ArrayList<String?>()
+        val b = serve { r -> when {
+            r.path!!.startsWith("/live") -> { hits++; auth += r.getHeader("Authorization"); when (mode) {
+                "ok" -> MockResponse().setBody("""{"success":true,"items":[{"title":"One","url":"https://www.a.example/1","snippet":"s"},{"title":"bad","url":"javascript:x"},{"url":"https://b.example"}]}""")
+                "limit" -> MockResponse().setResponseCode(429).setHeader("Retry-After", "600")
+                "html" -> MockResponse().setBody("<html>")
+                else -> MockResponse().setResponseCode(503)
             } }
-        }
-        s.start(); val b = s.url("/").toString().trimEnd('/')
-        Web.config = WebConfig(ddg = "$b/ddg", lite = "$b/lite", bing = "$b/bing", wiki = "$b/wiki", allowPrivate = true, backoffMs = 1, backup = "$b/more", news = "$b/news")
-        runBlocking {
-            val plain = Web.search("kotlin coroutines"); assertEquals("Backup search", plain.engine); assertEquals("https://a.example/1", plain.results.single().url)
-            val fresh = Web.search("cricket news today"); assertEquals("Google News and Backup search", fresh.engine); assertEquals("Big day", fresh.results[0].title); assertTrue("A Paper" in fresh.results[0].snippet)
-        }
+            r.path!!.startsWith("/wiki") -> MockResponse().setBody("""{"query":{"search":[{"title":"Wiki page","snippet":"w"}]}}""")
+            r.path!!.startsWith("/news") -> MockResponse().setBody("<rss><channel><item><title>Big day</title><link>https://n.example/1</link><pubDate>Fri, 01 Jan 2027</pubDate><source url=\"x\">A Paper</source></item></channel></rss>")
+            else -> MockResponse().setResponseCode(403)
+        } }
+        Web.config = WebConfig(ddg = "$b/ddg", lite = "$b/lite", bing = "$b/bing", wiki = "$b/wiki", allowPrivate = true, backoffMs = 1, live = "$b/live", news = "$b/news")
+        var clock = 1_000_000L; val L = com.aura.agent.net.LiveSearch; L.clear(); L.now = { clock }
+        try { runBlocking {
+            val one = Web.search("kotlin  coroutines"); assertEquals("Live search", one.engine); assertEquals("https://www.a.example/1", one.results.single().url)
+            assertTrue(Web.renderSearch("q", one).contains("Source: a.example"))
+            Web.search("Kotlin coroutines"); assertEquals("the same question again costs nothing", 1, hits); assertEquals(null, auth[0])
+            clock += L.TTL_MS; L.key = { "sk-gl-fake" }; Web.search("kotlin coroutines"); assertEquals(2, hits); assertEquals("Bearer sk-gl-fake", auth[1])
+            val fresh = Web.search("cricket news today"); assertEquals("Google News and Live search", fresh.engine); assertTrue("A Paper" in fresh.results[0].snippet)
+            mode = "down"; hits = 0; assertEquals("Wikipedia", Web.search("b").engine); assertEquals("asked once more, not in a loop", 2, hits)
+            mode = "html"; assertEquals("Wikipedia", Web.search("c").engine)
+            mode = "limit"; hits = 0; val l = Web.search("d"); assertEquals(1, hits); assertTrue(l.note, "limit is reached, free again in about 10 min" in Web.renderSearch("d", l))
+            mode = "ok"; Web.search("e"); assertEquals("not asked while the limit holds", 1, hits)
+            clock += 601_000; assertEquals("Live search", Web.search("e").engine)
+            assertEquals(900_000, L.retryAfterMs("soon", clock)); assertEquals(60_000, L.retryAfterMs("Thu, 01 Jan 1970 00:01:00 GMT", 0))
+        } } finally { L.now = { System.currentTimeMillis() }; L.key = { "" }; L.clear() }
     }
 }

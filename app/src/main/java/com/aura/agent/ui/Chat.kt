@@ -1948,16 +1948,16 @@ private fun DrawerRow(icon: Int, art: Int, label: String, tag: String, onClick: 
 
 // ---------------------------------------------------------------- model picker
 
-internal const val AURA_ONE_SUB = "Built in and free. No account or key needed."
+internal const val AURA_ONE_SUB = "Built in and free • No account needed"
 
 /** one choice of the model sheet in one slim line: its name, a few words, and a switch, a tick or an arrow at the end */
 @Composable
 internal fun SlimRow(
     icon: Int, name: String, sub: String, on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, subTag: String = "", under: (@Composable () -> Unit)? = null,
-    onClick: () -> Unit, end: @Composable () -> Unit,
+    tint: androidx.compose.ui.graphics.Color = A.accent, onClick: () -> Unit, end: @Composable () -> Unit,
 ) = Column(
-    modifier.fillMaxWidth().padding(top = 5.dp).clip(RoundedCornerShape(12.dp)).background(if (on) A.bubble else androidx.compose.ui.graphics.Color.Transparent)
-        .border(1.dp, if (on) A.accent.copy(alpha = 0.6f) else A.border, RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick),
+    modifier.fillMaxWidth().padding(top = 5.dp).clip(RoundedCornerShape(12.dp)).background(if (on) (if (tint == A.accent) A.bubble else tint.copy(alpha = 0.09f)) else androidx.compose.ui.graphics.Color.Transparent)
+        .border(1.dp, if (on) tint.copy(alpha = 0.75f) else A.border, RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick),
 ) {
     Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         AIcon(icon, tint = if (enabled) A.accent else A.dim, size = 17.dp)
@@ -1971,18 +1971,64 @@ internal fun SlimRow(
     under?.invoke()
 }
 
+/** the heading of a part of the model sheet, with a few words beside it */
+@Composable
+internal fun SheetLabel(text: String, note: String = "", noteTag: String = "", lines: Int = 1) = Row(Modifier.padding(start = 2.dp, end = 2.dp, top = 12.dp, bottom = 6.dp)) {
+    Text(text, color = A.dim, fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.Medium)
+    if (note.isNotEmpty()) Text(" • $note", color = A.dim, fontSize = 12.sp, lineHeight = 16.sp, maxLines = lines, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).then(if (noteTag.isEmpty()) Modifier else Modifier.testTag(noteTag)))
+}
+
+/** one of the four abilities, half the sheet wide: icon, name and switch in one line, what it does below */
+@Composable
+private fun CapCard(
+    icon: Int, name: String, sub: String, on: Boolean, modifier: Modifier, subTag: String = "", under: (@Composable () -> Unit)? = null, onClick: () -> Unit, end: @Composable () -> Unit,
+) = Column(
+    modifier.fillMaxHeight().clip(RoundedCornerShape(12.dp)).background(if (on) A.bubble else androidx.compose.ui.graphics.Color.Transparent)
+        .border(1.dp, if (on) A.accent.copy(alpha = 0.6f) else A.border, RoundedCornerShape(12.dp)).clickable(onClick = onClick).padding(start = 11.dp, end = 7.dp, top = 7.dp, bottom = 9.dp),
+) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 28.dp), verticalAlignment = Alignment.CenterVertically) {
+        AIcon(icon, tint = A.accent, size = 17.dp)
+        Spacer(Modifier.width(7.dp))
+        Text(name, color = A.text, fontSize = if (androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp < 390) 12.5.sp else 13.5.sp, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        end()
+    }
+    Text(sub, color = A.dim, fontSize = 12.sp, lineHeight = 15.5.sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp, end = 4.dp).then(if (subTag.isEmpty()) Modifier else Modifier.testTag(subTag)))
+    under?.invoke()
+}
+
+/** a row of a list that looks like one card: round corners only at its ends, a thin line between the rows */
+@Composable
+private fun Modifier.cell(first: Boolean, last: Boolean, line: androidx.compose.ui.graphics.Color, fill: androidx.compose.ui.graphics.Color) = this
+    .clip(RoundedCornerShape(topStart = if (first) 12.dp else 0.dp, topEnd = if (first) 12.dp else 0.dp, bottomStart = if (last) 12.dp else 0.dp, bottomEnd = if (last) 12.dp else 0.dp))
+    .background(fill).drawBehind {
+        val w = 1.dp.toPx(); val r = 12.dp.toPx(); val top = if (first) w / 2 else -2 * r; val bottom = if (last) size.height - w / 2 else size.height + 2 * r
+        drawRoundRect(line, androidx.compose.ui.geometry.Offset(w / 2, top), androidx.compose.ui.geometry.Size(size.width - w, bottom - top), androidx.compose.ui.geometry.CornerRadius(r), style = androidx.compose.ui.graphics.drawscope.Stroke(w))
+        if (!last) drawLine(line, androidx.compose.ui.geometry.Offset(0f, size.height), androidx.compose.ui.geometry.Offset(size.width, size.height), w)
+    }
+
 /** the switch of a slim line; the whole line can be tapped, so it needs no room of its own around it */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun SlimSwitch(on: Boolean, tag: String, onChange: (Boolean) -> Unit) =
+internal fun SlimSwitch(on: Boolean, tag: String, tint: androidx.compose.ui.graphics.Color = A.accent, onChange: (Boolean) -> Unit) =
     CompositionLocalProvider(androidx.compose.material3.LocalMinimumInteractiveComponentEnforcement provides false) {
-        Box(Modifier.size(42.dp, 28.dp), contentAlignment = Alignment.Center) { Box(Modifier.requiredSize(52.dp, 32.dp).scale(0.78f)) { AuraSwitch(on, tag, onChange) } }
+        Box(Modifier.size(42.dp, 28.dp), contentAlignment = Alignment.Center) { Box(Modifier.requiredSize(52.dp, 32.dp).scale(0.78f)) { AuraSwitch(on, tag, tint, onChange) } }
     }
 
-/** one of the two choices that are always there: Auto and the built-in model */
+/** the built-in model, as the first entry of the models */
 @Composable
-private fun BuiltInRow(name: String, sub: String, icon: Int, on: Boolean, tag: String, onClick: () -> Unit) =
-    SlimRow(icon, name, sub, on, Modifier.testTag(tag), onClick = onClick) { if (on) AIcon(R.drawable.ic_check, tint = A.accent, size = 18.dp) }
+private fun AuraOneRow(on: Boolean, onClick: () -> Unit) = Row(
+    Modifier.fillMaxWidth().padding(top = 4.dp).cell(true, true, A.border, if (on) A.bubble else androidx.compose.ui.graphics.Color.Transparent).clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp).testTag("aura-one"),
+    verticalAlignment = Alignment.CenterVertically,
+) {
+    AIcon(R.drawable.ic_sparkle, tint = A.accent, size = 19.dp)
+    Spacer(Modifier.width(11.dp))
+    Column(Modifier.weight(1f)) {
+        Text(com.aura.agent.net.AuraOne.MODEL, color = A.text, fontSize = 14.5.sp, fontWeight = FontWeight.Medium)
+        Text(AURA_ONE_SUB, color = A.dim, fontSize = 12.sp, lineHeight = 16.sp)
+    }
+    FreeBadge()
+    if (on) { Spacer(Modifier.width(8.dp)); AIcon(R.drawable.ic_check, tint = A.accent, size = 18.dp) }
+}
 
 /** true while the built-in model is in use and its requests for today are used up; it turns false by itself at midnight */
 @Composable
@@ -2012,14 +2058,24 @@ private fun ModelPicker(
                 Text(stringResource(R.string.choose_model), color = A.text, fontFamily = HeadFont, fontSize = 24.sp, modifier = Modifier.padding(vertical = 6.dp).weight(1f))
                 IconBtn(R.drawable.ic_refresh, { appCtx.refreshModels(true) }, tint = A.dim)
             }
+            val one = { onPick(com.aura.agent.net.AuraOne.ID, com.aura.agent.net.AuraOne.MODEL) }
+            val top: @Composable () -> Unit = {
+                Column {
+                    SheetLabel("AI MODELS")
+                    SlimRow(R.drawable.ic_bolt, "Auto", "Switches provider when busy", auto, Modifier.testTag("auto-row"), onClick = { if (!auto) onAuto() }) {
+                        SlimSwitch(auto, "auto-toggle") { if (it) onAuto() else if (providers.any { p -> p.id == activeProvider } && activeModel.isNotBlank()) onPick(activeProvider, activeModel) else one() }
+                    }
+                    IrisRow(irisOn, irisStrong, irisQuick, onIris, onIrisModels)
+                }
+            }
             if (providers.isEmpty()) {
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                BuiltInRow("Auto", "Switches to another provider when one is busy", R.drawable.ic_bolt, auto, "auto-row", onAuto)
-                BuiltInRow(com.aura.agent.net.AuraOne.MODEL, AURA_ONE_SUB, R.drawable.ic_sparkle, !auto, "aura-one") { onPick(com.aura.agent.net.AuraOne.ID, com.aura.agent.net.AuraOne.MODEL) }
-                IrisRow(irisOn, irisStrong, irisQuick, onIris, onIrisModels)
-                EffortSection(mode, onMode, plan, onPlan, core, coreReady, onCore, game, onGame, gameChat, lessons, onLessons)
-                Spacer(Modifier.height(16.dp))
-                PillButton("Use my own API key", onSetup, primary = false)
+                    top()
+                    EffortSection(mode, onMode, plan, onPlan, core, coreReady, onCore, game, onGame, gameChat, lessons, onLessons, team, teamSize, teamLead, onTeam)
+                    SheetLabel("MODELS")
+                    AuraOneRow(!auto, one)
+                    Spacer(Modifier.height(16.dp))
+                    PillButton("Use my own API key", onSetup, primary = false)
                 }
                 return@Column
             }
@@ -2035,28 +2091,24 @@ private fun ModelPicker(
                 }
             }
             LazyColumn(Modifier.weight(1f).testTag("model-list")) {
-                item(key = "auto") {
-                    BuiltInRow("Auto", "Switches to another provider when one is busy", R.drawable.ic_bolt, auto, "auto-row", onAuto)
+                if (q.isBlank()) {      // who searches wants to see models only
+                    item(key = "top") { top() }
+                    item(key = "effort") { EffortSection(mode, onMode, plan, onPlan, core, coreReady, onCore, game, onGame, gameChat, lessons, onLessons, team, teamSize, teamLead, onTeam) }
                 }
-                item(key = "aura-one") {
-                    BuiltInRow(com.aura.agent.net.AuraOne.MODEL, AURA_ONE_SUB, R.drawable.ic_sparkle, !auto && providers.none { it.id == activeProvider }, "aura-one") { onPick(com.aura.agent.net.AuraOne.ID, com.aura.agent.net.AuraOne.MODEL) }
-                }
-                item(key = "iris") { IrisRow(irisOn, irisStrong, irisQuick, onIris, onIrisModels) }
-                item(key = "effort") { EffortSection(mode, onMode, plan, onPlan, core, coreReady, onCore, game, onGame, gameChat, lessons, onLessons) }
-                item(key = "team") { TeamRow(team, teamSize, teamLead, onTeam) }
-                item(key = "price-filter") { PriceFilterRow(priceFilter, onPriceFilter, Modifier.padding(top = 6.dp)) }
+                item(key = "price-filter") { Column { SheetLabel("MODELS"); PriceFilterRow(priceFilter, onPriceFilter) } }
+                if (priceFilter != "paid" && com.aura.agent.net.AuraOne.MODEL.contains(q.trim(), true)) item(key = "aura-one") { AuraOneRow(!auto && providers.none { it.id == activeProvider }, one) }
                 providers.forEach { p ->
                     val models = (p.models + p.defaultModel).filter { it.isNotBlank() }.distinct().filter { q.isBlank() || it.contains(q, true) }.filter { m -> p.fitsPrice(m, priceFilter) }.filter { m -> com.aura.agent.net.ModelGuard.reason(p, m) == null || (!auto && p.id == activeProvider && m == activeModel) }
                     if (models.isNotEmpty()) {
                         item(key = "h-${p.id}") {
                             Text(p.name.uppercase(), color = A.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium, modifier = Modifier.padding(top = 14.dp, bottom = 4.dp, start = 4.dp))
                         }
-                        items(models, key = { "${p.id}/$it" }) { m ->
+                        itemsIndexed(models, key = { _, it -> "${p.id}/$it" }) { at, m ->
                             val sel = !auto && p.id == activeProvider && m == activeModel
                             val why = com.aura.agent.net.ModelGuard.reason(p, m)
                             Row(
-                                Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(if (sel) A.bubble else androidx.compose.ui.graphics.Color.Transparent)
-                                    .clickable(enabled = why == null) { onPick(p.id, m) }.padding(horizontal = 12.dp, vertical = 13.dp),
+                                Modifier.fillMaxWidth().cell(at == 0, at == models.lastIndex, A.border, if (sel) A.bubble else androidx.compose.ui.graphics.Color.Transparent)
+                                    .clickable(enabled = why == null) { onPick(p.id, m) }.padding(horizontal = 14.dp, vertical = 11.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f)) {
@@ -2077,49 +2129,59 @@ private fun ModelPicker(
 }
 
 /**
- * How hard the AI thinks (its effort), picked in the model sheet like the model itself: four steps in one row with what the
- * chosen one does under it, CoreCode (the most precise way to write code, with the strongest models) and Plan first (look and plan,
- * change nothing until the user approves) below.
+ * How hard the AI thinks (its effort), picked in the model sheet like the model itself: the levels in one row, the last one is CoreCode
+ * (the most precise way to write code, with the strongest models). Below, the abilities: Core Killer (the strictest way to find and repair
+ * faults, in place of the level), Ultra Game Dev, Plan first (change nothing until the user approves) and the team.
  */
 @Composable
 private fun EffortSection(
     mode: com.aura.agent.agent.ThinkMode, onMode: (com.aura.agent.agent.ThinkMode) -> Unit, plan: Boolean, onPlan: (Boolean) -> Unit,
-    core: Boolean = false, coreReady: Boolean = false, onCore: (Boolean) -> Unit = {}, game: Boolean = false, onGame: (Boolean) -> Unit = {}, gameChat: Boolean = false, lessons: Int = 0, onLessons: () -> Unit = {},
+    core: Boolean, coreReady: Boolean, onCore: (Boolean) -> Unit, game: Boolean, onGame: (Boolean) -> Unit, gameChat: Boolean, lessons: Int, onLessons: () -> Unit,
+    team: String?, teamSize: Int, teamLead: String?, onTeam: () -> Unit,
 ) {
-    // CoreCode: only with the strongest models; with another model the switch waits and the effort chosen here is used
-    val live = core && coreReady
     val killer = mode == com.aura.agent.agent.ThinkMode.KILLER
-    Column(Modifier.fillMaxWidth().padding(top = 9.dp).testTag("effort")) {
-        Row(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(if (gameChat) "EFFORT FOR GAMES" else "EFFORT", color = A.dim, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
-            Spacer(Modifier.width(8.dp))
-            Text(if (killer) mode.label + ": " + mode.blurb + (if (live) " It is used in place of CoreCode." else "")
-                else if (live) "Used when CoreCode is off" else mode.blurb,
-                color = A.dim, fontSize = 11.5.sp, lineHeight = 15.sp, maxLines = if (killer) 2 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).testTag("effort-blurb"))
-        }
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.bubble).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
-            com.aura.agent.agent.ThinkMode.PICKER.forEach { m ->
-                val sel = m == mode
+    val live = core && coreReady && !killer
+    var need by remember { mutableStateOf(false) }      // CoreCode was tapped with a model that cannot do it
+    Column(Modifier.fillMaxWidth().testTag("effort")) {
+        SheetLabel(if (gameChat) "EFFORT FOR GAMES" else "EFFORT", when {
+            need && !coreReady -> "CoreCode needs one of the strongest models: pick one first"
+            killer -> "Core Killer is on and decides. Pick a level to switch it off"
+            live -> "Most precise way to write code"
+            else -> mode.blurb
+        }, "effort-blurb", 2)
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).border(1.dp, A.border, RoundedCornerShape(12.dp)).padding(3.dp)) {
+            (com.aura.agent.agent.ThinkMode.PICKER - com.aura.agent.agent.ThinkMode.KILLER + com.aura.agent.agent.ThinkMode.CORE).forEach { m ->
+                val isCore = m == com.aura.agent.agent.ThinkMode.CORE
+                val sel = if (isCore) live else !live && m == mode
                 Box(
-                    Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (sel) A.surface else androidx.compose.ui.graphics.Color.Transparent)
-                        .then(if (sel) Modifier.border(1.dp, A.border, RoundedCornerShape(10.dp)) else Modifier)
-                        .clickable { onMode(m) }.padding(vertical = 6.dp).testTag("effort-" + m.id),
+                    Modifier.weight(if (isCore || m == com.aura.agent.agent.ThinkMode.MEDIUM) 1.25f else 1f).clip(RoundedCornerShape(9.dp)).background(if (sel) A.accent else androidx.compose.ui.graphics.Color.Transparent)
+                        .clickable {
+                            need = isCore && !coreReady
+                            if (!isCore) { if (core) onCore(false); onMode(m) }
+                            else if (coreReady) { if (killer) onMode(com.aura.agent.agent.ThinkMode.HIGH); onCore(true) }
+                        }.padding(vertical = 7.dp).testTag("effort-" + m.id),
                     contentAlignment = Alignment.Center,
                 ) {
-                    // the row is narrow on a phone: Core Killer shows as "Killer" here, its full name is in the line below
-                    Text(if (m == com.aura.agent.agent.ThinkMode.KILLER) "Killer" else m.label, color = if (sel) A.text else A.dim, fontSize = 14.sp, fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal, maxLines = 1)
+                    Text(m.label, color = if (sel) A.onAccent else if (isCore && !coreReady) A.dim.copy(alpha = 0.6f) else A.text, fontSize = 13.5.sp, fontWeight = if (sel) FontWeight.Medium else FontWeight.Normal, maxLines = 1)
                 }
             }
         }
-        SlimRow(R.drawable.ic_terminal, com.aura.agent.agent.CoreCode.NAME, if (coreReady) "Most precise way to write code" else "Needs one of the strongest models", live, Modifier.testTag("corecode"),
-            enabled = coreReady, subTag = "corecode-note", onClick = { onCore(!core) }) { if (coreReady) SlimSwitch(core, "corecode-toggle") { onCore(it) } }
-        SlimRow(R.drawable.ic_gamepad, com.aura.agent.agent.GameDev.NAME, if (gameChat && !game) "On: you asked for a game" else "Builds and plays your game", gameChat, Modifier.testTag("gamedev"),
-            subTag = if (gameChat && !game) "gamedev-auto" else "", onClick = { onGame(!game) },
-            under = if (lessons == 0) null else ({
-                Text(if (lessons == 1) "Learned 1 thing from you · View" else "Learned $lessons things from you · View", color = A.accent, fontSize = 12.sp,
-                    modifier = Modifier.padding(start = 33.dp, bottom = 4.dp).clip(RoundedCornerShape(6.dp)).clickable(onClick = onLessons).padding(horizontal = 6.dp, vertical = 4.dp).testTag("gamedev-lessons"))
-            })) { SlimSwitch(game, "gamedev-toggle") { onGame(it) } }
-        SlimRow(R.drawable.ic_tasks, "Plan first", "Shows a plan, waits for your OK", plan, onClick = { onPlan(!plan) }) { SlimSwitch(plan, "plan-toggle") { onPlan(it) } }
+        SheetLabel("CAPABILITIES")
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            val flip = { onMode(if (killer) com.aura.agent.agent.ThinkMode.HIGH else com.aura.agent.agent.ThinkMode.KILLER) }
+            CapCard(R.drawable.ic_terminal, com.aura.agent.agent.ThinkMode.KILLER.label, "Finds the root cause of bugs and checks every line", killer, Modifier.weight(1f).testTag("killer"), onClick = flip) { SlimSwitch(killer, "killer-toggle") { flip() } }
+            CapCard(R.drawable.ic_gamepad, com.aura.agent.agent.GameDev.NAME, if (gameChat && !game) "On: you asked for a game" else "Builds games and tests them itself before you get them", gameChat, Modifier.weight(1f).testTag("gamedev"),
+                subTag = if (gameChat && !game) "gamedev-auto" else "",
+                under = if (lessons == 0) null else ({
+                    Text(if (lessons == 1) "Learned 1 thing · View" else "Learned $lessons things · View", color = A.accent, fontSize = 12.sp,
+                        modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onLessons).padding(vertical = 4.dp).testTag("gamedev-lessons"))
+                }), onClick = { onGame(!game) }) { SlimSwitch(game, "gamedev-toggle") { onGame(it) } }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp).height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CapCard(R.drawable.ic_tasks, "Plan first", "Shows a plan and waits for your OK", plan, Modifier.weight(1f), onClick = { onPlan(!plan) }) { SlimSwitch(plan, "plan-toggle") { onPlan(it) } }
+            CapCard(R.drawable.ic_team, "Team", if (team == null) "Off: one AI does everything" else "$team · $teamSize member${if (teamSize == 1) "" else "s"}, led by ${teamLead ?: "the AI"}",
+                team != null, Modifier.weight(1f).testTag("team-row"), subTag = "team-row-sub", onClick = onTeam) { AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 16.dp) }
+        }
     }
 }
 

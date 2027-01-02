@@ -67,6 +67,12 @@ class LiveResearchTest {
             assertEquals("FROM GATEWAY /api/research?q=kotlin%202.3%20news", r[0].jsonPrimitive.content)
             assertFalse("not an error", r[1].jsonPrimitive.boolean)
             assertEquals("FROM GATEWAY /api/search?q=node%20lts", out["search"]!!.jsonArray[0].jsonPrimitive.content)
+            val live = out["live"]!!.jsonArray.map { it.jsonPrimitive.content }
+            assertTrue(live[0], "1. T\n   https://www.a.example/x\n   Source: a.example\n   s" in live[0] && "file:" !in live[0]); assertTrue(live[1], "a.example" in live[1])
+            assertTrue(live[2], live[2].startsWith("FROM GATEWAY")); assertTrue(live[3], live[3].startsWith("FROM GATEWAY"))
+            assertEquals("the live search limit is reached, free again in about 10 min", live[4])
+            assertEquals("kept answers, one more try, then left alone", "[1,3,4]", out["asked"].toString())
+            assertTrue("a key has its own quota", "a.example" in live[5]); assertEquals("Bearer sk-gl-fake", out["auth"]!!.jsonArray.last().jsonPrimitive.content)
         } finally { dir.deleteRecursively() }
     }
 }

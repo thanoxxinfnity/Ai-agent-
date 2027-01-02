@@ -38,12 +38,6 @@ fun teamName(active: String, teams: List<AiTeam>): String? = when (active) {
     else -> teams.firstOrNull { it.id == active }?.name
 }
 
-/** The row in the model sheet: which team the AI leads. Tapping it opens the team sheet. */
-@Composable
-internal fun TeamRow(name: String?, members: Int, lead: String? = null, onClick: () -> Unit) =
-    SlimRow(R.drawable.ic_team, "Team", if (name == null) "Off: one AI does everything" else "$name · $members member${if (members == 1) "" else "s"}, led by ${lead ?: "the AI"}",
-        name != null, Modifier.testTag("team-row"), subTag = "team-row-sub", onClick = onClick) { AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 16.dp) }
-
 /**
  * Pick who works on the user's tasks: the AI alone, the Auto team (the AI forms a team from the strongest models and leads it),
  * or one of the user's own teams, which are made and changed here too.
