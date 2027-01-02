@@ -4,6 +4,7 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import com.aura.agent.agent.Iris
 import com.aura.agent.agent.IrisMap
+import com.aura.agent.agent.IrisThing
 import com.aura.agent.data.*
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.*
@@ -77,12 +78,34 @@ class IrisTest {
         // many rounds: the map and what the boss reads stay short
         repeat(40) { Iris.add(m, steps("""[{"title":"S","role":"scout","task":"${"long ".repeat(500)}"}]""")); m.steps.last().apply { status = "done"; result = "r".repeat(700); notes = List(6) { "n$it".padEnd(200, 'x') } } }
         assertEquals(Iris.KEEP, m.steps.size)
-        assertTrue("an agent's notes are capped", Iris.brief(m, m.steps.last().copy(needs = m.steps.take(8).map { it.id })).length < Iris.CONTEXT_MAX + 3500)
+        assertTrue("an agent's notes are capped", Iris.brief(m, m.steps.last().copy(needs = m.steps.take(8).map { it.id })).length < Iris.CONTEXT_MAX + Iris.MAP_MAX + 3500)
         assertEquals(m, Iris.decode(Iris.encode(m)))
         // reports: the JSON wherever it stands, plain words, and nothing
         val r = Iris.report("<think>hm</think>Ready. {\"status\":\"done\",\"result\":\"ok\",\"notes\":[\"a\",\"a\",\"b\"],\"files\":\"x.kt\"}")
         assertTrue(r.ok); assertEquals(listOf("a", "b"), r.notes); assertEquals(listOf("x.kt"), r.files)
         assertTrue(Iris.report("It works").ok); assertFalse(Iris.report("").ok); assertFalse(Iris.report("{\"status\":\"partial\",\"result\":\"half\"}").ok)
+    }
+
+    @Test fun findings_meet_on_the_map_and_the_boss_is_told_what_is_open() {
+        val m = IrisMap(goal = "g")
+        fun found(vararg t: IrisThing) = t.toList()
+        Iris.learn(m, "1", found(IrisThing("login()", "function", "checks the password", listOf("is in -> src/Auth.kt", "calls -> TokenStore"))), emptyList())
+        Iris.learn(m, "2", found(IrisThing("`login`", "", "line 40"), IrisThing("Session", "class", "is opened by login()")), listOf("Auth.kt"))
+        assertEquals(listOf("login()", "src/Auth.kt", "TokenStore", "Session"), m.things.map { it.name })
+        assertEquals("line 40; checks the password", m.things[0].about); assertEquals(listOf("1", "2"), m.things[0].steps)
+        assertTrue("two agents, one link", m.links.any { it.from == "Session" && it.to == "login()" && it.how == "goes with" })
+        val near = Iris.around(m, emptyList(), "change TokenStore", 3000)
+        assertTrue(near, near.startsWith("- TokenStore") && "- login()" in near && "Session" !in near)
+        repeat(300) { Iris.learn(m, "3", found(IrisThing("thing$it", "file", "x", listOf("uses -> other$it"))), emptyList()) }
+        assertTrue(m.things.size <= Iris.THINGS && m.links.size <= Iris.LINKS && m.links.all { l -> m.things.any { it.name == l.from } && m.things.any { it.name == l.to } })
+        val r = Iris.report("x {\"status\":\"done\",\"result\":\"a } b\",\"found\":[{\"name\":\"f()\",\"links\":[\"in -> a.kt\"]},{\"kind\":\"x\"}]} y")
+        assertTrue(r.ok); assertEquals("a } b", r.result); assertEquals(listOf("f()"), r.found.map { it.name })
+        // the loop: open while a step failed or nobody tried what was made
+        val n = IrisMap(); assertNull(Iris.endNote(n))
+        Iris.add(n, Json.parseToJsonElement("""[{"title":"Make","role":"coder","task":"t"}]""")); assertTrue("not done" in Iris.endNote(n)!!)
+        n.steps[0].status = "failed"; assertTrue("failed" in Iris.endNote(n)!!)
+        n.steps[0].status = "done"; assertTrue("Nobody has tried" in Iris.endNote(n)!!)
+        Iris.add(n, Json.parseToJsonElement("""[{"title":"Try","role":"tester","task":"t"}]""")); n.steps[1].status = "done"; assertNull(Iris.endNote(n))
     }
 
     @Test fun on_the_phone_the_boss_only_plans_and_each_step_gets_a_fresh_agent() {
@@ -129,6 +152,7 @@ class IrisTest {
             while (System.currentTimeMillis() < end && app.runner.active.value.isNotEmpty()) Thread.sleep(30)
             Thread.sleep(200)
             val msgs = runBlocking { app.db.dao().messagesOnce(chat) }
+            assertTrue("sent back once: nobody tried it", msgs.count { it.role == "note" && "Nobody has tried" in it.content } == 1)
             assertEquals(msgs.joinToString("\n") { it.role + ": " + it.content.take(300) }, "Painted in teal.", msgs.last { it.role == "assistant" }.content)
             fun names(b: JsonObject) = b["tools"]!!.jsonArray.map { it.jsonObject["function"]!!.jsonObject["name"]!!.jsonPrimitive.content }.toSet()
             assertEquals(setOf(Iris.RUN, Iris.NOTES, "ask_user"), names(boss.first()))
@@ -167,7 +191,7 @@ class IrisTest {
             fun result(k: String) = run(k)["results"]!!.jsonArray.last().jsonPrimitive.content
             fun agents(k: String) = run(k)["agents"]!!.jsonArray.map { it.jsonObject }
             fun JsonObject.t(k: String) = this[k]!!.let { if (it is JsonPrimitive) it.content else it.toString() }
-            for (k in listOf("build", "fail", "resume", "busy", "bad")) { assertTrue(k, run(k)["done"]!!.jsonPrimitive.boolean); assertEquals(k, "[]", run(k)["errors"].toString()) }
+            for (k in listOf("build", "fail", "resume", "busy", "loop", "bad")) { assertTrue(k, run(k)["done"]!!.jsonPrimitive.boolean); assertEquals(k, "[]", run(k)["errors"].toString()) }
             // the boss has three tools, and the code refuses any other
             assertEquals("[\"ask_user\",\"iris_notes\",\"iris_run\"]", run("build")["boss"]!!.jsonArray[0].jsonObject["tools"].toString())
             assertTrue(run("build")["results"]!!.jsonArray[0].jsonPrimitive.content.startsWith("ERROR: in Iris mode you only plan, so bash did not run"))
@@ -189,6 +213,16 @@ class IrisTest {
             assertTrue(result("resume"), result("resume").startsWith("2 of 2 steps done."))
             // the quick model is down: the strong one does the step; a scout's command that changes something is refused
             assertTrue(result("busy"), "seen by big-pro" in result("busy")); assertFalse(o["by_scout"]!!.jsonPrimitive.boolean)
+            // the loop: "done" before anybody tried it sends the boss back to plan a test
+            assertEquals("Done and tried.", run("loop")["texts"]!!.jsonArray.last().jsonPrimitive.content)
+            assertEquals(listOf("who checks", "who stores", "fix the store", "try the fix"), agents("loop").filter { it["roles"]!!.jsonArray.size == 1 }.map { a -> listOf("who checks", "who stores", "fix the store", "try the fix").last { it in a.t("first").substringAfter("Your step") } })
+            // the map: what two agents found meets, and the next agent gets that part of it
+            val map = o["loop_map"]!!.jsonObject
+            assertEquals("Auth.kt is one thing, not two", listOf("login()", "src/Auth.kt", "TokenStore", "fix.txt").take(3), map["things"]!!.jsonArray.map { it.jsonObject.t("name") })
+            assertTrue(map["links"].toString(), "{\"from\":\"TokenStore\",\"how\":\"goes with\",\"to\":\"login()\"}" in map["links"].toString())
+            val fixer = agents("loop").first { "fix the store" in it.t("first") }.t("first")
+            assertTrue(fixer, "- TokenStore (class): filled by login" in fixer && "goes with -> login()" in fixer && "checks the password {twice}; is in -> src/Auth.kt" in fixer)
+            Iris.update("m", run("loop")["live"]!!.jsonArray.last().jsonObject); assertEquals(3, Iris.live.value["m"]!!.things); assertEquals(2, Iris.live.value["m"]!!.linked)
             assertTrue(result("bad"), result("bad").startsWith("ERROR: nothing was run.") && "nowhere" in result("bad")); assertTrue(agents("bad").isEmpty())
         } finally { reset(); dir.deleteRecursively() }
     }

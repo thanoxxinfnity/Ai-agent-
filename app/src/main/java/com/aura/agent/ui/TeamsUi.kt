@@ -40,26 +40,9 @@ fun teamName(active: String, teams: List<AiTeam>): String? = when (active) {
 
 /** The row in the model sheet: which team the AI leads. Tapping it opens the team sheet. */
 @Composable
-internal fun TeamRow(name: String?, members: Int, lead: String? = null, onClick: () -> Unit) {
-    Row(
-        Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp)).background(if (name != null) A.bubble else Color.Transparent)
-            .border(1.dp, if (name != null) A.accent.copy(alpha = 0.6f) else A.border, RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp).testTag("team-row"),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        AIcon(R.drawable.ic_team, tint = A.accent, size = 20.dp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text("Team", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text(
-                if (name == null) "Off: one AI does everything. Tap to let it lead a team of AIs on big tasks."
-                else "$name · $members member${if (members == 1) "" else "s"}, led by ${lead ?: "the AI"}",
-                color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.testTag("team-row-sub"),
-            )
-        }
-        AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 16.dp)
-    }
-}
+internal fun TeamRow(name: String?, members: Int, lead: String? = null, onClick: () -> Unit) =
+    SlimRow(R.drawable.ic_team, "Team", if (name == null) "Off: one AI does everything" else "$name · $members member${if (members == 1) "" else "s"}, led by ${lead ?: "the AI"}",
+        name != null, Modifier.testTag("team-row"), subTag = "team-row-sub", onClick = onClick) { AIcon(R.drawable.ic_chevron_right, tint = A.dim, size = 16.dp) }
 
 /**
  * Pick who works on the user's tasks: the AI alone, the Auto team (the AI forms a team from the strongest models and leads it),

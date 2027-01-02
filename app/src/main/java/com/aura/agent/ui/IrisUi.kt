@@ -26,30 +26,15 @@ import com.aura.agent.MainVM
 import com.aura.agent.R
 import com.aura.agent.agent.Iris
 
-/** Iris in the model sheet: tap it to switch it on or off; while it is on, its two models are shown and can be changed. */
+/** Iris in the model sheet, one slim line: tap it to switch it on or off; while it is on, a second line shows its two models. */
 @Composable
-internal fun IrisRow(on: Boolean, strong: String, quick: String, onToggle: (Boolean) -> Unit, onModels: () -> Unit) = Column(
-    Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(14.dp)).background(if (on) A.bubble else Color.Transparent)
-        .border(1.dp, if (on) A.accent.copy(alpha = 0.6f) else A.border, RoundedCornerShape(14.dp)).animateContentSize().testTag("iris"),
-) {
-    Row(Modifier.fillMaxWidth().clickable { onToggle(!on) }.padding(start = 14.dp, end = 10.dp, top = 12.dp, bottom = 12.dp).testTag("iris-row"), verticalAlignment = Alignment.CenterVertically) {
-        AIcon(R.drawable.ic_eye, tint = A.accent, size = 20.dp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(Iris.NAME, color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-            Text(Iris.BLURB, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
+internal fun IrisRow(on: Boolean, strong: String, quick: String, onToggle: (Boolean) -> Unit, onModels: () -> Unit) =
+    SlimRow(R.drawable.ic_eye, Iris.NAME, Iris.BLURB, on, Modifier.testTag("iris"), onClick = { onToggle(!on) }, under = if (!on) null else ({
+        Row(Modifier.fillMaxWidth().clickable(onClick = onModels).padding(start = 39.dp, end = 12.dp, top = 2.dp, bottom = 8.dp).testTag("iris-models"), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (quick == strong) strong else "$strong + $quick", color = A.text, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).testTag("iris-pair"))
+            Text("Change", color = A.accent, fontSize = 12.5.sp)
         }
-        Spacer(Modifier.width(8.dp))
-        AuraSwitch(on, "iris-toggle") { onToggle(it) }
-    }
-    if (on) Row(Modifier.fillMaxWidth().clickable(onClick = onModels).padding(start = 46.dp, end = 14.dp, bottom = 12.dp).testTag("iris-models"), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Plans and hard steps: $strong", color = A.text, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("iris-strong"))
-            Text(if (quick == strong) "Simple steps: the same model" else "Simple steps: $quick", color = A.text, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.testTag("iris-quick"))
-        }
-        Text("Change", color = A.accent, fontSize = 13.sp)
-    }
-}
+    })) { SlimSwitch(on, "iris-toggle") { onToggle(it) } }
 
 /** Which model plans and does the hard steps, and which one the simple steps; Auto lets the app pick from the models the user has. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -83,7 +68,7 @@ internal fun IrisSheet(vm: MainVM, onDismiss: () -> Unit) {
             }
             row("Strong model", "Plans, codes, debugs and decides", Iris.strongLabel(vm.store, s), s.strongModel.isBlank(), "strong")
             row("Quick model", "Searches, reads logs and runs simple commands", Iris.quickLabel(vm.store, s), s.quickModel.isBlank(), "quick")
-            Text("Every step starts a fresh AI with an empty memory. It gets only its task and the notes it needs, and closes when the step is done.", color = A.dim, fontSize = 12.5.sp, lineHeight = 18.sp, modifier = Modifier.padding(4.dp))
+            Text("Any model fits in either slot; the crew, its tools and its map stay the same. Every step starts a fresh AI with an empty memory. It gets only its task and its part of the map, and closes when the step is done.", color = A.dim, fontSize = 12.5.sp, lineHeight = 18.sp, modifier = Modifier.padding(4.dp))
         }
     }
 }
@@ -116,11 +101,22 @@ internal fun IrisStrip(chatId: String?) {
         }
         if (open) Column(Modifier.padding(start = 14.dp, end = 12.dp, bottom = 10.dp).testTag("iris-steps"), verticalArrangement = Arrangement.spacedBy(5.dp)) {
             for (t in l.steps) Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(7.dp).clip(CircleShape).background(when (t.status) { "done" -> A.accent; "failed" -> A.danger; "running" -> A.text; else -> A.dim }))
+                Box(Modifier.size(12.dp), contentAlignment = Alignment.Center) {
+                    when (t.status) {
+                        "done" -> AIcon(R.drawable.ic_check, tint = A.accent, size = 12.dp)
+                        "failed" -> AIcon(R.drawable.ic_close, tint = A.danger, size = 12.dp)
+                        "running" -> Box(Modifier.size(8.dp).clip(CircleShape).background(A.accent))
+                        else -> Box(Modifier.size(8.dp).border(1.dp, A.dim, CircleShape))
+                    }
+                }
                 Spacer(Modifier.width(8.dp))
                 Text(t.title, color = A.text, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                 Spacer(Modifier.width(8.dp))
                 Text(t.role + (if (t.model.isNotBlank()) " · ${t.model}" else ""), color = A.dim, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.widthIn(max = 190.dp))
+            }
+            if (l.things > 0) {
+                Text("Map: ${l.things} found, ${l.linked} links", color = A.dim, fontSize = 12.sp, modifier = Modifier.padding(top = 3.dp).testTag("iris-map"))
+                for (x in l.links) Text(x, color = A.dim, fontSize = 11.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(start = 15.dp))
             }
         }
     }

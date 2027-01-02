@@ -7787,15 +7787,21 @@ def _own_picture(m):
 # ---------- Iris: a boss that only plans, and a fresh agent for every step ----------
 # The task's own model is the boss. It has no working tools: it writes a checklist (iris_run) and every step goes to a new agent with an
 # empty memory, which gets its task and the notes it needs, does that one job, hands in a short JSON report and is gone. Simple roles run on
-# the quick model the app sent, hard ones on the strong one; what the quick model could not do goes to the strong one. The reports are kept in
-# a small map of notes per chat (~/aura-work/.iris/<chat>.json), so an interrupted checklist goes on where it stopped. The phone's twin is
-# Iris.kt; the roles and the instructions come from there.
+# the quick model the app sent, hard ones on the strong one; what the quick model could not do goes to the strong one. What the agents find is
+# kept on one small map per chat (~/aura-work/.iris/<chat>.json): the steps, the things (files, functions, errors) and the links between them,
+# so findings of different agents meet and an interrupted checklist goes on where it stopped. After every run the boss plans on from the map
+# until the goal is reached or a limit ends it. The phone's twin is Iris.kt; the roles and the instructions come from there.
 IRIS_STEPS = 12          # steps in one call
 IRIS_KEEP = 30           # steps kept in the notes
 IRIS_QUICK_TURNS = 16
 IRIS_STRONG_TURNS = 40
-IRIS_CALLS = 400         # model calls in one run
+IRIS_CALLS = 400         # model calls for one request of the user
+IRIS_TOTAL = 60          # steps for one request, over all rounds of planning
+IRIS_THINGS, IRIS_LINKS = 80, 160   # on the map
 IRIS_CONTEXT = 5000      # characters of notes an agent gets
+IRIS_MAP = 3000          # and of the map
+IRIS_NEXT = ("Compare this with the user's goal. Something missing, broken or not tried yet? Plan the next steps from the map and call iris_run again. "
+             "Everything there and tried? Then answer the user.")
 IRIS_REFUSED = "ERROR: in Iris mode you only plan, so %s did not run. Give this to an agent as a step with iris_run."
 IRIS_OUT = ("Your turns for this step are used up. Do not call a tool. Write the one line of JSON now: status done only if the whole step is really "
             "done, else failed, with what is finished and what is still open in result and notes.")
@@ -7804,8 +7810,8 @@ IRIS_LOOK = {"read_file", "view_image", "list_dir", "search_files", "web_search"
              "browser_open"}
 IRIS_RUN_ONLY = IRIS_LOOK | {"job_stop", "send_file"}
 IRIS_TOOLS = [
-    _fn("iris_run", "Run a checklist: every step is done by a new specialist agent with an empty memory, one after another, and you get their short "
-        "notes back. New steps replace the ones not done yet. Without steps it goes on with the checklist that was interrupted.",
+    _fn("iris_run", "Run a checklist: every step is done by a new specialist agent with an empty memory, one after another. You get their notes and "
+        "the shared map back; plan the next round from it until the goal is reached. New steps replace the ones not done yet. Without steps it goes on with the checklist that was interrupted.",
         {"goal": {"type": "string", "description": "What the user wants in the end, in one or two sentences; every agent sees it"},
          "steps": {"type": "array", "description": "The checklist in the order it should run, at most %d steps" % IRIS_STEPS, "items": {
              "type": "object", "properties": {
@@ -7816,8 +7822,9 @@ IRIS_TOOLS = [
                  "needs": {"type": "array", "description": "ids of earlier steps whose notes this step needs", "items": {"type": "string"}},
                  "hard": {"type": "boolean", "description": "true to use the strong model for a quick role"}},
              "required": ["title", "role", "task"]}}}, []),
-    _fn("iris_notes", "Read the shared notes: every step so far with its state, result, notes and files. Give a step's number for only that one.",
-        {"step": {"type": "string", "description": "A step's number; leave out for all"}}, []),
+    _fn("iris_notes", "Read the shared map: every step so far with its result, and the things the agents found with their links. Give a step's number, or a name, for only that.",
+        {"about": {"type": "string", "description": "A file, function or other name: what the map knows about it and what is linked to it"},
+         "step": {"type": "string", "description": "A step's number; leave out for all"}}, []),
 ]
 _IRIS_WORDS = (("debugger", ("debug", "fix")), ("tester", ("test", "qa", "check")), ("reviewer", ("review", "critic", "judge", "audit")),
                ("researcher", ("research", "web")), ("scout", ("scout", "search", "explor", "find", "log", "read")),
@@ -7882,10 +7889,11 @@ def _iris_load(task):
         with open(_iris_path(task)) as f:
             m = json.load(f)
         if isinstance(m, dict) and isinstance(m.get("steps"), list):
+            m.setdefault("things", []), m.setdefault("links", [])
             return m
     except (OSError, ValueError):
         pass
-    return {"v": 1, "goal": "", "last": 0, "steps": []}
+    return {"v": 1, "goal": "", "last": 0, "steps": [], "things": [], "links": []}
 
 
 def _iris_save(task, m):
@@ -7940,15 +7948,130 @@ def _iris_add(co, m, raw):
 def _iris_report(text):
     """An agent's report. Plain text counts as its result; an empty answer is a failure."""
     s = _split_think(text or "")[0].strip()
-    for x in reversed(list(re.finditer(r"\{[^{}]*\}", s, re.S))):
+    for at in range(len(s) - 1, -1, -1):
+        if s[at] != "{":
+            continue
         try:
-            o = json.loads(x.group(0))
+            o = json.JSONDecoder(strict=False).raw_decode(s, at)[0]
         except ValueError:
             continue
         if isinstance(o, dict) and str(o.get("status") or "").lower() in ("done", "failed", "blocked", "partial"):
+            found = [{"name": _flat(x.get("name"), 120), "kind": _flat(x.get("kind"), 20), "about": _flat(x.get("about"), 200), "links": _iris_list(x.get("links"), 6, 160)}
+                     for x in (o.get("found") if isinstance(o.get("found"), list) else [])[:8] if isinstance(x, dict) and _flat(x.get("name"), 120)]
             return {"ok": str(o["status"]).lower() == "done", "result": _flat(o.get("result") or o.get("error"), 700),
-                    "notes": _iris_list(o.get("notes"), 6, 200), "files": _iris_list(o.get("files"), 12, 160)}
-    return {"ok": bool(s), "result": _flat(s, 700) or "It returned nothing.", "notes": [], "files": []}
+                    "notes": _iris_list(o.get("notes"), 6, 200), "files": _iris_list(o.get("files"), 12, 160), "found": found}
+    return {"ok": bool(s), "result": _flat(s, 700) or "It returned nothing.", "notes": [], "files": [], "found": []}
+
+
+def _ikey(name):
+    k = re.sub(r"^\./", "", str(name).strip().strip("`\"'"))
+    return (k[:-2] if k.endswith("()") else k).lower()
+
+
+def _ithing(m, name):
+    k = _ikey(name)
+    for t in m["things"]:
+        if _ikey(t["name"]) == k:
+            return t
+    near = [t for t in m["things"] if _ikey(t["name"]).endswith("/" + k) or k.endswith("/" + _ikey(t["name"]))]
+    return near[0] if len(near) == 1 else None
+
+
+def _imentions(text, name):
+    k = _ikey(name).rsplit("/", 1)[-1]
+    return len(k) >= 4 and re.search(r"(?<!\w)" + re.escape(k) + r"(?!\w)", text.lower()) is not None
+
+
+def _iput(m, name, kind, about, step):
+    name = name.strip().strip("`")
+    had = _ithing(m, name)
+    if had is None:
+        had = {"name": name, "kind": kind or ("file" if "/" in name or re.search(r"\.\w{1,5}$", name) else "thing"), "about": about, "steps": [step]}
+        m["things"].append(had)
+        return had
+    if len(name) > len(had["name"]) and "/" in name:
+        old, had["name"] = had["name"], name
+        for l in m["links"]:
+            for k in ("from", "to"):
+                l[k] = name if l[k] == old else l[k]
+    if had["kind"] == "thing" and kind:
+        had["kind"] = kind
+    if about and about not in had["about"]:
+        had["about"] = _flat(about + ("; " + had["about"] if had["about"] else ""), 240)   # the newest finding first
+    had["steps"] = list(dict.fromkeys(had["steps"] + [step]))[-8:]
+    return had
+
+
+def _ilink(m, a, how, b):
+    loose = how == "goes with"
+    if a is b or any(l["from"] == a["name"] and l["to"] == b["name"] and (l["how"] == how or loose) or loose and l["from"] == b["name"] and l["to"] == a["name"] for l in m["links"]):
+        return
+    m["links"] = [l for l in m["links"] if not (l["from"] == a["name"] and l["to"] == b["name"] and l["how"] == "goes with")] + [{"from": a["name"], "how": how, "to": b["name"]}]
+
+
+def _iris_learn(m, step, found, files):
+    """What an agent found goes on the map. A thing another agent found before is the same thing, so both findings meet there; and where the
+    words about one thing name another, the two are linked even when neither agent knew of the other."""
+    fresh = []
+    for f in found:
+        a = _iput(m, f["name"], f["kind"], f["about"], step)
+        fresh.append(a)
+        for l in f["links"]:
+            how, _, to = l.rpartition("->")
+            if to.strip():
+                _ilink(m, a, _flat(how, 40) or "goes with", _iput(m, _flat(to, 120), "", "", step))
+    fresh += [_iput(m, f, "file", "made or changed in step %s" % step, step) for f in files]
+    for a in fresh:
+        for b in m["things"]:
+            if a is not b and _imentions(a["about"], b["name"]):
+                _ilink(m, a, "goes with", b)
+            elif a is not b and _imentions(b["about"], a["name"]):
+                _ilink(m, b, "goes with", a)
+    while len(m["things"]) > IRIS_THINGS:
+        old = m["things"].pop(0)["name"]
+        m["links"] = [l for l in m["links"] if old not in (l["from"], l["to"])]
+    m["links"] = m["links"][-IRIS_LINKS:]
+
+
+def _iris_around(m, steps, text, most):
+    """the things that belong to these steps or are named in the text, and what is linked to them: one hop, not the whole map"""
+    seeds = [t for t in m["things"] if _imentions(text, t["name"])]
+    seeds += [t for t in m["things"] if t not in seeds and set(t["steps"]) & set(steps)]
+    names = {t["name"] for t in seeds}
+    seeds += [t for t in m["things"] if t["name"] not in names and any(l["from"] == t["name"] and l["to"] in names or l["to"] == t["name"] and l["from"] in names for l in m["links"])]
+    out = ""
+    for t in seeds:
+        line = "- %s (%s)%s%s" % (t["name"], t["kind"], ": " + t["about"] if t["about"] else "", "".join("; %s -> %s" % (l["how"], l["to"]) for l in m["links"] if l["from"] == t["name"]))
+        if len(out) + len(line) > most:
+            break
+        out += ("\n" if out else "") + line
+    return out
+
+
+def _iris_mapped(m, steps):
+    x = _iris_around(m, steps, "", IRIS_CONTEXT)
+    return "\nThe shared map (%d things, %d links):\n%s" % (len(m["things"]), len(m["links"]), x) if x else ""
+
+
+def _iris_end_note(task):
+    """The boss says it is finished: what the map says is still open, each reason once. None when nothing is."""
+    co, used = task.get("iris"), task.get("iris_spent") or {}
+    if not co or not 0 < used.get("steps", 0) < IRIS_TOTAL or len(used["noted"]) >= 4:
+        return None
+    m, note = _iris_load(task), None
+    left = [s for s in m["steps"] if s["status"] != "done"]
+    made = max([i for i, s in enumerate(m["steps"]) if (co["roles"].get(s["role"]) or {}).get("kind") == "work"] or [-1])
+    if left:
+        note = ("The goal is not reached yet: step %s (%s) is %s. Look at the map and plan the next steps with iris_run, another way if needed. Only when it truly "
+                "cannot go on, or the user has to decide something, tell the user plainly what is done and what is missing."
+                % (left[0]["id"], left[0]["title"], "failed" if left[0]["status"] == "failed" else "not done"))
+    elif made >= 0 and not any(s["role"] in ("tester", "reviewer") for s in m["steps"][made + 1:]):
+        note = ("Nobody has tried what step %s (%s) made. Run a tester step on it with iris_run; if it finds a fault, a debugger step follows, until it works."
+                % (m["steps"][made]["id"], m["steps"][made]["title"]))
+    if note is None or note in used["noted"]:
+        return None
+    used["noted"].append(note)
+    return note
 
 
 def _iris_brief(m, step, again=""):
@@ -7962,6 +8085,9 @@ def _iris_brief(m, step, again=""):
         b.append(("Notes from earlier steps:\n" + "\n".join(
             "- Step %s, %s%s: %s%s%s" % (s["id"], s["title"], " (failed)" if s["status"] == "failed" else "", s["result"], "".join("\n  * " + x for x in s["notes"]),
                                          "\n  Files: " + ", ".join(s["files"]) if s["files"] else "") for s in need))[:IRIS_CONTEXT])
+    near = _iris_around(m, [s["id"] for s in need], step["title"] + " " + step["task"], IRIS_MAP)
+    if near:
+        b.append("From the shared map (what is known, and how it is linked):\n" + near)
     b.append("Your step: %s\n%s" % (step["title"], step["task"]))
     if again:
         b.append("Another agent tried this step before you and did not finish it. Its notes: %s\nCheck what is really there, then finish the step; "
@@ -7991,9 +8117,12 @@ def _iris_notes(task, a):
     m = _iris_load(task)
     if not m["steps"]:
         return "There are no notes in this chat yet.", False
+    about = str(a.get("about") or "").strip()
+    if about:
+        return _iris_around(m, [], about, IRIS_CONTEXT) or 'The map knows nothing about "%s" yet.' % about[:80], False
     want = re.sub(r"\D", "", str(a.get("step") or ""))
     if not want:
-        return "Goal: %s\n%s" % (m.get("goal", ""), _iris_told(co, m)), False
+        return "Goal: %s\n%s%s" % (m.get("goal", ""), _iris_told(co, m), _iris_mapped(m, [s["id"] for s in m["steps"]])), False
     one = [s for s in m["steps"] if s["id"] == want]
     return (_iris_told(co, {"steps": one}), False) if one else ("ERROR: there is no step %s." % want, True)
 
@@ -8002,6 +8131,9 @@ def _iris_run(task, a):
     co = task.get("iris")
     if not co:
         return "ERROR: Iris is switched off. Do the work yourself.", True
+    used = task.setdefault("iris_spent", {"steps": 0, "calls": 0, "noted": []})   # for the whole request: the loop of plan and work always ends
+    if used["steps"] >= IRIS_TOTAL:
+        return ('ERROR: the limit of %d steps for one request is reached. Tell the user what is done and what is open; they can say "continue".' % IRIS_TOTAL), True
     m = _iris_load(task)
     for s in m["steps"]:   # cut short by a stop or a restart
         if s["status"] == "running":
@@ -8023,21 +8155,26 @@ def _iris_run(task, a):
         m["goal"] = goal
     todo = [s for s in m["steps"] if s["status"] == "todo"]
     ids = {s["id"] for s in todo}
-    used = [0]
     why = ""
 
     def show(state):
         _iris_save(task, m)
         _agent_event(task, {"t": "iris", "d": {"state": state, "steps": [
             {"id": s["id"], "title": s["title"], "role": co["roles"][s["role"]]["name"] if s["role"] in co["roles"] else s["role"], "status": s["status"],
-             "model": s["model"], "quick": s["quick"]} for s in todo]}})
+             "model": s["model"], "quick": s["quick"]} for s in todo], "map": {
+                "things": len(m["things"]), "linked": len(m["links"]),
+                "links": ["%s %s %s" % (l["from"].rsplit("/", 1)[-1], l["how"], l["to"].rsplit("/", 1)[-1]) for l in m["links"][-4:]]}}})
 
     try:
         for s in todo:
             if task.get("inbox"):
                 why = "The user wrote a new message, so the run stopped before step %s. Read it; call iris_run without steps to go on." % s["id"]
                 break
-            if used[0] >= IRIS_CALLS:
+            if used["steps"] >= IRIS_TOTAL:
+                why = "The run stopped before step %s: %d steps are the limit for one request. Tell the user what is done and what is open." % (s["id"], IRIS_TOTAL)
+                break
+            used["steps"] += 1
+            if used["calls"] >= IRIS_CALLS:
                 why = "The run stopped before step %s: it used %d model calls. Tell the user; call iris_run without steps to go on." % (s["id"], IRIS_CALLS)
                 break
             _iris_step(task, co, m, s, used, hide, lambda: show("running"))
@@ -8052,7 +8189,7 @@ def _iris_run(task, a):
         raise
     done = sum(1 for s in todo if s["status"] == "done")
     show("done" if done == len(todo) else "failed" if any(s["status"] == "failed" for s in todo) else "stopped")
-    return "%d of %d steps done.\n%s%s" % (done, len(todo), _iris_told(co, m, ids), "\n" + why if why else ""), False
+    return "%d of %d steps done.\n%s%s" % (done, len(todo), _iris_told(co, m, ids), _iris_mapped(m, ids) + "\n" + (why or IRIS_NEXT)), False
 
 
 def _iris_step(task, co, m, s, used, hide, show):
@@ -8068,11 +8205,12 @@ def _iris_step(task, co, m, s, used, hide, show):
         try:
             r = _iris_agent(task, co, role, pick, strong, _iris_brief(m, s, again), used)
         except RuntimeError as e:
-            r = {"ok": False, "result": "No model answered: %s" % str(e)[:300], "notes": [], "files": []}
+            r = {"ok": False, "result": "No model answered: %s" % str(e)[:300], "notes": [], "files": [], "found": []}
         s["result"], s["notes"] = _hide(r["result"], hide), [_hide(x, hide) for x in r["notes"]]
         s["files"] = list(dict.fromkeys(s["files"] + r["files"]))[-12:]
+        _iris_learn(m, s["id"], [{k: [_hide(x, hide) for x in v] if isinstance(v, list) else _hide(v, hide) for k, v in f.items()} for f in r["found"]], [_hide(x, hide) for x in r["files"]])
         s["status"] = "done" if r["ok"] else "failed"
-        if r["ok"] or used[0] >= IRIS_CALLS:
+        if r["ok"] or used["calls"] >= IRIS_CALLS:
             break
         again = "; ".join([s["result"]] + s["notes"])
     show()
@@ -8101,7 +8239,7 @@ def _iris_agent(task, co, role, pick, strong, brief, used):
         nonlocal spec
         if task["cancel"]:
             raise Cancelled()
-        used[0] += 1
+        used["calls"] += 1
         try:
             resp = _llm_call(spec, system, msgs, sub, tools=with_tools)
         except RuntimeError:
@@ -8114,7 +8252,7 @@ def _iris_agent(task, co, role, pick, strong, brief, used):
 
     def report(text):
         r = _iris_report(text)
-        return r if worked else {"ok": False, "result": "No tool was used, so nothing was done. " + r["result"], "notes": r["notes"], "files": []}
+        return r if worked else {"ok": False, "result": "No tool was used, so nothing was done. " + r["result"], "notes": r["notes"], "files": [], "found": []}
 
     for step in range(IRIS_STRONG_TURNS if pick is strong else IRIS_QUICK_TURNS):
         _company_compact(msgs)
@@ -8741,7 +8879,7 @@ def _agent_run(tid):
                 if quiet and task.get("gate") is not None and not cut and not premature and not task.get("inbox") and task.get("test_notes", 0) < 20:
                     test_note = task["gate"].note(bool(task.get("no_eyes")))   # "it is all done" does not count before the game was played and looked at
                 elif not calls and not cut and not quiet and not premature and not task.get("inbox") and task.get("test_notes", 0) < (20 if task.get("gate") is not None else 4):
-                    test_note = (task["gate"].note(bool(task.get("no_eyes"))) if task.get("gate") is not None and not _ask_menu(_split_think(text)[0]) else None) or (wg.note() if wg is not None else None) or _web_artifact(task, _split_think(text)[0])
+                    test_note = (task["gate"].note(bool(task.get("no_eyes"))) if task.get("gate") is not None and not _ask_menu(_split_think(text)[0]) else None) or (wg.note() if wg is not None else None) or (None if _ask_menu(_split_think(text)[0]) else _iris_end_note(task)) or _web_artifact(task, _split_think(text)[0])
                     premature = bool(test_note)
                 if stall and not test_note and task.get("stalls", 0):
                     premature = True   # the same announcement is not shown again and again

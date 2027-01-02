@@ -30,18 +30,20 @@ class IrisUiTest : UiBase() {
         rule.runOnUiThread { vm().openChat("ir") }; rule.waitForIdle()
         rule.runOnUiThread {
             Iris.update("ir", Json.parseToJsonElement("""{"state":"running","steps":[{"id":"1","title":"Read the project","role":"Scout","status":"done","model":"small-mini","quick":true},
-                {"id":"2","title":"Write the cart screen","role":"Coder","status":"running","model":"deep-coder"},{"id":"3","title":"Try the app","role":"Tester","status":"todo","model":""}]}""").jsonObject)
+                {"id":"2","title":"Write the cart screen","role":"Coder","status":"running","model":"deep-coder"},{"id":"3","title":"Try the app","role":"Tester","status":"todo","model":""}],"map":{"things":9,"linked":12,"links":["login() is in Auth.kt","CartScreen calls TokenStore"]}}""").jsonObject)
         }
         rule.waitForIdle()
         assertEquals("Iris · 1 of 3 done", value("iris-strip-text")); assertEquals("Coder: Write the cart screen", value("iris-strip-now"))
         rule.onNodeWithTag("iris-strip-text", useUnmergedTree = true).performClick(); rule.waitForIdle()
+        assertEquals("Map: 9 found, 12 links", value("iris-map"))
         screenAll("build/iris-strip.png")
         click("model-chip")
         rule.onNodeWithTag("model-list").performScrollToNode(hasTestTag("iris")); rule.waitForIdle()
         assertTrue(rule.onAllNodesWithTag("iris-models").fetchSemanticsNodes().isEmpty())
-        click("iris-row")
+        click("iris-toggle")
         assertEquals(Iris.ID, vm().extras.activeTeam.value)
-        assertEquals("Plans and hard steps: big-pro", value("iris-strong")); assertEquals("Simple steps: small-mini", value("iris-quick"))
+        assertEquals("big-pro + small-mini", value("iris-pair"))
+        assertTrue("slim", rule.onNodeWithTag("iris", useUnmergedTree = true).fetchSemanticsNode().size.height < 90 * 3)
         screenAll("build/iris-sheet.png")
         click("iris-models"); assertTrue(text("Iris models")); screenAll("build/iris-models.png")
         click("iris-pick-strong"); click("iris-strong-pick-deep-coder")

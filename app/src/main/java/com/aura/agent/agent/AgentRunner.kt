@@ -139,7 +139,7 @@ class AgentRunner(private val app: App) {
         var failed: String? = null
         var assistantId: String? = null
         val turnId = dao.messagesOnce(chatId).lastOrNull { it.role == "user" }?.id ?: chatId
-        val state = RunState().also { it.turnId = turnId; runStates[chatId] = it }
+        val state = RunState().also { it.turnId = turnId; runStates[chatId] = it }; Iris.spent.remove(chatId)
         val outDir = java.io.File(app.filesDir, "cloud_out")
         val activeRepo = dao.chat(chatId)?.repo.orEmpty()
         val extraRepos = dao.chat(chatId)?.allRepos().orEmpty().filter { it != activeRepo }
@@ -219,6 +219,13 @@ class AgentRunner(private val app: App) {
                     // a question with choices ends the run: the chat shows it as a card, and nothing is chosen in the user's place
                     if (reply != null && queue[chatId].orEmpty().isEmpty() && Ask.menu(reply.content) != null) return finish(chatId, null)
                     val endNote = if (app.extras.planOn(chatId) || queue[chatId].orEmpty().isNotEmpty()) null else state.core?.endNote()
+                    val open = if (!Iris.on(app) || app.extras.planOn(chatId) || queue[chatId].orEmpty().isNotEmpty() || reply == null) null else irisNote(chatId)
+                    if (open != null) {
+                        // Iris: the boss plans on while the map says that the goal is not reached, each reason once
+                        dao.upsertMessage(MessageEntity(Ids.id(), chatId, "note", open, Ids.now()))
+                        status.value = "Planning the next steps"
+                        continue
+                    }
                     if (endNote != null) {
                         // CoreCode: changed code is never called done before a real check passed after the last change
                         dao.upsertMessage(MessageEntity(Ids.id(), chatId, "note", endNote, Ids.now()))
@@ -270,6 +277,12 @@ class AgentRunner(private val app: App) {
             failed = e.message ?: e.javaClass.simpleName
         }
         finish(chatId, failed)
+    }
+
+    private fun irisNote(chatId: String): String? {
+        val used = Iris.spent[chatId]?.takeIf { it.steps in 1 until Iris.MAX_TOTAL && it.noted.size < 4 } ?: return null
+        val note = Iris.file(app, chatId).takeIf { it.isFile }?.let { Iris.decode(it.readText()) }?.let { Iris.endNote(it) } ?: return null
+        return note.takeIf { used.noted.add(it) }
     }
 
     /** CoreCode: changes no review has seen yet (a second review only when the first one led to more changes), never over a failed check */

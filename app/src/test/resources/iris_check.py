@@ -5,6 +5,7 @@
 #  fail:   a coder that only says it is done is not believed; the run stops there and the next step does not start
 #  resume: without steps the same chat's checklist goes on where it stopped
 #  busy:   the quick model gives no answer: the strong one does the step
+#  loop:   the boss calls it done before anybody tried it: it is sent back to plan a test, and the map joins what two agents found
 #  bad:    a checklist with mistakes runs nothing
 import json, os, re, socket, subprocess, sys, threading, time, urllib.request
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -27,8 +28,8 @@ def call_(name, args):
     return {"tool_calls": [{"index": 0, "id": "c%d" % (int(time.time() * 1e6) % 10 ** 9), "function": {"name": name, "arguments": json.dumps(args)}}]}
 
 
-def report(status, result, notes=(), files=()):
-    return {"content": "Here it is:\n" + json.dumps({"status": status, "result": result, "notes": list(notes), "files": list(files)})}
+def report(status, result, notes=(), files=(), found=()):
+    return {"content": "Here it is:\n" + json.dumps({"status": status, "result": result, "notes": list(notes), "files": list(files), "found": list(found)})}
 
 
 def agent(model, system, msgs):
@@ -46,6 +47,14 @@ def agent(model, system, msgs):
         if n == 0:
             return call_("bash", {"command": "cd %s && python3 app.py && echo fine" % W})
         return report("failed", "I do not understand the output") if model == "quick-mini" else report("done", "It runs", [], [])
+    if "who checks" in brief:
+        return call_("list_dir", {"path": W}) if n == 0 else report("done", "ok", [], [], [{"name": "login()", "kind": "function", "about": "checks the password {twice}", "links": ["is in -> src/Auth.kt"]}])
+    if "who stores" in brief:
+        return call_("list_dir", {"path": W}) if n == 0 else report("done", "ok", [], ["Auth.kt"], [{"name": "TokenStore", "kind": "class", "about": "filled by login after a good password"}])
+    if "fix the store" in brief:
+        return call_("write_file", {"path": os.path.join(W, "fix.txt"), "content": "x"}) if n == 0 else report("done", "fixed")
+    if "try the fix" in brief:
+        return call_("bash", {"command": "cat %s/fix.txt" % W}) if n == 0 else report("done", "works")
     if "lazy job" in brief:
         if flags["fixed"]:
             return call_("list_dir", {"path": W}) if n == 0 else report("done", "really done now")
@@ -70,6 +79,14 @@ def plan(model, msgs):
                 {"id": "code", "title": "Write the app", "role": "developer", "task": "write app.py", "needs": ["look"]},
                 {"title": "Try it", "role": "tester", "task": "test app.py"}]})
         return {"content": "Built and tested."}
+    if user == "loop":
+        if not tools:
+            return call_("iris_run", {"goal": "safe login", "steps": [{"title": "Who checks", "role": "scout", "task": "who checks the password"}, {"title": "Who stores", "role": "scout", "task": "who stores the token"}]})
+        if len(tools) == 1:
+            return call_("iris_run", {"steps": [{"title": "Fix", "role": "coder", "task": "fix the store used by TokenStore"}]})
+        if len(tools) == 2:
+            return call_("iris_run", {"steps": [{"title": "Try", "role": "tester", "task": "try the fix"}]}) if "Nobody has tried" in str(msgs[-1]["content"]) else {"content": "All done."}
+        return {"content": "Done and tried."}
     if tools:
         return {"content": "Stopped: " + tools[-1]["content"][:60]}
     if user == "fail":
@@ -158,6 +175,8 @@ try:
     out["resume"] = run("resume", "two")
     out["busy"] = run("busy", "three", quick="busy")
     out["by_scout"] = os.path.exists(os.path.join(W, "made-by-scout"))
+    out["loop"] = run("loop", "five")
+    out["loop_map"] = json.load(open(os.path.join(W, ".iris", "five.json")))
     out["bad"] = run("bad", "four")
 finally:
     srv.kill(); mock.shutdown()

@@ -26,6 +26,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import com.aura.agent.data.fitsPrice
@@ -1949,21 +1950,39 @@ private fun DrawerRow(icon: Int, art: Int, label: String, tag: String, onClick: 
 
 internal const val AURA_ONE_SUB = "Built in and free. No account or key needed."
 
+/** one choice of the model sheet in one slim line: its name, a few words, and a switch, a tick or an arrow at the end */
+@Composable
+internal fun SlimRow(
+    icon: Int, name: String, sub: String, on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true, subTag: String = "", under: (@Composable () -> Unit)? = null,
+    onClick: () -> Unit, end: @Composable () -> Unit,
+) = Column(
+    modifier.fillMaxWidth().padding(top = 5.dp).clip(RoundedCornerShape(12.dp)).background(if (on) A.bubble else androidx.compose.ui.graphics.Color.Transparent)
+        .border(1.dp, if (on) A.accent.copy(alpha = 0.6f) else A.border, RoundedCornerShape(12.dp)).clickable(enabled = enabled, onClick = onClick),
+) {
+    Row(Modifier.fillMaxWidth().heightIn(min = 40.dp).padding(start = 12.dp, end = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        AIcon(icon, tint = if (enabled) A.accent else A.dim, size = 17.dp)
+        Spacer(Modifier.width(10.dp))
+        Text(name, color = if (enabled) A.text else A.dim, fontSize = 14.5.sp, fontWeight = FontWeight.Medium, maxLines = 1)
+        Spacer(Modifier.width(8.dp))
+        Text(sub, color = A.dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).then(if (subTag.isEmpty()) Modifier else Modifier.testTag(subTag)))
+        Spacer(Modifier.width(6.dp))
+        end()
+    }
+    under?.invoke()
+}
+
+/** the switch of a slim line; the whole line can be tapped, so it needs no room of its own around it */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun SlimSwitch(on: Boolean, tag: String, onChange: (Boolean) -> Unit) =
+    CompositionLocalProvider(androidx.compose.material3.LocalMinimumInteractiveComponentEnforcement provides false) {
+        Box(Modifier.size(42.dp, 28.dp), contentAlignment = Alignment.Center) { Box(Modifier.requiredSize(52.dp, 32.dp).scale(0.78f)) { AuraSwitch(on, tag, onChange) } }
+    }
+
 /** one of the two choices that are always there: Auto and the built-in model */
 @Composable
-private fun BuiltInRow(name: String, sub: String, icon: Int, on: Boolean, tag: String, onClick: () -> Unit) = Row(
-    Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(14.dp)).background(if (on) A.bubble else androidx.compose.ui.graphics.Color.Transparent)
-        .border(1.dp, A.border, RoundedCornerShape(14.dp)).clickable(onClick = onClick).padding(horizontal = 14.dp, vertical = 12.dp).testTag(tag),
-    verticalAlignment = Alignment.CenterVertically,
-) {
-    AIcon(icon, tint = A.accent, size = 20.dp)
-    Spacer(Modifier.width(12.dp))
-    Column(Modifier.weight(1f)) {
-        Text(name, color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-        Text(sub, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
-    }
-    if (on) AIcon(R.drawable.ic_check, tint = A.accent, size = 20.dp)
-}
+private fun BuiltInRow(name: String, sub: String, icon: Int, on: Boolean, tag: String, onClick: () -> Unit) =
+    SlimRow(icon, name, sub, on, Modifier.testTag(tag), onClick = onClick) { if (on) AIcon(R.drawable.ic_check, tint = A.accent, size = 18.dp) }
 
 /** true while the built-in model is in use and its requests for today are used up; it turns false by itself at midnight */
 @Composable
@@ -1995,7 +2014,7 @@ private fun ModelPicker(
             }
             if (providers.isEmpty()) {
                 Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())) {
-                BuiltInRow("Auto", "Switches to another provider when one is busy or rate limited. Only active while selected.", R.drawable.ic_bolt, auto, "auto-row", onAuto)
+                BuiltInRow("Auto", "Switches to another provider when one is busy", R.drawable.ic_bolt, auto, "auto-row", onAuto)
                 BuiltInRow(com.aura.agent.net.AuraOne.MODEL, AURA_ONE_SUB, R.drawable.ic_sparkle, !auto, "aura-one") { onPick(com.aura.agent.net.AuraOne.ID, com.aura.agent.net.AuraOne.MODEL) }
                 IrisRow(irisOn, irisStrong, irisQuick, onIris, onIrisModels)
                 EffortSection(mode, onMode, plan, onPlan, core, coreReady, onCore, game, onGame, gameChat, lessons, onLessons)
@@ -2005,7 +2024,7 @@ private fun ModelPicker(
                 return@Column
             }
             Row(
-                Modifier.fillMaxWidth().padding(vertical = 8.dp).clip(RoundedCornerShape(14.dp)).background(A.bubble).padding(horizontal = 14.dp, vertical = 11.dp),
+                Modifier.fillMaxWidth().padding(top = 2.dp, bottom = 3.dp).clip(RoundedCornerShape(12.dp)).background(A.bubble).padding(horizontal = 12.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 AIcon(R.drawable.ic_search, tint = A.dim, size = 18.dp)
@@ -2017,7 +2036,7 @@ private fun ModelPicker(
             }
             LazyColumn(Modifier.weight(1f).testTag("model-list")) {
                 item(key = "auto") {
-                    BuiltInRow("Auto", "Switches to another provider when one is busy or rate limited. Only active while selected.", R.drawable.ic_bolt, auto, "auto-row", onAuto)
+                    BuiltInRow("Auto", "Switches to another provider when one is busy", R.drawable.ic_bolt, auto, "auto-row", onAuto)
                 }
                 item(key = "aura-one") {
                     BuiltInRow(com.aura.agent.net.AuraOne.MODEL, AURA_ONE_SUB, R.drawable.ic_sparkle, !auto && providers.none { it.id == activeProvider }, "aura-one") { onPick(com.aura.agent.net.AuraOne.ID, com.aura.agent.net.AuraOne.MODEL) }
@@ -2067,19 +2086,24 @@ private fun EffortSection(
     mode: com.aura.agent.agent.ThinkMode, onMode: (com.aura.agent.agent.ThinkMode) -> Unit, plan: Boolean, onPlan: (Boolean) -> Unit,
     core: Boolean = false, coreReady: Boolean = false, onCore: (Boolean) -> Unit = {}, game: Boolean = false, onGame: (Boolean) -> Unit = {}, gameChat: Boolean = false, lessons: Int = 0, onLessons: () -> Unit = {},
 ) {
-    Column(Modifier.fillMaxWidth().padding(top = 14.dp).testTag("effort")) {
-        Row(Modifier.padding(start = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            AIcon(R.drawable.ic_brain, tint = A.dim, size = 15.dp)
-            Spacer(Modifier.width(6.dp))
-            Text(if (gameChat) "EFFORT FOR GAMES" else "EFFORT", color = A.dim, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+    // CoreCode: only with the strongest models; with another model the switch waits and the effort chosen here is used
+    val live = core && coreReady
+    val killer = mode == com.aura.agent.agent.ThinkMode.KILLER
+    Column(Modifier.fillMaxWidth().padding(top = 9.dp).testTag("effort")) {
+        Row(Modifier.padding(start = 4.dp, end = 4.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(if (gameChat) "EFFORT FOR GAMES" else "EFFORT", color = A.dim, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            Spacer(Modifier.width(8.dp))
+            Text(if (killer) mode.label + ": " + mode.blurb + (if (live) " It is used in place of CoreCode." else "")
+                else if (live) "Used when CoreCode is off" else mode.blurb,
+                color = A.dim, fontSize = 11.5.sp, lineHeight = 15.sp, maxLines = if (killer) 2 else 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).testTag("effort-blurb"))
         }
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.bubble).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(A.bubble).padding(3.dp), horizontalArrangement = Arrangement.spacedBy(3.dp)) {
             com.aura.agent.agent.ThinkMode.PICKER.forEach { m ->
                 val sel = m == mode
                 Box(
                     Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (sel) A.surface else androidx.compose.ui.graphics.Color.Transparent)
                         .then(if (sel) Modifier.border(1.dp, A.border, RoundedCornerShape(10.dp)) else Modifier)
-                        .clickable { onMode(m) }.padding(vertical = 9.dp).testTag("effort-" + m.id),
+                        .clickable { onMode(m) }.padding(vertical = 6.dp).testTag("effort-" + m.id),
                     contentAlignment = Alignment.Center,
                 ) {
                     // the row is narrow on a phone: Core Killer shows as "Killer" here, its full name is in the line below
@@ -2087,63 +2111,15 @@ private fun EffortSection(
                 }
             }
         }
-        // CoreCode: only with the strongest models; with another model the switch waits and the effort above is used
-        val live = core && coreReady
-        val killer = mode == com.aura.agent.agent.ThinkMode.KILLER
-        Text(if (killer) mode.label + ": " + mode.blurb + (if (live) " It is used in place of CoreCode." else "")
-            else if (live) "CoreCode is on, so the AI thinks as deeply as it can. This level is used when CoreCode is off." else mode.blurb,
-            color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.padding(start = 4.dp, top = 8.dp).testTag("effort-blurb"))
-        Row(
-            Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp))
-                .background(if (live) A.bubble else androidx.compose.ui.graphics.Color.Transparent)
-                .border(1.dp, if (live) A.accent else A.border, RoundedCornerShape(14.dp))
-                .clickable(enabled = coreReady) { onCore(!core) }.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp).testTag("corecode"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AIcon(R.drawable.ic_terminal, tint = if (coreReady) A.accent else A.dim, size = 18.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(com.aura.agent.agent.CoreCode.NAME, color = if (coreReady) A.text else A.dim, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text(
-                    if (coreReady) com.aura.agent.agent.ThinkMode.CORE.blurb
-                    else "Maximum precision for code. It works with the strongest models: pick one to use it.",
-                    color = A.dim, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.testTag("corecode-note"),
-                )
-            }
-            Spacer(Modifier.width(8.dp))
-            if (coreReady) AuraSwitch(core, "corecode-toggle") { onCore(it) }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp))
-                .background(if (gameChat) A.bubble else androidx.compose.ui.graphics.Color.Transparent)
-                .border(1.dp, if (gameChat) A.accent else A.border, RoundedCornerShape(14.dp))
-                .clickable { onGame(!game) }.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp).testTag("gamedev"),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            AIcon(R.drawable.ic_gamepad, tint = A.accent, size = 18.dp)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(com.aura.agent.agent.GameDev.NAME, color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text(com.aura.agent.agent.GameDev.BLURB, color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
-                if (gameChat && !game) Text("On in this chat, because you asked for a game.", color = A.accent, fontSize = 12.sp, lineHeight = 17.sp, modifier = Modifier.testTag("gamedev-auto"))
-                if (lessons > 0) Text(if (lessons == 1) "Learned 1 thing from you · View" else "Learned $lessons things from you · View", color = A.accent, fontSize = 12.sp, lineHeight = 17.sp,
-                    modifier = Modifier.clip(RoundedCornerShape(6.dp)).clickable(onClick = onLessons).padding(vertical = 4.dp).testTag("gamedev-lessons"))
-            }
-            Spacer(Modifier.width(8.dp))
-            AuraSwitch(game, "gamedev-toggle") { onGame(it) }
-        }
-        Row(
-            Modifier.fillMaxWidth().padding(top = 10.dp).clip(RoundedCornerShape(14.dp)).border(1.dp, A.border, RoundedCornerShape(14.dp))
-                .clickable { onPlan(!plan) }.padding(start = 14.dp, end = 10.dp, top = 10.dp, bottom = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("Plan first", color = A.text, fontSize = 15.sp, fontWeight = FontWeight.Medium)
-                Text("Read and research only. The AI shows a plan and waits for your approval before it changes anything.", color = A.dim, fontSize = 12.sp, lineHeight = 17.sp)
-            }
-            Spacer(Modifier.width(8.dp))
-            AuraSwitch(plan, "plan-toggle") { onPlan(it) }
-        }
+        SlimRow(R.drawable.ic_terminal, com.aura.agent.agent.CoreCode.NAME, if (coreReady) "Most precise way to write code" else "Needs one of the strongest models", live, Modifier.testTag("corecode"),
+            enabled = coreReady, subTag = "corecode-note", onClick = { onCore(!core) }) { if (coreReady) SlimSwitch(core, "corecode-toggle") { onCore(it) } }
+        SlimRow(R.drawable.ic_gamepad, com.aura.agent.agent.GameDev.NAME, if (gameChat && !game) "On: you asked for a game" else "Builds and plays your game", gameChat, Modifier.testTag("gamedev"),
+            subTag = if (gameChat && !game) "gamedev-auto" else "", onClick = { onGame(!game) },
+            under = if (lessons == 0) null else ({
+                Text(if (lessons == 1) "Learned 1 thing from you · View" else "Learned $lessons things from you · View", color = A.accent, fontSize = 12.sp,
+                    modifier = Modifier.padding(start = 33.dp, bottom = 4.dp).clip(RoundedCornerShape(6.dp)).clickable(onClick = onLessons).padding(horizontal = 6.dp, vertical = 4.dp).testTag("gamedev-lessons"))
+            })) { SlimSwitch(game, "gamedev-toggle") { onGame(it) } }
+        SlimRow(R.drawable.ic_tasks, "Plan first", "Shows a plan, waits for your OK", plan, onClick = { onPlan(!plan) }) { SlimSwitch(plan, "plan-toggle") { onPlan(it) } }
     }
 }
 
